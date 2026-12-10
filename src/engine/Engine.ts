@@ -107,6 +107,7 @@ export class Engine {
   nav = new NavigationController();
   quality: QualitySettings;
   private helperLayer!: Layer;
+  private bodyLayer!: Layer;
   private gizmoLayer!: Layer;
   private gizmos!: Record<'translate' | 'rotate' | 'scale', TransformGizmo>;
   private activeGizmo: TransformGizmo | null = null;
@@ -181,15 +182,18 @@ export class Engine {
     const depth = layers.getLayerByName('Depth')!;
     this.helperLayer = new Layer({ name: 'Helpers' });
     layers.insert(this.helperLayer, layers.getTransparentIndex(world) + 1);
+    // camera bodies: opaque layer right after World, excluded from the PIP camera
+    this.bodyLayer = new Layer({ name: 'CameraBodies' });
+    layers.insert(this.bodyLayer, layers.getOpaqueIndex(world) + 1);
 
     const shapes = createFlareShapes(device);
-    this.view = new CineView(app, 'viewport-camera', [world, depth, skybox, immediate, this.helperLayer], shapes);
+    this.view = new CineView(app, 'viewport-camera', [world, this.bodyLayer, depth, skybox, immediate, this.helperLayer], shapes);
     this.env = new EnvironmentManager(app, this.kit, this.view.frame, (id) => this.resolveAsset(id));
     this.view.setSun(this.env.sun, false, 0);
 
     // PIP + multi-view tiles: plain cameras (no post stack) with manual exposure scale
     this.pip = this.makePlainCamera('pip-camera', [world, depth, skybox]);
-    for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, depth, skybox, this.helperLayer]));
+    for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, this.bodyLayer, depth, skybox, this.helperLayer]));
 
     // grid
     const grid = new Grid(device);
@@ -263,6 +267,7 @@ export class Engine {
     return {
       app: this.app,
       kit: this.kit,
+      bodyLayerId: this.bodyLayer.id,
       resolveAsset: (id) => this.resolveAsset(id),
       onAssetLoaded: (objectId, info) => {
         const st = useEditor.getState();

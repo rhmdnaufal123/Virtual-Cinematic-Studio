@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { getEnvironment } from '@/environments/EnvironmentLibrary';
 import { keySunTime } from '@/app/actions';
@@ -15,7 +16,8 @@ export function EnvironmentEditor() {
   const scene = useScene();
   const env = scene.environment;
   const preset = getEnvironment(env.presetId);
-  const hdris = useEditor((s) => s.project.assets.filter((a) => a.type === 'hdri'));
+  const allAssets = useEditor((s) => s.project.assets);
+  const hdris = useMemo(() => allAssets.filter((a) => a.type === 'hdri'), [allAssets]);
   const m = useEnvMutate();
   const sky = env.sky;
   return (

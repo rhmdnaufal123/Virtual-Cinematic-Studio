@@ -173,7 +173,7 @@ export function Select<T extends string | number>({ value, onChange, options, cl
   }
   return (
     <select
-      className={cx('h-7 w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-1.5 text-[12px] text-ink-100 outline-none focus:border-accent', className)}
+      className={cx('h-7 min-w-0 rounded border', /(^|\s)w-/.test(className ?? '') ? '' : 'w-full', ' border-ink-600 bg-ink-900 px-1.5 text-[12px] text-ink-100 outline-none focus:border-accent', className)}
       value={String(value)}
       onChange={(e) => {
         const o = options.find((x) => String(x.value) === e.target.value);

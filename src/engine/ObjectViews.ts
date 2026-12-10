@@ -29,6 +29,8 @@ export interface ViewContext {
   resolveAsset: (id: string) => Promise<{ url: string; fileName: string } | null>;
   onAssetLoaded: (objectId: string, info: { animations: string[]; triangles: number; meshes: number }) => void;
   onError: (msg: string) => void;
+  /** Layer for camera-body geometry: drawn in the editor view, never by the PIP camera (which sits inside it). */
+  bodyLayerId: number;
 }
 
 export interface TickInfo {
@@ -305,6 +307,7 @@ export class CameraView extends ObjectView {
     this.rig = null;
     if (!d.showBody) return;
     this.body = buildCameraBody(this.ctx.kit, this.head, d);
+    for (const r of this.body.findComponents('render') as RenderComponent[]) r.layers = [this.ctx.bodyLayerId];
     const worldY = this.root.getPosition().y || this.obj.transform.position[1];
     this.rig = buildRig(this.ctx.kit, this.rigFrame, d.rig, worldY);
   }

@@ -83,7 +83,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
 
       {/* HUD */}
       {camMode && cam && optics && (
-        <div className="absolute left-0 right-0 top-0 flex flex-wrap justify-between gap-2 p-2 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
+        <div className="absolute left-0 right-0 top-11 flex flex-wrap justify-between gap-2 px-2 py-1 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
             <span className="font-semibold text-accent">{cam.name}</span>
             <span>{optics.bodyName}</span>
@@ -109,7 +109,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
         </div>
       )}
       {!camMode && (
-        <div className="absolute left-2 top-2 rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
+        <div className="absolute left-2 top-11 rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
           {multiView ? 'Multi-view · Persp / Top / Front / Side' : viewMode}
         </div>
       )}

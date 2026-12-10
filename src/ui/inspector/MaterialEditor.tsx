@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { MaterialOverride } from '@/project/types';
 import { useEditor } from '@/app/store';
 import { defaultMaterial } from '@/project/defaults';
@@ -17,7 +18,8 @@ const MAPS: Array<[keyof MaterialOverride['maps'], string]> = [
 
 /** PBR material editor for props and imported models. `null` = keep the original material. */
 export function MaterialEditor({ value, onChange, fallbackColor }: { value: MaterialOverride | null; onChange: (m: MaterialOverride | null, key?: string) => void; fallbackColor: string }) {
-  const textures = useEditor((s) => s.project.assets.filter((a) => a.type === 'texture'));
+  const allAssets = useEditor((s) => s.project.assets);
+  const textures = useMemo(() => allAssets.filter((a) => a.type === 'texture'), [allAssets]);
   if (!value) {
     return (
       <Section title="Material">
