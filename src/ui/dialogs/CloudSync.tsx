@@ -102,7 +102,7 @@ export function CloudSync() {
             <div className="flex-1">
               <div className="font-medium">{p.name}</div>
               <div className="text-[10px] text-ink-400">
-                {new Date(p.updatedAt).toLocaleString()} · {(p.sizeBytes / 1048576).toFixed(1)} MB · {p.assetIds.length} assets
+                {new Date(p.updatedAt).toLocaleString()} · {p.sizeBytes < 1048576 ? `${Math.max(1, Math.round(p.sizeBytes / 1024))} KB` : `${(p.sizeBytes / 1048576).toFixed(1)} MB`} · {p.assetIds.length} assets
               </div>
             </div>
             <Button

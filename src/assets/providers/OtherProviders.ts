@@ -84,7 +84,7 @@ export const Sketchfab: AssetProvider = {
       if (!gltfName) throw new Error('The Sketchfab archive has no .gltf file.');
       const dir = gltfName.includes('/') ? gltfName.slice(0, gltfName.lastIndexOf('/') + 1) : '';
       const json = JSON.parse(new TextDecoder().decode(files[gltfName])) as GltfJson;
-      const { glb, missing } = await packGltf(json, async (uri) => files[dir + decodeURIComponent(uri)] ?? files[decodeURIComponent(uri)] ?? null);
+      const { glb, missing } = await packGltf(json, async (uri) => files[dir + uri] ?? files[uri] ?? null);
       if (missing.length) console.warn('Sketchfab glTF: missing files', missing);
       bytes = glb;
     }

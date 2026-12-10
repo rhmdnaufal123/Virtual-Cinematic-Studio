@@ -15,7 +15,13 @@ export default defineConfig({
     chunkSizeWarningLimit: 4000,
     rollupOptions: {
       output: {
-        manualChunks: { playcanvas: ['playcanvas'], react: ['react', 'react-dom'] }
+        // Rolldown (Vite 8) takes a function: split large vendors into cacheable chunks
+        manualChunks(id: string) {
+          if (id.includes('node_modules/playcanvas')) return 'playcanvas';
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react';
+          if (/node_modules\/(jspdf|mediabunny|fflate)/.test(id)) return 'export';
+          return undefined;
+        }
       }
     }
   },
