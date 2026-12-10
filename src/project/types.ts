@@ -302,7 +302,9 @@ export type TrackProperty =
   | 'lightOutput'
   | 'lightKelvin'
   | 'opacity'
-  | 'sunTime';
+  | 'sunTime'
+  /** Characters: [speed m/s, distance travelled m] — drives the idle / walk / run blend (character drive recording). */
+  | 'gait';
 
 export interface Track {
   id: string;

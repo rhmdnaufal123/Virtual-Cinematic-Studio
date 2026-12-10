@@ -552,6 +552,30 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
 }
 
 // ─────────────────────────── character ───────────────────────────
+/** Character controller: drive the character with WASD / joystick / gamepad and record the walk. */
+function DriveSection({ id }: { id: string }) {
+  const drive = useEditor((s) => s.drive);
+  const hasGait = useEditor((s) => s.scene().timeline.tracks.some((t) => t.targetId === id && t.property === 'gait'));
+  const driving = drive?.id === id;
+  const setDrive = (v: { id: string; recording: boolean } | null) => useEditor.setState({ drive: v });
+  return (
+    <Section title="Drive (character controller)" defaultOpen={driving}>
+      <div className="flex flex-wrap gap-1 px-3 pb-2" data-testid="drive">
+        <Button size="sm" variant={driving && !drive?.recording ? 'primary' : 'default'} onClick={() => setDrive(driving ? null : { id, recording: false })}>
+          {driving ? 'Stop driving' : 'Drive'}
+        </Button>
+        <Button size="sm" variant={driving && drive?.recording ? 'danger' : 'default'} onClick={() => setDrive(driving && drive?.recording ? { id, recording: false } : { id, recording: true })}>
+          {driving && drive?.recording ? 'Stop recording' : 'Record walk'}
+        </Button>
+      </div>
+      <p className="px-3 pb-2 text-[10px] leading-4 text-ink-400">
+        WASD / arrows, the left joystick or a gamepad stick walk the character relative to the view; Shift runs, Ctrl creeps. It collides with walls, objects and other characters, steps up kerbs up to 35 cm, follows the terrain and falls off edges. The editor camera follows. <b>Record walk</b> plays the timeline from the playhead and writes transform and gait keys (idle / walk / run blended by speed) until you stop or playback ends.
+        {hasGait && ' This character has a gait track: it overrides the clip below while the track has keys.'}
+      </p>
+    </Section>
+  );
+}
+
 function CharacterInspector({ obj }: { obj: ObjectOfKind<'character'> }) {
   const d = obj.data;
   const set = (recipe: (d: Draft<CharacterData>) => void, key?: string) => upd<'character'>(obj.id, recipe, key);
@@ -559,6 +583,7 @@ function CharacterInspector({ obj }: { obj: ObjectOfKind<'character'> }) {
   const pose = d.pose[joint] ?? [0, 0, 0];
   return (
     <>
+      <DriveSection id={obj.id} />
       <Section title="Character">
         <Row label="Preset">
           <Select

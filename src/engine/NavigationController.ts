@@ -54,6 +54,9 @@ export class NavigationController {
   private smoothedYaw = this.yaw;
   private smoothedPitch = this.pitch;
   input: NavInput = { joyMove: { x: 0, y: 0 }, joyLook: { x: 0, y: 0 }, up: 0, down: 0, sprint: false, slow: false };
+  /** When set, WASD / left stick / gamepad move input goes to `intent` (character drive) instead of the camera. */
+  captureMove = false;
+  intent = { f: 0, r: 0, fast: false, slow: false };
   /** True while any input was applied last frame (used to stop camera "pilot" commits). */
   active = false;
 
@@ -178,9 +181,15 @@ export class NavigationController {
     const mv = new Vec3();
     const fwdKey = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) + (this.ortho ? 0 : (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0));
     const rightKey = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
-    const upKey = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0) + inp.up - inp.down + gpUp;
-    const f = fwdKey + inp.joyMove.y + gpMove.y;
-    const r = rightKey + inp.joyMove.x + gpMove.x;
+    const upKey = this.captureMove ? 0 : (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0) + inp.up - inp.down + gpUp;
+    let f = fwdKey + inp.joyMove.y + gpMove.y;
+    let r = rightKey + inp.joyMove.x + gpMove.x;
+    if (this.captureMove) {
+      // a driven character takes the move input; the camera only looks / orbits
+      this.intent = { f: Math.max(-1, Math.min(1, f)), r: Math.max(-1, Math.min(1, r)), fast: speed > this.speed * 1.5, slow: speed < this.speed * 0.5 };
+      f = 0;
+      r = 0;
+    }
     const yawRad = (this.yaw * Math.PI) / 180;
     const pitchRad = (this.pitch * Math.PI) / 180;
     if (this.ortho) {

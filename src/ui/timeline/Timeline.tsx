@@ -10,8 +10,8 @@ import { Icon } from '../components/Icon';
 import { IconButton, Select, cx } from '../components/ui';
 import { Menu } from '../components/Menu';
 
-const PROP_LABEL: Record<TrackProperty, string> = { transform: 'Transform', focalLength: 'Focal length', focusDistance: 'Focus', aperture: 'Aperture', lightOutput: 'Intensity', lightKelvin: 'Kelvin', opacity: 'Opacity', sunTime: 'Time of day' };
-const CHANNELS: Record<TrackProperty, string[]> = { transform: ['X', 'Y', 'Z', 'Rx', 'Ry', 'Rz', 'Sx', 'Sy', 'Sz'], focalLength: ['mm'], focusDistance: ['m'], aperture: ['T'], lightOutput: ['cd'], lightKelvin: ['K'], opacity: ['α'], sunTime: ['h'] };
+const PROP_LABEL: Record<TrackProperty, string> = { transform: 'Transform', focalLength: 'Focal length', focusDistance: 'Focus', aperture: 'Aperture', lightOutput: 'Intensity', lightKelvin: 'Kelvin', opacity: 'Opacity', sunTime: 'Time of day', gait: 'Gait (walk)' };
+const CHANNELS: Record<TrackProperty, string[]> = { transform: ['X', 'Y', 'Z', 'Rx', 'Ry', 'Rz', 'Sx', 'Sy', 'Sz'], focalLength: ['mm'], focusDistance: ['m'], aperture: ['T'], lightOutput: ['cd'], lightKelvin: ['K'], opacity: ['α'], sunTime: ['h'], gait: ['m/s', 'm'] };
 const CH_COLORS = ['#ef6b6b', '#6bd17a', '#6b9cef', '#f0b35a', '#c58af5', '#5ad2d8', '#aaa', '#888', '#666'];
 const LABEL_W = 180;
 const S = () => useEditor.getState();

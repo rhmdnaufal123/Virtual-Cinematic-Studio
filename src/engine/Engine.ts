@@ -53,7 +53,9 @@ import { NavigationController, type Collider } from './NavigationController';
 import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { blobUrl } from '@/project/Storage';
 import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVegetation, type SculptGrid } from '@/environments/TerrainEdit';
-import type { VegetationItem } from '@/project/types';
+import type { Keyframe, VegetationItem } from '@/project/types';
+import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } from './CharacterController';
+import { thinKeys } from './Physics';
 
 export type Backend = 'webgpu' | 'webgl2';
 
@@ -197,6 +199,8 @@ export class Engine {
   private envColliders: Collider[] = [];
   /** Terrain brush: ground point under the cursor, and the stroke in progress. */
   private brushHit: Vec3 | null = null;
+  /** Character drive (kinematic controller) in progress, and its recording. */
+  private drive: { id: string; st: CharacterState; recording: boolean; keys: Keyframe[]; gaitKeys: Keyframe[]; lastFrame: number } | null = null;
   /** Milliseconds the last live stroke preview took (rebuilding the location), to pace the next one. */
   private previewCost = 0;
   private stroke: { grid: SculptGrid | null; veg: VegetationItem[] | null; target: number; last: Vec3 | null; dirty: boolean; lastPreview: number } | null = null;
@@ -776,6 +780,8 @@ export class Engine {
       }
       const v = this.views.get(id);
       if (!v) continue;
+      if (this.drive?.id === id) continue; // the controller places a driven character
+      if (v instanceof CharacterView) v.gait = props.get('gait') ?? null;
       const tr = props.get('transform');
       if (tr && !(this.gizmoDragging && this.activeGizmo?.nodes.includes(v.root))) {
         applyTransform(v.root, { position: [tr[0], tr[1], tr[2]], rotation: [tr[3], tr[4], tr[5]], scale: [tr[6] ?? 1, tr[7] ?? 1, tr[8] ?? 1] });
@@ -789,6 +795,7 @@ export class Engine {
     // views that lost their animation return to stored values
     for (const v of this.views.values()) {
       if (!this.overrides.has(v.obj.id)) {
+        if (v instanceof CharacterView && v.gait && this.drive?.id !== v.obj.id) v.gait = null;
         if (v instanceof LightView && (v.animOutput !== null || v.animKelvin !== null)) {
           v.animOutput = null;
           v.animKelvin = null;
@@ -806,6 +813,8 @@ export class Engine {
     if (tl.useCameraCuts && (s.playback.playing || this.capturing)) cutCam = cameraAtFrame(tl, frame);
     if (cutCam !== s.playbackCameraId && (s.playback.playing || this.capturing)) useEditor.setState({ playbackCameraId: cutCam });
     if (!s.playback.playing && !this.capturing && s.playbackCameraId) useEditor.setState({ playbackCameraId: null });
+
+    this.updateDrive(s, dt);
 
     const timelineDriven = s.playback.playing || this.capturing || tl.tracks.length > 0 || frame > 0;
     const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
@@ -830,8 +839,8 @@ export class Engine {
           s.setTransform(activeCam.obj.id, { position: [round(p.x), round(p.y), round(p.z)], rotation: [round(r.x, 2), round(r.y, 2), round(r.z, 2)], scale: activeCam.obj.transform.scale });
         }
       }
-    } else if (!camMode) {
-      this.nav.update(dt);
+    } else if (!camMode || this.drive) {
+      this.nav.update(dt); // in camera view this only feeds the drive input
     }
 
     this.renderViews(s, scene, dt);
@@ -1450,6 +1459,137 @@ export class Engine {
     });
   }
 
+  // ─────────────────────────── character drive ───────────────────────────
+  private updateDrive(s: EditorState, dt: number) {
+    const want = this.capturing ? null : s.drive;
+    // start / stop
+    if (this.drive && (!want || want.id !== this.drive.id)) this.endDrive();
+    if (!this.drive && want) {
+      const o = s.scene().objects[want.id];
+      if (o?.kind !== 'character' || !(this.views.get(want.id) instanceof CharacterView)) {
+        useEditor.setState({ drive: null });
+        return;
+      }
+      const v = this.views.get(want.id)!;
+      const p = v.root.getLocalPosition();
+      this.drive = { id: want.id, st: newCharacterState(p.x, p.y, p.z, v.root.getLocalEulerAngles().y), recording: false, keys: [], gaitKeys: [], lastFrame: -1 };
+      this.nav.captureMove = true;
+    }
+    const d = this.drive;
+    if (!d || !want) return;
+    // recording follows the timeline: it starts the playback and ends when playback stops
+    if (want.recording && !d.recording) {
+      d.recording = true;
+      d.keys = [];
+      d.gaitKeys = [];
+      d.lastFrame = -1;
+      d.st.dist = 0;
+      if (!s.playback.playing) {
+        this.playFrame = s.playback.frame;
+        s.setPlaying(true);
+      }
+    } else if (d.recording && (!want.recording || !s.playback.playing || Math.round(this.playFrame) < d.lastFrame)) {
+      // stopped by the user, by the end of the timeline, or by a loop wrapping around
+      this.commitDriveRecording();
+      if (s.playback.playing) s.setPlaying(false);
+      if (want.recording) useEditor.setState((st) => void (st.drive = st.drive ? { ...st.drive, recording: false } : null));
+    }
+    const v = this.views.get(d.id);
+    const o = s.scene().objects[d.id];
+    if (!(v instanceof CharacterView) || o?.kind !== 'character') {
+      useEditor.setState({ drive: null });
+      return;
+    }
+    // move relative to the view: the editor camera, or the active camera in camera view
+    let fx: number;
+    let fz: number;
+    const cam = s.viewMode === 'camera' ? this.activeCameraView() : null;
+    if (cam) {
+      const f = cam.head.forward;
+      fx = f.x;
+      fz = f.z;
+    } else {
+      const f = this.nav.forward();
+      fx = f.x;
+      fz = f.z;
+    }
+    const fl = Math.hypot(fx, fz) || 1;
+    fx /= fl;
+    fz /= fl;
+    const it = this.nav.intent;
+    const intent = { dx: fx * it.f - fz * it.r, dz: fz * it.f + fx * it.r, run: it.fast, slow: it.slow };
+    const boxes: CtrlBox[] = [...this.nav.colliders];
+    for (const ov of this.views.values()) {
+      if (ov === v || !(ov instanceof CharacterView) || !ov.root.enabled) continue;
+      const b = entityBounds(ov.root, tmpBox);
+      if (b) boxes.push({ min: [b.getMin().x, b.getMin().y, b.getMin().z], max: [b.getMax().x, b.getMax().y, b.getMax().z] });
+    }
+    const prev = d.st;
+    d.st = stepCharacter(prev, intent, Math.min(dt, 0.05), this.env.heightAt, boxes, o.data.heightM);
+    if (!cam) {
+      // chase camera: the editor view travels with the character
+      const delta = new Vec3(d.st.x - prev.x, d.st.y - prev.y, d.st.z - prev.z);
+      this.nav.position.add(delta);
+      this.nav.pivot.add(delta);
+    }
+    v.root.setLocalPosition(d.st.x, d.st.y, d.st.z);
+    v.root.setLocalEulerAngles(0, d.st.yaw, 0);
+    v.gait = [d.st.speed, d.st.dist];
+    if (d.recording && s.playback.playing) {
+      const frame = Math.round(this.playFrame);
+      if (frame !== d.lastFrame) {
+        d.lastFrame = frame;
+        const r4 = (x: number) => Math.round(x * 10000) / 10000;
+        const sc = o.transform.scale;
+        d.keys.push({ frame, value: [r4(d.st.x), r4(d.st.y), r4(d.st.z), 0, r4(d.st.yaw), 0, sc[0], sc[1], sc[2]], interp: 'linear' });
+        d.gaitKeys.push({ frame, value: [r4(d.st.speed), r4(d.st.dist)], interp: 'linear' });
+      }
+    }
+  }
+
+  private commitDriveRecording() {
+    const d = this.drive;
+    if (!d) return;
+    d.recording = false;
+    // playback wraps on loop: keep the frames in recording order up to the first wrap
+    let n = 1;
+    while (n < d.keys.length && d.keys[n].frame > d.keys[n - 1].frame) n++;
+    const keys = d.keys.slice(0, n);
+    const gait = d.gaitKeys.slice(0, n);
+    if (keys.length < 2) return;
+    const a = keys[0].frame;
+    const b = keys[keys.length - 1].frame;
+    const id = d.id;
+    useEditor.getState().mutateScene((sc) => {
+      for (const [prop, ks] of [['transform', thinKeys(unwrapYaw(keys))], ['gait', thinKeys(gait)]] as const) {
+        let track = sc.timeline.tracks.find((t) => t.targetId === id && t.property === prop);
+        if (!track) {
+          track = { id: `trk_${Math.random().toString(36).slice(2, 10)}`, targetId: id, property: prop, keys: [], muted: false };
+          sc.timeline.tracks.push(track);
+        }
+        track.keys = [...track.keys.filter((k) => k.frame < a || k.frame > b), ...ks].sort((x, y) => x.frame - y.frame);
+      }
+    });
+    useEditor.getState().toast(`Recorded ${((b - a) / useEditor.getState().scene().timeline.fps).toFixed(1)} s of character drive (frames ${a}–${b}).`, 'success');
+  }
+
+  private endDrive() {
+    const d = this.drive;
+    if (!d) return;
+    if (d.recording) this.commitDriveRecording();
+    this.drive = null;
+    this.nav.captureMove = false;
+    this.nav.intent = { f: 0, r: 0, fast: false, slow: false };
+    const s = useEditor.getState();
+    const o = s.scene().objects[d.id];
+    const v = this.views.get(d.id);
+    if (v instanceof CharacterView) v.gait = null;
+    // without animation the character stays where it was driven to
+    if (o && !s.scene().timeline.tracks.some((t) => t.targetId === d.id && t.property === 'transform')) {
+      s.setTransform(d.id, { position: [round(d.st.x), round(d.st.y, 3), round(d.st.z)], rotation: [0, round(d.st.yaw, 2), 0], scale: o.transform.scale });
+    }
+  }
+
   // ─────────────────────────── terrain brush ───────────────────────────
   /** Ground hit under a canvas CSS-pixel position, marching the view ray against the terrain. */
   private terrainRay(x: number, y: number): Vec3 | null {
@@ -1864,3 +2004,14 @@ function isTyping(e: KeyboardEvent) {
 }
 
 export type { SceneObject };
+
+/** Unwraps yaw (rotation Y, value index 4) so consecutive keys never jump by a full turn. */
+function unwrapYaw(keys: Keyframe[]): Keyframe[] {
+  let prev: number | null = null;
+  return keys.map((k) => {
+    let y = k.value[4];
+    if (prev !== null) y += Math.round((prev - y) / 360) * 360;
+    prev = y;
+    return { ...k, value: [...k.value.slice(0, 4), y, ...k.value.slice(5)] };
+  });
+}

@@ -104,6 +104,8 @@ export interface EditorState {
   pip: boolean;
   /** Active terrain / vegetation brush (Environment → Terrain & vegetation); null = normal editing. */
   terrainBrush: TerrainBrush | null;
+  /** Character being driven with WASD / joystick (Inspector → Drive); recording writes keys while the timeline plays. */
+  drive: { id: string; recording: boolean } | null;
   /** Viewport shading (editor only; renders and exports are always lit). */
   shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
@@ -236,6 +238,7 @@ export const useEditor = create<EditorState>()(
     multiView: false,
     pip: true,
     terrainBrush: null,
+    drive: null,
     shading: 'lit',
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },

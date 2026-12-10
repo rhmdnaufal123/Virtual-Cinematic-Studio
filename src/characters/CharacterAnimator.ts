@@ -273,6 +273,28 @@ export function evaluateClip(clip: string, t: number): Pose {
   return (CLIPS[clip] ?? CLIPS.idle)(t);
 }
 
+/** Locomotion speeds (m/s) of the walk and run cycles; a cycle advances with distance travelled. */
+export const WALK_SPEED = 1.4;
+export const RUN_SPEED = 3.6;
+
+/**
+ * Speed-driven locomotion (character drive / gait track): idle → walk → run blended by speed,
+ * with the walk and run cycles phased by the distance travelled so feet keep pace with the
+ * ground at any speed, and stand still when the character stops.
+ */
+export function gaitPose(speed: number, distance: number, idleT: number): Pose {
+  const sm = (x: number) => {
+    const k = Math.max(0, Math.min(1, x));
+    return k * k * (3 - 2 * k);
+  };
+  const walk = evaluateClip('walk', distance / WALK_SPEED);
+  if (speed <= WALK_SPEED) {
+    const k = sm(speed / 0.9);
+    return k >= 1 ? walk : blendPoses(evaluateClip('idle', idleT), walk, k);
+  }
+  return blendPoses(walk, evaluateClip('run', distance / RUN_SPEED), sm((speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)));
+}
+
 /**
  * Animation state machine: tracks the current clip and cross-fades from the previous one
  * when the clip changes (smoothstep blend over `blendTime` seconds of wall time).

@@ -18,7 +18,7 @@ import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData,
 import { getProp } from './PropLibrary';
 import { hexColor, type Kit } from './Kit';
 import { Mannequin } from '@/characters/Mannequin';
-import { AnimationStateMachine } from '@/characters/CharacterAnimator';
+import { AnimationStateMachine, gaitPose } from '@/characters/CharacterAnimator';
 import { ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
 import { buildFixture, buildLightStand } from '@/lighting/LightRig';
 import { buildCameraBody, buildRig } from '@/camera/CameraRig';
@@ -392,6 +392,8 @@ export class CharacterView extends ObjectView {
   private mannequin: Mannequin;
   private sm: AnimationStateMachine;
   private buildKey = '';
+  /** [speed, distance] from a gait track or a live character drive; overrides the clip. */
+  gait: number[] | null = null;
   constructor(ctx: ViewContext, obj: SceneObject) {
     super(ctx, obj);
     const d = obj.data as CharacterData;
@@ -417,7 +419,7 @@ export class CharacterView extends ObjectView {
   tick(t: TickInfo) {
     const d = this.data;
     const localT = (t.timelineDriven ? t.time : t.now) * d.clipSpeed + d.clipOffset;
-    const pose = this.sm.evaluate(localT, t.now);
+    const pose = this.gait ? gaitPose(this.gait[0], this.gait[1], localT) : this.sm.evaluate(localT, t.now);
     // look-at
     let yaw = 0;
     let pitch = 0;
@@ -437,7 +439,7 @@ export class CharacterView extends ObjectView {
     this.mannequin.applyPose(pose, d, yaw, pitch);
     // root motion: locomotion clips move the figure forward along its facing when driven by the timeline
     const clip = ANIMATION_CLIPS.find((c) => c.id === d.clip);
-    if (d.rootMotion && clip && clip.speed > 0 && t.timelineDriven) {
+    if (!this.gait && d.rootMotion && clip && clip.speed > 0 && t.timelineDriven) {
       const dist = clip.speed * Math.max(0, t.time * d.clipSpeed);
       this.mannequin.root.setLocalPosition(0, 0, dist / Math.max(0.01, this.obj.transform.scale[2]));
     } else this.mannequin.root.setLocalPosition(0, 0, 0);

@@ -96,9 +96,31 @@ location's collision boxes, static objects, and characters as boxes from their c
 Gravity 9.81 m/s².
 
 Not implemented (stated plainly): concave triangle-mesh colliders for dynamic objects (convex
-hulls only), joint limits and motors, and a physics-driven character controller (walking
-navigation uses its own collision against the location's boxes; characters move with their
-keyframes and clips). Parented objects are not simulated.
+hulls only), joint limits and motors, and two-way interaction between a driven character and
+rigid bodies (the character controller below is kinematic: it is blocked by objects but
+doesn't push them). Parented objects are not simulated.
+
+### Character controller (`src/engine/CharacterController.ts`)
+
+Inspector → character → **Drive (character controller)**. *Drive* hands the move input —
+WASD / arrows, the on-screen left joystick, or a gamepad's left stick — to the character, relative
+to the view (the editor camera, or the active camera in camera view); Shift runs, Ctrl creeps.
+Looking around still works and the editor camera travels with the character.
+
+* An upright capsule (radius 0.3 m, the character's height) slides along walls, the location's
+  collision boxes, props / models and other characters, steps up onto anything up to 35 cm
+  (kerbs, stairs, platforms), follows the terrain (sculpted included) and falls off edges with
+  gravity. It turns towards where it walks (up to 540 °/s) and accelerates smoothly.
+* Speeds: walk 1.4 m/s, run 3.6 m/s (the walk / run clips' own pace), creep 0.7 m/s.
+* **Record walk** plays the timeline from the playhead and writes a transform key every frame
+  plus a **gait** track (speed, distance walked), both thinned where linear interpolation
+  reproduces them; recording stops with *Stop recording*, when playback stops or reaches the end,
+  or when a loop wraps. The gait track blends idle → walk → run by speed and phases the cycles by
+  distance, so feet keep pace with the ground and stand still when the character stops; while
+  it has keys it replaces the character's clip. Each recording is one undo step and replaces
+  keys in its frame range only.
+* Driving without recording moves the character and keeps the new position (when it has no
+  transform track).
 
 ## Audio (`src/audio/`)
 
