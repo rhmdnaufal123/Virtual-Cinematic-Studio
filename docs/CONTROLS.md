@@ -1,0 +1,95 @@
+# Controls and layouts
+
+Source: `src/engine/NavigationController.ts`, `src/engine/Engine.ts` (pointer / touch handling),
+`src/app/shortcuts.ts`, `src/app/App.tsx`, `src/ui/mobile/Joysticks.tsx`. **Help → Keyboard
+shortcuts** (or **?**) shows the same table in the app.
+
+## Layouts
+
+| Width | Layout |
+| --- | --- |
+| ≥ 1180 px (desktop) | Menu bar, left icon rail + library panel, viewport with floating toolbars, inspector on the right, resizable bottom dock (timeline and / or storyboard). |
+| 720–1179 px (tablet / iPad) | Compact top bar; library and inspector open as overlays over the viewport; compact timeline; on touch devices the PIP docks top-right so it never sits under a joystick. |
+| < 720 px (phone) | Viewport full width; bottom tab bar (Library, Scene / Edit, Timeline, Shots, Sticks) opening bottom sheets above the tab bar; on-screen joysticks; the Mobile graphics preset. |
+
+## Viewport navigation (fly mode is the default; **O** toggles orbit)
+
+| Input | Action |
+| --- | --- |
+| RMB drag | Look around |
+| W / A / S / D | Forward / left / back / right (always active, so gizmo tools are on 1–4) |
+| Q / E | Down / up |
+| Arrow keys | ↑↓ move, ←→ turn |
+| Shift / Ctrl held | 3× faster / 4× slower |
+| MMB drag | Pan |
+| Alt + LMB drag | Orbit around the pivot |
+| Wheel | Dolly; in camera view the wheel zooms the focal length |
+| F | Frame selection |
+| Gamepad | Left stick move, right stick look, triggers down / up, A = faster |
+
+Toolbar → navigation popover: speed presets (very slow 0.5, slow 1.5, normal 4, fast 9, very
+fast 20 m/s, or custom), look sensitivity (horizontal / vertical), smoothing, invert Y,
+**collision** with environment walls, and **pilot camera** (fly the selected cine camera
+directly).
+
+## Touch (iPad / phone)
+
+| Gesture | Action |
+| --- | --- |
+| 1-finger drag | Look (fly) or orbit (orbit mode) |
+| Pinch | Dolly |
+| 2-finger drag | Pan |
+| 2-finger twist | Orbit around the pivot |
+| Tap | Select |
+| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down. Toggle from the *Sticks* tab or View → On-screen joysticks. |
+
+A pen (Apple Pencil, Wacom) acts as a precise pointer: tap to select, drag gizmo handles,
+scrub the timeline and drag keys.
+
+## Editing
+
+| Key | Action |
+| --- | --- |
+| 1 / 2 / 3 / 4 | Select / move / rotate / scale tool |
+| L | World / local gizmo space |
+| Ctrl while dragging a gizmo | Snap (grid size, angle and scale steps in the magnet popover; surface snapping drops objects onto what is below) |
+| Click / Shift+click / Ctrl+click | Select / add / toggle |
+| Del | Delete |
+| Ctrl+D | Duplicate |
+| Ctrl+G / Ctrl+Shift+G | Group / ungroup |
+| Ctrl+A | Select all |
+| Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) | Undo / redo |
+| Ctrl+S | Save |
+| Ctrl+I | Import files |
+| G | Grid |
+
+Hierarchy: drag onto an item to parent, Alt-drop to reorder, drop on empty space to unparent,
+double-click to rename, eye / lock toggles, filter field.
+
+## Camera, timeline and output
+
+| Key | Action |
+| --- | --- |
+| C | Camera view ↔ perspective |
+| Numpad 5 / 0 / 7 / 1 / 3 | Perspective / camera / top / front / side |
+| P | Picture-in-picture camera preview |
+| Ctrl+Shift+C | New camera from the current view |
+| Space | Play / pause |
+| , / . | Previous / next frame |
+| Home / End | Start / end |
+| K | Key selected transforms |
+| M | Add marker |
+| T / B / N | Toggle timeline / storyboard / inspector |
+| Ctrl+Shift+S | Capture storyboard shot |
+| Ctrl+R | Render dialog |
+| F12 | Quick screenshot |
+
+Viewport overlays (View menu or toolbar): grid, axes, safe frame, action safe, title safe, rule
+of thirds, golden ratio, golden spiral, symmetry, crosshair, horizon, camera frustums, light
+helpers, camera path, focus plane, letterbox, and statistics (fps, frame time, draw calls,
+primitives, render scale).
+
+Views: perspective, camera, top, front, side (toolbar menu or numpad), plus multi-view
+(perspective + top / front / side). Shading: **Lit**, **Clay** (every surface a neutral grey,
+to judge light and shadow without textures) and **Wireframe**. Shading affects the editor
+viewport (and the PIP) only; renders and exports are always lit.

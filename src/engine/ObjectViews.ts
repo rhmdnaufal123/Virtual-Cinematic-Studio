@@ -84,7 +84,7 @@ function applyMaterialOverride(root: Entity, o: MaterialOverride | null, cache: 
   const renders = root.findComponents('render') as RenderComponent[];
   for (const r of renders)
     for (const mi of r.meshInstances) {
-      const orig = (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat ?? (mi.material as StandardMaterial);
+      const orig = (mi as MeshInstance & { __origMat?: StandardMaterial; __litMat?: StandardMaterial }).__origMat ?? (mi as MeshInstance & { __litMat?: StandardMaterial }).__litMat ?? (mi.material as StandardMaterial);
       (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat = orig;
       if (!o) {
         mi.material = orig;

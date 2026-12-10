@@ -87,6 +87,8 @@ export interface EditorState {
   overlays: Overlays;
   multiView: boolean;
   pip: boolean;
+  /** Viewport shading (editor only; renders and exports are always lit). */
+  shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
   playback: { playing: boolean; frame: number; speed: number };
   /** Camera currently looked through during playback (camera cuts) — runtime only. */
@@ -212,6 +214,7 @@ export const useEditor = create<EditorState>()(
     },
     multiView: false,
     pip: true,
+    shading: 'lit',
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },
     playbackCameraId: null,

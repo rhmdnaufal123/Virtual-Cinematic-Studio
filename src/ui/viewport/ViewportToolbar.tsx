@@ -43,7 +43,16 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
             { divider: true as const },
             { heading: 'Look through camera' },
             ...cams.map((c) => ({ label: c.name, checked: scene.activeCameraId === c.id && s.viewMode === 'camera', onClick: () => (s.setActiveCamera(c.id), s.setViewMode('camera')) })),
-            { label: 'New camera from view', icon: 'plus', onClick: () => addCamera({ fromView: true }) }
+            { label: 'New camera from view', icon: 'plus', onClick: () => addCamera({ fromView: true }) },
+            { divider: true as const },
+            { heading: 'Shading (viewport only)' },
+            ...(
+              [
+                ['lit', 'Lit'],
+                ['clay', 'Clay (lighting check)'],
+                ['wireframe', 'Wireframe']
+              ] as const
+            ).map(([v, label]) => ({ label, checked: s.shading === v, onClick: () => useEditor.setState({ shading: v }) }))
           ]}
         />
         <Menu title="Overlays & guides" trigger={<Icon name="grid" size={16} />} items={overlayMenuItems()} align="right" />

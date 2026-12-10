@@ -1,5 +1,11 @@
 import {
   ADDRESS_CLAMP_TO_EDGE,
+  RENDERSTYLE_SOLID,
+  RENDERSTYLE_WIREFRAME,
+  StandardMaterial,
+  type Material,
+  type MeshInstance,
+  type RenderComponent,
   ADDRESS_REPEAT,
   FILTER_LINEAR,
   PIXELFORMAT_SRGBA8,
@@ -576,7 +582,51 @@ export class Engine {
     return { ...d, settings: { ...d.settings, focalLengthMm: fl ?? d.settings.focalLengthMm, focusDistanceM: fd ?? d.settings.focusDistanceM, aperture: ap ?? d.settings.aperture } };
   }
 
+  private clayMat: StandardMaterial | null = null;
+  private shadingTimer = 0;
+  private appliedShading: 'lit' | 'clay' | 'wireframe' = 'lit';
+  /**
+   * Viewport shading: swaps every world mesh to a neutral clay material or wireframe. Runs when
+   * the mode changes and twice a second (to catch new objects); captures always render lit.
+   */
+  private applyShading(dt: number) {
+    const mode = this.capturing ? 'lit' : useEditor.getState().shading;
+    this.shadingTimer += dt;
+    if (mode === this.appliedShading && (mode === 'lit' || this.shadingTimer < 0.5)) return;
+    this.shadingTimer = 0;
+    if (!this.clayMat) {
+      const m = new StandardMaterial();
+      m.name = 'viewport-clay';
+      m.useMetalness = true;
+      m.metalness = 0;
+      m.gloss = 0.25;
+      m.diffuse = new Color(0.62, 0.62, 0.6);
+      m.update();
+      this.clayMat = m;
+    }
+    const clay = this.clayMat;
+    const allowed = new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id]);
+    for (const r of this.app.root.findComponents('render') as RenderComponent[]) {
+      if (!r.layers.some((l) => allowed.has(l))) continue;
+      r.renderStyle = mode === 'wireframe' ? RENDERSTYLE_WIREFRAME : RENDERSTYLE_SOLID;
+      for (const mi of r.meshInstances) {
+        const m = mi as MeshInstance & { __litMat?: Material | null };
+        if (mode === 'clay') {
+          if (mi.material !== clay) {
+            m.__litMat = mi.material;
+            mi.material = clay;
+          }
+        } else if (m.__litMat) {
+          if (mi.material === clay) mi.material = m.__litMat;
+          delete m.__litMat;
+        }
+      }
+    }
+    this.appliedShading = mode;
+  }
+
   private update(dt: number) {
+    this.applyShading(dt);
     const s = useEditor.getState();
     const scene = s.scene();
     const tl = scene.timeline;
