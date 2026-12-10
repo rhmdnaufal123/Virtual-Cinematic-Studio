@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEditor } from '@/app/store';
 import { ACCEPT, importFiles, placeAsset, type ImportResult } from '@/assets/Importer';
-import { PROVIDERS, type ProviderItem, type ProviderKind } from '@/assets/providers';
+import { NO_FILTERS, PROVIDERS, type ProviderItem, type ProviderKind, type SearchFilters } from '@/assets/providers';
 import { backendHealth, type BackendHealth } from '@/assets/providers/net';
 import { Storage } from '@/project/Storage';
 import type { AssetType } from '@/project/types';
 import { Badge, Button, Chips, cx, Empty, SearchField, Select } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LicenseInfo } from '../inspector/Inspector';
+import { SketchfabConnect } from './SketchfabConnect';
 
 const TYPE_ICON: Record<AssetType, string> = { model: 'box', texture: 'image', hdri: 'sun', audio: 'audio', splat: 'sparkles', lut: 'film', animation: 'play', scene: 'folder' };
 
@@ -185,6 +186,7 @@ export function OnlinePanel() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [res, setRes] = useState<'1k' | '2k' | '4k'>('1k');
+  const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
   const [dl, setDl] = useState<{ id: string; p: number; label: string } | null>(null);
   const [health, setHealth] = useState<BackendHealth | null | undefined>(undefined);
   const abort = useRef<AbortController | null>(null);
@@ -201,7 +203,7 @@ export function OnlinePanel() {
     setLoading(true);
     setErr(null);
     try {
-      const page = await provider.search(q, kind, cursor, ac.signal);
+      const page = await provider.search(q, kind, cursor, ac.signal, provider.filters ? filters : undefined);
       setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
       setNext(page.next);
       setTotal(page.total);
@@ -217,7 +219,7 @@ export function OnlinePanel() {
       const t = setTimeout(() => void search(null), q ? 350 : 0);
       return () => clearTimeout(t);
     }
-  }, [pid, kind, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pid, kind, q, filters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const download = async (item: ProviderItem) => {
     if (!provider.download) return;
@@ -243,8 +245,8 @@ export function OnlinePanel() {
         )}
         {provider.credit}
         {health === null && provider.access === 'backend' && <div className="mt-1 text-amber-300">Backend not reachable — run `npm run server` (see docs/BACKEND.md).</div>}
-        {pid === 'sketchfab' && health !== undefined && !health?.providers.sketchfab?.enabled && <div className="mt-1 text-amber-300">Search works; in-app download needs the backend with a Sketchfab API token. You can still open the model page.</div>}
       </div>
+      {pid === 'sketchfab' && <SketchfabConnect onChange={() => void search(null)} />}
       {provider.access === 'link' ? (
         <div className="space-y-2">
           <a href={provider.homepage} target="_blank" rel="noreferrer noopener" className="flex items-center justify-center gap-1 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-ink-950">
@@ -260,8 +262,15 @@ export function OnlinePanel() {
             <div className="flex-1">
               <SearchField value={q} onChange={setQ} placeholder={`Search ${provider.name}…`} />
             </div>
-            <Select className="w-16" value={res} onChange={setRes} options={(['1k', '2k', '4k'] as const).map((r) => ({ value: r, label: r.toUpperCase() }))} />
+            {pid !== 'sketchfab' && <Select className="w-16" value={res} onChange={setRes} options={(['1k', '2k', '4k'] as const).map((r) => ({ value: r, label: r.toUpperCase() }))} />}
           </div>
+          {provider.filters && (
+            <div className="grid grid-cols-3 gap-1" aria-label="Search filters">
+              <Select value={filters.license} onChange={(v) => setFilters((f) => ({ ...f, license: v }))} options={[{ value: 'any', label: 'Any licence' }, { value: 'commercial', label: 'Commercial use' }, { value: 'cc0', label: 'CC0 only' }]} />
+              <Select value={filters.motion} onChange={(v) => setFilters((f) => ({ ...f, motion: v }))} options={[{ value: 'any', label: 'Any motion' }, { value: 'animated', label: 'Animated' }, { value: 'static', label: 'Static' }]} />
+              <Select value={filters.poly} onChange={(v) => setFilters((f) => ({ ...f, poly: v }))} options={[{ value: 'any', label: 'Any poly' }, { value: 'low', label: 'Low poly ≤10k' }, { value: 'high', label: 'High poly ≥100k' }]} />
+            </div>
+          )}
           {total !== undefined && <div className="text-[10px] text-ink-400">{total.toLocaleString()} results</div>}
           {err && <div className="rounded bg-red-500/10 p-2 text-[11px] text-red-200">{err}</div>}
           <div className="grid grid-cols-2 gap-1.5">
@@ -291,7 +300,7 @@ export function OnlinePanel() {
                     </div>
                   ) : (
                     <Button size="sm" className="w-full" disabled={!it.downloadable || !!dl} onClick={() => void download(it)} title={it.downloadable ? 'Download into the project' : 'Download not available in-app — open the source page'}>
-                      {it.downloadable ? (kind === 'hdri' ? 'Use HDRI' : kind === 'texture' ? 'Get material' : 'Import') : 'Open page only'}
+                      {it.downloadable ? (kind === 'hdri' ? 'Use HDRI' : kind === 'texture' ? 'Get material' : 'Import') : pid === 'sketchfab' ? 'Connect account to import' : 'Open page only'}
                     </Button>
                   )}
                 </div>

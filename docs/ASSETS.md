@@ -60,11 +60,34 @@ and `download(item, { resolution })`, plus `credit`, `homepage` and an `access` 
 | --- | --- | --- | --- |
 | **Poly Haven** | HDRIs, textures, models | Direct public API (`api.polyhaven.com`, CORS-enabled); 1k / 2k / 4k | CC0. The panel shows **"Powered by Poly Haven"** with a link, as their API terms ask, and says Poly Haven does not endorse the app. |
 | **ambientCG** | PBR materials | Through the backend (`/api/providers/ambientcg/*`): ambientCG's API sends no CORS headers | CC0 1.0, credit line shown. |
-| **Sketchfab** | Downloadable models | Search is public; **download needs an API token**, kept on the backend (`SKETCHFAB_API_TOKEN`) | Only models whose authors enabled downloads; each keeps its Creative Commons licence (CC BY, BY-SA, BY-ND, BY-NC …), author and source link; non-commercial licences are flagged. |
+| **Sketchfab** | Downloadable models | Search is public, with filters (commercial use / CC0, animated / static, low ≤ 10k / high ≥ 100k faces). **Download uses the user's own Sketchfab account**: see *Connecting a Sketchfab account* below | Only models whose authors enabled downloads; each keeps its licence (CC BY, BY-SA, BY-ND, BY-NC, CC0, Free Standard …), author and source link; non-commercial licences are flagged. |
 | Kenney, Smithsonian 3D (CC0), NASA 3D Resources, CGTrader free | Models | **Link only**: these sources offer no public download API we may use, so the app opens the official page and you import the downloaded file | Licence text shown per source. |
 
 No scraping and no downloads without permission: providers use documented public endpoints
-only. API keys and tokens never reach the browser.
+only. The app ships no API keys; a server-wide key (if any) stays on the backend.
+
+### Connecting a Sketchfab account
+
+Sketchfab serves downloads only to a signed-in Sketchfab user, through that user's **personal API
+token**. Online → Sketchfab → **Sketchfab account → Connect**:
+
+1. On sketchfab.com open *Settings → Password & API* and copy the **API token**.
+2. Paste it into the field (it is masked; the eye button reveals it) and press *Connect*. The app
+   asks Sketchfab `GET /v3/me` with it and shows *Connected as …*, or the error if Sketchfab
+   rejects it.
+3. *Import* on any result now downloads the model's GLB (or glTF ZIP, packed to GLB in the
+   browser) into the project, with its licence and author.
+
+Where the token is kept (`src/assets/providers/SketchfabAccount.ts`):
+
+| Situation | Storage | Who sees the token |
+| --- | --- | --- |
+| Signed in to the companion backend, *Save in my cloud account* | `PUT /api/me/connections/sketchfab`: the backend checks it with Sketchfab and stores it **AES-256-GCM encrypted** with the account (key derived from `AUTH_SECRET`). Downloads go through `/api/providers/sketchfab/download/:uid`. | The backend only; it is never returned to any browser. |
+| No backend (GitHub Pages / installed iPad app) or *This device only* | This browser's `localStorage` (`vcs.sketchfab.token`). Requests go straight from the browser to `api.sketchfab.com` (which allows cross-origin requests) and to Sketchfab's file storage. | This browser profile. Use *Disconnect* on shared devices. |
+
+Order of use: cloud account connection → this device's token → the server's
+`SKETCHFAB_API_TOKEN` (optional fallback). *Disconnect* removes the token from wherever it was
+saved. Downloads count against the user's own Sketchfab account and its limits.
 
 ### What a download does
 

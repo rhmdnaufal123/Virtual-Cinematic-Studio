@@ -45,8 +45,10 @@ to the app. `downloadBlob` (`src/project/FileSave.ts`) therefore uses the **shar
 * On iPadOS the Home Screen app has its **own** storage, separate from Safari: projects saved in a
   Safari tab do not appear in the installed app. Move them with *File → Export project + assets
   (.zip)* and *File → Import files…*, or with cloud sync (needs the backend).
-* Online asset sources work when the device is online; cloud sync, ambientCG and Sketchfab need
-  the backend (`docs/BACKEND.md`), which GitHub Pages does not run. Poly Haven works directly.
+* Online asset sources work when the device is online. Poly Haven works directly; Sketchfab
+  works directly once you connect your Sketchfab account (Online → Sketchfab → *Connect*, paste
+  your API token; it is kept on the device). Cloud sync and ambientCG need the backend
+  (`docs/BACKEND.md`), which GitHub Pages does not run.
 
 ## Hosting on GitHub Pages
 

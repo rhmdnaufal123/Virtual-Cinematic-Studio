@@ -23,6 +23,17 @@ export interface SearchPage {
   total?: number;
 }
 
+/** Optional search filters (providers that support them set `filters: true`). */
+export interface SearchFilters {
+  /** commercial: hide non-commercial licences; cc0: public domain only */
+  license: 'any' | 'commercial' | 'cc0';
+  motion: 'any' | 'animated' | 'static';
+  /** low: ≤ 10k faces, high: ≥ 100k faces */
+  poly: 'any' | 'low' | 'high';
+}
+
+export const NO_FILTERS: SearchFilters = { license: 'any', motion: 'any', poly: 'any' };
+
 export interface DownloadOptions {
   resolution: '1k' | '2k' | '4k';
   onProgress?: (p: number, label: string) => void;
@@ -44,6 +55,8 @@ export interface AssetProvider {
   credit: string;
   /** 'direct' = browser API; 'backend' = needs the companion server; 'link' = browse on the site, import manually. */
   access: 'direct' | 'backend' | 'link';
-  search?: (query: string, kind: ProviderKind, cursor: string | null, signal?: AbortSignal) => Promise<SearchPage>;
+  /** Supports SearchFilters. */
+  filters?: boolean;
+  search?: (query: string, kind: ProviderKind, cursor: string | null, signal?: AbortSignal, filters?: SearchFilters) => Promise<SearchPage>;
   download?: (item: ProviderItem, opts: DownloadOptions) => Promise<DownloadResult>;
 }

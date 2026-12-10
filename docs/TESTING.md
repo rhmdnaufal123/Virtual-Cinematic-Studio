@@ -8,7 +8,7 @@
 | `tests/animation.test.ts` | Bézier ease endpoints and monotonicity; linear / step / clamping; Catmull-Rom passes through keys; shortest-path rotation; muted tracks; camera cuts; timecode; **every one of the 30 camera moves** produces finite keys inside the requested range; dolly direction, pan amount, dolly-zoom focal / distance relation. |
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
-| `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, delete. |
+| `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
 
 `npm run build` runs `tsc -b` (strict TypeScript over `src` and `tests`) before the Vite build.
 
@@ -32,9 +32,14 @@ Done with Playwright during development; screenshots were inspected, not only sa
 * Shading modes (lit / clay / wireframe).
 * Production build served by the backend (`STATIC_DIR=dist`): loads without console errors.
 
-Not testable headless here: WebGPU (no adapter, so the WebGL 2 fallback was used), real touch
-hardware, Apple Pencil, gamepads, audio output, and Sketchfab downloads (they need a personal
-API token).
+* Sketchfab account in the browser with Sketchfab's API simulated (Playwright routes): wrong
+  token rejected with a message, connect, *Import* downloads and places the model with licence and
+  author, connection survives reload, disconnect clears it. Search filters against the live API.
+* GI WGSL validated with the browser's WebGPU shader compiler.
+
+Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
+soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
+Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).
 
 ## Manual QA checklist (per release)
 
@@ -53,7 +58,7 @@ API token).
 8. **Render**: still in each format; video MP4 and WebM at 720p and 4K, with audio; PNG
    sequence; MediaRecorder fallback (Firefox).
 9. **Assets**: import every supported format; refused formats show the conversion hint;
-   Poly Haven HDRI / texture / model; ambientCG; Sketchfab with a token; licence shown and
+   Poly Haven HDRI / texture / model; ambientCG; Sketchfab account connect / import / disconnect (device and cloud); licence shown and
    `CREDITS.txt` in the project ZIP.
 10. **Persistence**: reload restores the last project; version history restore; project
     JSON / ZIP export and re-import; cloud upload / open on a second browser.

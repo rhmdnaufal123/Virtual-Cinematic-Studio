@@ -8,7 +8,11 @@
  *  - Provider proxies: keeps third-party API keys on the server, never in the browser.
  *      /api/providers/ambientcg/search    (ambientCG has no CORS → must be proxied)
  *      /api/providers/ambientcg/download  (whitelisted file names only)
- *      /api/providers/sketchfab/download/:uid  (needs SKETCHFAB_API_TOKEN)
+ *      /api/providers/sketchfab/download/:uid  (the signed-in user's connected Sketchfab account,
+ *                                               else SKETCHFAB_API_TOKEN)
+ *  - Connected accounts: /api/me/connections — a user's own third-party token (Sketchfab) is
+ *    verified with the provider and stored encrypted (AES-256-GCM, key derived from AUTH_SECRET);
+ *    it is never returned to the browser.
  *
  * Environment (see .env.example): PORT, HOST, DATA_DIR, AUTH_SECRET, SKETCHFAB_API_TOKEN,
  * MAX_ASSET_MB, MAX_PROJECT_MB, ALLOW_REGISTRATION, CORS_ORIGIN, STATIC_DIR.
@@ -354,11 +358,76 @@ async function ambientcgDownload(url, res) {
   await relay(r, res, 'application/zip');
 }
 
-async function sketchfabDownload(uid, res) {
-  if (!SKETCHFAB_TOKEN) throw new HttpError(503, 'SKETCHFAB_API_TOKEN is not configured on the server');
+// ─────────────────────────────── connected accounts ───────────────────────────────
+
+const connKey = crypto.hkdfSync('sha256', AUTH_SECRET, 'vcs-connections', 'provider-tokens', 32);
+const connFile = (uid) => path.join(userDir(uid), 'connections.json');
+
+function sealSecret(plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', Buffer.from(connKey), iv);
+  const data = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return { iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') };
+}
+
+function openSecret(box) {
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', Buffer.from(connKey), Buffer.from(box.iv, 'base64'));
+    d.setAuthTag(Buffer.from(box.tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(box.data, 'base64')), d.final()]).toString('utf8');
+  } catch {
+    return null; // AUTH_SECRET changed or file tampered with: treat as not connected
+  }
+}
+
+async function sketchfabMe(token) {
+  const r = await upstream('https://api.sketchfab.com/v3/me', { headers: { Authorization: `Token ${token}` } });
+  if (r.status === 401 || r.status === 403) throw new HttpError(400, 'Sketchfab rejected this token. Copy it again from Settings → Password & API.');
+  if (!r.ok) throw new HttpError(502, `Sketchfab responded ${r.status}`);
+  const me = await r.json();
+  return { username: String(me.username ?? '?').slice(0, 100), displayName: String(me.displayName || me.username || '?').slice(0, 100) };
+}
+
+async function listConnections(user) {
+  const c = await readJsonFile(connFile(user.id), {});
+  return { sketchfab: c.sketchfab ? { connected: true, user: c.sketchfab.user, savedAt: c.sketchfab.savedAt } : { connected: false } };
+}
+
+async function putSketchfabConnection(user, req) {
+  rateLimit(req, 'connect', 30);
+  const { token } = await readJson(req, 4096);
+  if (typeof token !== 'string' || !/^[A-Za-z0-9]{20,64}$/.test(token)) throw new HttpError(400, 'That does not look like a Sketchfab API token');
+  const sfUser = await sketchfabMe(token);
+  const c = await readJsonFile(connFile(user.id), {});
+  c.sketchfab = { box: sealSecret(token), user: sfUser, savedAt: Date.now() };
+  await writeFileAtomic(connFile(user.id), JSON.stringify(c));
+  return { user: sfUser };
+}
+
+async function deleteConnection(user, provider) {
+  const c = await readJsonFile(connFile(user.id), {});
+  delete c[provider];
+  await writeFileAtomic(connFile(user.id), JSON.stringify(c));
+}
+
+/** The signed-in user's own Sketchfab token, if they connected one. */
+async function userSketchfabToken(req) {
+  if (!/^Bearer\s+/i.test(req.headers.authorization ?? '')) return null;
+  const user = await requireUser(req).catch(() => null);
+  if (!user) return null;
+  const c = await readJsonFile(connFile(user.id), {});
+  return c.sketchfab ? openSecret(c.sketchfab.box) : null;
+}
+
+async function sketchfabDownload(uid, req, res) {
   if (!/^[a-f0-9]{32}$/i.test(uid)) throw new HttpError(400, 'Invalid Sketchfab model id');
-  const r = await upstream(`https://api.sketchfab.com/v3/models/${uid}/download`, { headers: { Authorization: `Token ${SKETCHFAB_TOKEN}` } });
-  if (r.status === 401 || r.status === 403) throw new HttpError(502, 'Sketchfab rejected the server token or the model is not downloadable');
+  const own = await userSketchfabToken(req);
+  const token = own ?? SKETCHFAB_TOKEN;
+  if (!token) throw new HttpError(503, 'Connect your Sketchfab account (Online panel → Sketchfab) to download models');
+  const r = await upstream(`https://api.sketchfab.com/v3/models/${uid}/download`, { headers: { Authorization: `Token ${token}` } });
+  if (r.status === 401) throw new HttpError(502, own ? 'Sketchfab no longer accepts your saved token — connect your account again' : 'Sketchfab rejected the server token');
+  if (r.status === 403) throw new HttpError(403, 'This model is not downloadable');
+  if (r.status === 429) throw new HttpError(429, 'Sketchfab download limit reached — try again later');
   if (r.status === 404) throw new HttpError(404, 'Model not found or not downloadable');
   if (!r.ok) throw new HttpError(502, `Sketchfab responded ${r.status}`);
   const d = await r.json();
@@ -422,7 +491,7 @@ async function route(req, res) {
       registration: ALLOW_REGISTRATION,
       providers: {
         ambientcg: { enabled: true },
-        sketchfab: SKETCHFAB_TOKEN ? { enabled: true } : { enabled: false, reason: 'SKETCHFAB_API_TOKEN not set' },
+        sketchfab: SKETCHFAB_TOKEN ? { enabled: true, userAccounts: true } : { enabled: false, userAccounts: true, reason: 'no server token; users can connect their own Sketchfab account' },
         polyhaven: { enabled: true }
       }
     });
@@ -432,11 +501,19 @@ async function route(req, res) {
   if (p === '/api/auth/login' && m === 'POST') return send(res, 200, await login(req));
   if (p === '/api/auth/me' && m === 'GET') return send(res, 200, await requireUser(req));
 
+  // connected third-party accounts (tokens are write-only from the browser's point of view)
+  if (p === '/api/me/connections' && m === 'GET') return send(res, 200, await listConnections(await requireUser(req)));
+  if (p === '/api/me/connections/sketchfab') {
+    const user = await requireUser(req);
+    if (m === 'PUT') return send(res, 200, await putSketchfabConnection(user, req));
+    if (m === 'DELETE') return send(res, 204, await deleteConnection(user, 'sketchfab'));
+  }
+
   // providers
   if (p === '/api/providers/ambientcg/search' && m === 'GET') return send(res, 200, await ambientcgSearch(url));
   if (p === '/api/providers/ambientcg/download' && m === 'GET') return ambientcgDownload(url, res);
   let mm = /^\/api\/providers\/sketchfab\/download\/([^/]+)$/.exec(p);
-  if (mm && m === 'GET') return sketchfabDownload(mm[1], res);
+  if (mm && m === 'GET') return sketchfabDownload(mm[1], req, res);
 
   // projects
   if (p === '/api/projects' && m === 'GET') return send(res, 200, await listProjects(await requireUser(req)));
@@ -479,7 +556,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await fsp.mkdir(DATA_DIR, { recursive: true });
   createServer().listen(PORT, HOST, () => {
     console.log(`Virtual Cinematic Studio backend ${VERSION} on http://${HOST}:${PORT}  (data: ${DATA_DIR})`);
-    console.log(`  Sketchfab downloads: ${SKETCHFAB_TOKEN ? 'enabled' : 'disabled (set SKETCHFAB_API_TOKEN)'}`);
+    console.log(`  Sketchfab downloads: users' connected accounts${SKETCHFAB_TOKEN ? ' + server token' : ''}`);
     if (STATIC_DIR) console.log(`  Serving static app from ${STATIC_DIR}`);
   });
 }

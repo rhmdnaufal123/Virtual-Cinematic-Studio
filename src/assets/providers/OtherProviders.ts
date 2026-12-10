@@ -5,13 +5,15 @@ import type { AssetLicense } from '@/project/types';
 import { gltfStats, packGltf, parseGlb, type GltfJson } from '../GlbWriter';
 import { placeAsset, storeAsset } from '../Importer';
 import { backendHealth, fetchBytes, fetchJson } from './net';
-import type { AssetProvider, ProviderItem } from './types';
+import { SketchfabAccount } from './SketchfabAccount';
+import { NO_FILTERS, type AssetProvider, type ProviderItem } from './types';
 
 // ───────────────────────────── Sketchfab ─────────────────────────────
 /**
- * Sketchfab Data API v3. Search is public (CORS-enabled). Downloading needs an API token, which
- * stays on the companion backend (SKETCHFAB_API_TOKEN) — it is never sent to the browser.
- * Only models the author marked downloadable are listed; each keeps its Creative Commons licence.
+ * Sketchfab Data API v3. Search is public (CORS-enabled). Downloading needs the user's own
+ * Sketchfab account (personal API token), connected in the Online panel and kept either encrypted
+ * with their cloud account or on this device — see SketchfabAccount.ts. The app has no token of
+ * its own. Only models the author marked downloadable are listed; each keeps its licence.
  */
 const CC: Record<string, { url: string; attribution: boolean; commercial: boolean }> = {
   'CC Attribution': { url: 'https://creativecommons.org/licenses/by/4.0/', attribution: true, commercial: true },
@@ -21,6 +23,7 @@ const CC: Record<string, { url: string; attribution: boolean; commercial: boolea
   'CC Attribution-NonCommercial-ShareAlike': { url: 'https://creativecommons.org/licenses/by-nc-sa/4.0/', attribution: true, commercial: false },
   'CC Attribution-NonCommercial-NoDerivs': { url: 'https://creativecommons.org/licenses/by-nc-nd/4.0/', attribution: true, commercial: false },
   CC0: { url: 'https://creativecommons.org/publicdomain/zero/1.0/', attribution: false, commercial: true },
+  'CC0 Public Domain': { url: 'https://creativecommons.org/publicdomain/zero/1.0/', attribution: false, commercial: true },
   'Free Standard': { url: 'https://sketchfab.com/licenses', attribution: false, commercial: true }
 };
 
@@ -48,13 +51,27 @@ export const Sketchfab: AssetProvider = {
   kinds: ['model'],
   credit: 'Models by their Sketchfab authors under the licence shown on each item. Attribution is saved with the asset and exported in CREDITS.txt.',
   access: 'direct',
-  async search(query, _kind, cursor, signal) {
-    const url = cursor ?? `https://api.sketchfab.com/v3/search?type=models&downloadable=true&count=24&q=${encodeURIComponent(query || 'prop')}`;
+  filters: true,
+  async search(query, _kind, cursor, signal, filters = NO_FILTERS) {
+    let url = cursor;
+    if (!url) {
+      const u = new URL('https://api.sketchfab.com/v3/search');
+      u.searchParams.set('type', 'models');
+      u.searchParams.set('downloadable', 'true');
+      u.searchParams.set('count', '24');
+      u.searchParams.set('q', query || 'prop');
+      if (filters.license === 'cc0') u.searchParams.set('license', 'cc0');
+      if (filters.motion !== 'any') u.searchParams.set('animated', String(filters.motion === 'animated'));
+      if (filters.poly === 'low') u.searchParams.set('max_face_count', '10000');
+      if (filters.poly === 'high') u.searchParams.set('min_face_count', '100000');
+      url = u.toString();
+    }
     const d = await fetchJson<{ results: SfModel[]; next: string | null }>(url, signal);
-    const health = await backendHealth();
-    const canDl = !!health?.providers.sketchfab?.enabled;
+    const canDl = (await SketchfabAccount.route()).via !== 'none';
+    // the API takes one licence at a time, so "commercial use" drops NC licences from each page
+    const results = filters.license === 'commercial' ? d.results.filter((m) => sfLicense(m).commercialUse === true) : d.results;
     return {
-      items: d.results.map((m) => {
+      items: results.map((m) => {
         const thumbs = [...(m.thumbnails?.images ?? [])].sort((a, b) => a.width - b.width);
         return {
           id: m.uid,
@@ -72,9 +89,7 @@ export const Sketchfab: AssetProvider = {
     };
   },
   async download(item, opts) {
-    const health = await backendHealth();
-    if (!health?.providers.sketchfab?.enabled) throw new Error('Sketchfab downloads need the companion backend with SKETCHFAB_API_TOKEN set (see docs/BACKEND.md). Open the model page to download manually, then import the file.');
-    let bytes = await fetchBytes(`/api/providers/sketchfab/download/${encodeURIComponent(item.id)}`, (l, t) => opts.onProgress?.(t ? l / t : 0, 'Downloading model'), opts.signal);
+    let bytes = await SketchfabAccount.download(item.id, opts.onProgress, opts.signal);
     // models without a GLB come as a glTF ZIP (scene.gltf + buffers + textures): pack it into one GLB
     if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
       opts.onProgress?.(1, 'Packing glTF');

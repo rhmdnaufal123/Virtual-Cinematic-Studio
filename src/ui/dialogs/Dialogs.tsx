@@ -591,7 +591,7 @@ export function AboutDialog() {
         </div>
         <div>
           <div className="font-semibold text-ink-100">Online content</div>
-          <p>Poly Haven (CC0, “Powered by Poly Haven”), Sketchfab (per-model Creative Commons licences, downloads via backend token), ambientCG (CC0, via backend). Kenney, Smithsonian 3D, NASA and CGTrader are linked to their official sites; the app does not scrape them. No provider endorses this app.</p>
+          <p>Poly Haven (CC0, “Powered by Poly Haven”), Sketchfab (per-model licences; downloads with your own connected Sketchfab account), ambientCG (CC0, via backend). Kenney, Smithsonian 3D, NASA and CGTrader are linked to their official sites; the app does not scrape them. No provider endorses this app.</p>
         </div>
         <p className="text-ink-400">Brand and product names of cameras, lenses and lights belong to their owners and are used only to identify the equipment being simulated.</p>
       </div>

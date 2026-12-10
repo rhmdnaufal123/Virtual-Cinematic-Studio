@@ -8,7 +8,11 @@ export async function fetchJson<T>(url: string, signal?: AbortSignal, init: Requ
 
 export async function fetchBytes(url: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal, init: RequestInit = {}): Promise<Uint8Array> {
   const r = await fetch(url, { ...init, signal });
-  if (!r.ok) throw new Error(`${r.status} ${r.statusText} — ${url.split('?')[0]}`);
+  if (!r.ok) {
+    // the companion backend answers errors as { error }; show that rather than the bare status
+    const body = r.headers.get('content-type')?.includes('json') ? ((await r.json().catch(() => null)) as { error?: string } | null) : null;
+    throw new Error(body?.error ?? `${r.status} ${r.statusText} — ${url.split('?')[0]}`);
+  }
   const total = Number(r.headers.get('content-length') ?? 0);
   if (!r.body) return new Uint8Array(await r.arrayBuffer());
   const reader = r.body.getReader();
