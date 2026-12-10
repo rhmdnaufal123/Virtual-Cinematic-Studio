@@ -43,6 +43,8 @@ import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Inte
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
 import { configureDecoders } from './Decoders';
+import { GlobalIllumination } from './gi/GlobalIllumination';
+import { DEFAULT_GI } from '@/project/types';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
 import { EnvironmentManager } from './EnvironmentManager';
@@ -147,6 +149,12 @@ export class Engine {
   private adaptiveTimer = 0;
   private adaptiveScale = 1;
   private capturing = false;
+  /** Probe global illumination (engine/gi). */
+  gi!: GlobalIllumination;
+  private giForce = false;
+  private giObjects: unknown = null;
+  private giEnvKey = '';
+  private giStatusAt = 0;
   private frameEndCallbacks: Array<() => void> = [];
   currentOptics: ResolvedOptics | null = null;
   private renderCameraId: string | null = null;
@@ -200,6 +208,15 @@ export class Engine {
     // camera bodies: opaque layer right after World, excluded from the PIP camera
     this.bodyLayer = new Layer({ name: 'CameraBodies' });
     layers.insert(this.bodyLayer, layers.getOpaqueIndex(world) + 1);
+
+    // global illumination: installs its shader chunks before any material compiles
+    this.gi = new GlobalIllumination(app, world, () => this.giFocus());
+    this.gi.onStatus = (st) => {
+      const now = performance.now();
+      if (st.state === 'baking' && st.progress > 0 && st.progress < 1 && now - this.giStatusAt < 150) return;
+      this.giStatusAt = now;
+      useEditor.setState({ giStatus: { state: st.state, progress: st.progress, probes: st.probes, dims: st.dims, bakeMs: st.bakeMs } });
+    };
 
     const shapes = createFlareShapes(device);
     this.view = new CineView(app, 'viewport-camera', [world, this.bodyLayer, depth, skybox, immediate, this.helperLayer], shapes);
@@ -352,6 +369,7 @@ export class Engine {
       bodyLayerId: this.bodyLayer.id,
       resolveAsset: (id) => this.resolveAsset(id),
       onAssetLoaded: (objectId, info) => {
+        this.gi.markDirty();
         const st = useEditor.getState();
         const obj = st.scene().objects[objectId];
         if (obj?.kind === 'model') {
@@ -386,6 +404,7 @@ export class Engine {
     for (const d of this.disposers) d();
     for (const v of this.views.values()) v.destroy();
     this.views.clear();
+    this.gi?.destroy();
     this.app?.destroy();
   }
 
@@ -397,6 +416,7 @@ export class Engine {
       const loaded = s.project.id !== this.projectId || scene.id !== this.sceneRef?.id;
       this.projectId = s.project.id;
       this.syncScene(scene, loaded);
+      this.syncGi(scene, loaded);
     }
     if (!prev || prev.selection !== s.selection || prev.gizmoMode !== s.gizmoMode || prev.gizmoSpace !== s.gizmoSpace || prev.snap !== s.snap || prev.viewMode !== s.viewMode) this.syncGizmo(s);
     if (!prev || prev.nav !== s.nav) this.syncNav(s);
@@ -592,7 +612,7 @@ export class Engine {
    * the mode changes and twice a second (to catch new objects); captures always render lit.
    */
   private applyShading(dt: number) {
-    const mode = this.capturing ? 'lit' : useEditor.getState().shading;
+    const mode = this.capturing || this.giForce ? 'lit' : useEditor.getState().shading;
     this.shadingTimer += dt;
     if (mode === this.appliedShading && (mode === 'lit' || this.shadingTimer < 0.5)) return;
     this.shadingTimer = 0;
@@ -627,9 +647,29 @@ export class Engine {
     this.appliedShading = mode;
   }
 
+  /** Centroid of the user's objects: where the probe grid is centred when the set is huge. */
+  private giFocus(): [number, number, number] | null {
+    const objs = Object.values(useEditor.getState().scene().objects).filter((o) => o.kind === 'character' || o.kind === 'prop' || o.kind === 'model' || o.kind === 'camera');
+    if (!objs.length) return null;
+    const c: [number, number, number] = [0, 0, 0];
+    for (const o of objs) for (let a = 0; a < 3; a++) c[a] += o.transform.position[a] / objs.length;
+    return c;
+  }
+
+  /** Feed GI settings; re-bake when objects or the environment (not the GI settings) change. */
+  private syncGi(scene: SceneDoc, loaded: boolean) {
+    const { gi, ...env } = scene.environment;
+    this.gi.setSettings(gi ?? DEFAULT_GI);
+    const envKey = JSON.stringify(env);
+    if (loaded || scene.objects !== this.giObjects || envKey !== this.giEnvKey) this.gi.markDirty(loaded ? 1500 : 900);
+    this.giObjects = scene.objects;
+    this.giEnvKey = envKey;
+  }
+
   private update(dt: number) {
     this.applyShading(dt);
     const s = useEditor.getState();
+    this.gi.update(dt, this.giForce || (!s.playback.playing && !this.capturing && !this.gizmoDragging && s.shading === 'lit'));
     const scene = s.scene();
     const tl = scene.timeline;
     const now = performance.now() / 1000;
@@ -1400,6 +1440,10 @@ export class Engine {
     const prevFrame = s.playback.frame;
     const wasPlaying = s.playback.playing;
     if (wasPlaying) s.setPlaying(false);
+    // finish any pending global-illumination bake first, so every frame has the same lighting
+    this.giForce = true;
+    await Promise.race([this.gi.whenReady(), new Promise((r) => setTimeout(r, 120_000))]);
+    this.giForce = false;
     this.capturing = true;
     this.capturingHideHelpers = true;
     this.renderCameraId = opts.cameraId ?? null;

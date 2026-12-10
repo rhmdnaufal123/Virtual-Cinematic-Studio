@@ -3,7 +3,7 @@ import { useEditor } from '@/app/store';
 import { engine } from '@/app/engineRef';
 import { Storage } from './Storage';
 import { createId } from './defaults';
-import type { ProjectDoc } from './types';
+import { DEFAULT_GI, type ProjectDoc } from './types';
 
 const AUTOSAVE_MS = 30_000;
 let autosaveTimer = 0;
@@ -28,6 +28,7 @@ export function validateProject(raw: unknown): ProjectDoc {
     s.bookmarks ??= [];
     s.timeline.audio ??= [];
     s.timeline.markers ??= [];
+    s.environment.gi ??= { ...DEFAULT_GI };
   }
   p.assets ??= [];
   if (!p.scenes.some((s) => s.id === p.activeSceneId)) p.activeSceneId = p.scenes[0].id;

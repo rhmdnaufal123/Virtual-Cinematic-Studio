@@ -201,6 +201,20 @@ export interface WeatherSettings {
   volumetricFog: boolean;
 }
 
+export type GiQuality = 'low' | 'medium' | 'high';
+
+/** Probe-based global illumination (engine/gi). */
+export interface GiSettings {
+  enabled: boolean;
+  quality: GiQuality;
+  /** Light bounces between surfaces (1–3). */
+  bounces: number;
+  /** Multiplier on bounce light (1 = physically based). */
+  intensity: number;
+}
+
+export const DEFAULT_GI: GiSettings = { enabled: true, quality: 'medium', bounces: 2, intensity: 1 };
+
 export interface EnvironmentSettings {
   presetId: string;
   seed: number;
@@ -211,6 +225,8 @@ export interface EnvironmentSettings {
   groundColor: string | null;
   ambientSound: string | null;
   ambientVolume: number;
+  /** Global illumination; missing in projects saved before it existed (→ DEFAULT_GI). */
+  gi?: GiSettings;
 }
 
 export type Interpolation = 'linear' | 'smooth' | 'bezier' | 'step';

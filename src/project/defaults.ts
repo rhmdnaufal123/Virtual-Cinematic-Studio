@@ -17,6 +17,7 @@ import type {
   Transform,
   Vec3T
 } from './types';
+import { DEFAULT_GI } from './types';
 
 let counter = 0;
 export function createId(prefix = 'obj'): string {
@@ -164,7 +165,8 @@ export function defaultEnvironment(presetId = 'studio'): EnvironmentSettings {
     weather: { rain: 0, snow: 0, dust: 0, wind: 0.2, fogDensity: 0, fogColor: '#b8c4d0', volumetricFog: false },
     groundColor: null,
     ambientSound: null,
-    ambientVolume: 0.5
+    ambientVolume: 0.5,
+    gi: { ...DEFAULT_GI }
   };
 }
 

@@ -25,6 +25,7 @@ src/
   environments/   EnvironmentLibrary (43 procedural sets with seeds / parameters)
   engine/         Engine (PlayCanvas app, sync loop, picking, gizmos, capture), CineView (camera + post stack),
                   ObjectViews (one view class per object kind), EnvironmentManager (sky, sun, weather, HDRI),
+                  gi/ (light-probe global illumination: capture, SH projection, shader chunks),
                   NavigationController (fly/orbit, keyboard, touch, gamepad), Kit / MeshMerger (procedural meshes),
                   PropLibrary, Physics (drop & settle bake)
   rendering/      PostEffects (exposure, grain, lens distortion), Looks (12 post presets), MaterialPresets

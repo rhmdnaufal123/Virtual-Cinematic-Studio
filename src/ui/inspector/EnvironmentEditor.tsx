@@ -4,7 +4,8 @@ import { getEnvironment } from '@/environments/EnvironmentLibrary';
 import { keySunTime } from '@/app/actions';
 import { AMBIENT_SOUNDS } from '@/audio/AmbientSounds';
 import { Button, ColorField, KeyButton, NumberField, Row, Section, Select, Slider, Toggle } from '../components/ui';
-import type { EnvironmentSettings } from '@/project/types';
+import { DEFAULT_GI, type EnvironmentSettings, type GiQuality } from '@/project/types';
+import { engine } from '@/app/engineRef';
 import type { Draft } from 'immer';
 
 function useEnvMutate() {
@@ -135,6 +136,8 @@ export function EnvironmentEditor() {
         </Row>
       </Section>
 
+      <GiSection />
+
       <Section title="Weather & atmosphere">
         <Row label="Rain">
           <Slider value={env.weather.rain} min={0} max={1} step={0.01} onChange={(v) => m((e) => void (e.weather.rain = v), 'env-rain')} />
@@ -169,5 +172,61 @@ export function EnvironmentEditor() {
         <p className="text-[10px] leading-4 text-ink-400">Ambiences are synthesized in the browser (Web Audio noise shaping) — placeholders for timing, not recorded location sound. Import your own audio for the timeline.</p>
       </Section>
     </>
+  );
+}
+
+/** Global illumination: probe bake settings and status (engine/gi). */
+function GiSection() {
+  const gi = useScene().environment.gi ?? DEFAULT_GI;
+  const st = useEditor((s) => s.giStatus);
+  const m = useEnvMutate();
+  const set = (recipe: (g: NonNullable<EnvironmentSettings['gi']>) => void, key = 'env-gi') =>
+    m((e) => {
+      e.gi ??= { ...DEFAULT_GI };
+      recipe(e.gi);
+    }, key);
+  const status =
+    st.state === 'unsupported'
+      ? 'Not supported on this device (needs half-float render targets).'
+      : st.state === 'off'
+        ? 'Off: ambient light is the unoccluded sky.'
+        : st.state === 'baking'
+          ? `Baking ${Math.round(st.progress * 100)} % · ${st.probes} probes`
+          : st.state === 'waiting'
+            ? 'Waiting for the scene to settle…'
+            : `${st.probes} probes${st.dims ? ` (${st.dims.join(' × ')})` : ''} · baked in ${(st.bakeMs / 1000).toFixed(1)} s`;
+  return (
+    <Section title="Global illumination">
+      <Row label="Enabled" hint="Bounce light between surfaces and sky occlusion from a baked probe grid. Re-bakes automatically when the set or lighting changes.">
+        <Toggle checked={gi.enabled} onChange={(v) => set((g) => void (g.enabled = v))} />
+      </Row>
+      {gi.enabled && (
+        <>
+          <Row label="Quality" hint="Probe density and capture resolution. Low ≈ 160 probes, Medium ≈ 400, High ≈ 900.">
+            <Select<GiQuality>
+              value={gi.quality}
+              onChange={(v) => set((g) => void (g.quality = v))}
+              options={[
+                { value: 'low', label: 'Low (fast, mobile)' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' }
+              ]}
+            />
+          </Row>
+          <Row label="Bounces">
+            <Slider value={gi.bounces} min={1} max={3} step={1} precision={0} onChange={(v) => set((g) => void (g.bounces = Math.round(v)), 'env-gi-b')} />
+          </Row>
+          <Row label="Bounce intensity" hint="1 = physically based. Lower to darken, raise to brighten indirect light.">
+            <Slider value={gi.intensity} min={0} max={2} step={0.05} onChange={(v) => set((g) => void (g.intensity = v), 'env-gi-i')} />
+          </Row>
+          <div className="flex items-center justify-between gap-2 px-3 pb-2 text-[11px] text-ink-400">
+            <span aria-live="polite">{status}</span>
+            <Button size="sm" disabled={st.state === 'baking' || st.state === 'unsupported'} onClick={() => engine()?.gi.markDirty(0)}>
+              Re-bake
+            </Button>
+          </div>
+        </>
+      )}
+    </Section>
   );
 }

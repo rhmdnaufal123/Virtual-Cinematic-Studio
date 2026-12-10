@@ -45,7 +45,8 @@ Production as one process: `npm run build && STATIC_DIR=dist npm run server`. Se
 * **Simulation, not ray tracing.** Depth of field, bokeh, breathing, anamorphic and flare
   effects are real-time approximations of the optics formulas in
   [docs/CAMERAS_AND_OPTICS.md](docs/CAMERAS_AND_OPTICS.md). Lighting uses physical units for
-  intensity but there is no full global illumination (see
+  intensity; global illumination (multi-bounce, sky occlusion) comes from a baked grid of light
+  probes rather than path tracing (see
   [docs/LIGHTING_AND_RENDERING.md](docs/LIGHTING_AND_RENDERING.md)).
 * **Legal assets only.** Online assets come from public APIs (no scraping); every asset keeps
   its licence, author and source link, and project ZIPs include a `CREDITS.txt`. API keys live

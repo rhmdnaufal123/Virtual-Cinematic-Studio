@@ -72,6 +72,39 @@ same set. Walls and large furniture become navigation colliders.
 * **Ambience**: procedural Web Audio beds (room tone, wind, rain, ocean, city, forest, hum,
   drone).
 
+### Global illumination (`src/engine/gi/`)
+
+Environment → **Global illumination** (on by default). A grid of light probes is fitted inside
+the set (World layer geometry, inset from walls / floor / ceiling so no probe sits outside the
+room) and baked on the GPU in the background:
+
+1. Each probe renders a small cube map (8–16 px per face, 6 faces, packed into one RGBA16F
+   atlas, a batch of probes per frame) of the set lit by the sun, lights, practicals and — from
+   the second pass on — the previous pass's GI. That gives **multiple bounces** (1–3).
+2. The atlas is read back and projected on the CPU into L1 spherical harmonics: bounce radiance
+   (RGB) and **sky visibility** (the fraction of the sky dome each direction can see; the
+   alpha of the capture marks where no geometry was hit).
+3. The result goes into four 3D textures. Global `StandardMaterial` chunk overrides (GLSL and
+   WGSL) change every lit material:
+   * diffuse ambient = sky ambient × visibility(normal) + bounce(normal) — interiors are only lit
+     by the sky through their windows and by light bouncing off walls, floor and furniture, with
+     colour bleeding; this is what removes the "too bright" flat-lit look of rooms;
+   * reflections = environment × visibility(reflection dir) + bounce — interiors no longer
+     mirror the open sky.
+
+| Quality | Probes (max) | Face size | Min spacing |
+| --- | --- | --- | --- |
+| Low | 160 | 8 px | 0.9 m |
+| Medium | 400 | 12 px | 0.6 m |
+| High | 900 | 16 px | 0.45 m |
+
+The bake restarts automatically (after a short delay) when objects, assets, the sky, sun or
+lights change, and pauses while the timeline plays or a gizmo is dragged; the previous result
+stays visible until the new one is complete. *Re-bake* forces it. Renders / exports wait for a
+running bake to finish before the first frame. *Bounce intensity* scales only the bounced light
+(1 = physical). Devices without renderable half-float textures fall back to the plain sky
+ambient (status *unsupported*).
+
 ## Rendering
 
 * **Backend**: WebGPU when the browser exposes an adapter, otherwise WebGL 2 (Graphics →
@@ -108,10 +141,11 @@ always render at the requested output resolution.
 
 ## Known limits (stated, not hidden)
 
-* **No full global illumination.** Lighting is direct light + shadows + image-based / sky
-  ambient + SSAO. Bounce light from walls, colour bleeding and light leaking through occluders
-  are not simulated; sky ambient is not occluded indoors, so interiors with the dynamic sky
-  read brighter than a real room. Add bounce / fill fixtures as on a real set.
+* **Global illumination is probe-based, not path traced.** Light is stored per probe as
+  first-order spherical harmonics (a smooth, low-frequency field), so sharp contact bounce, small
+  emissive caustics and light passing through thin gaps narrower than the probe spacing are not
+  resolved. Characters and props moved after the bake are lit by it but only re-bake when
+  editing stops; walls thinner than the probe spacing can leak a little light.
 * Area lights are approximated with spot lights and soft shadows (PCSS); there are no true
   rect-area light integrals.
 * Depth of field, motion blur and lens effects are screen-space approximations. Motion blur is

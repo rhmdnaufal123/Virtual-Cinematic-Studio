@@ -93,6 +93,8 @@ export interface EditorState {
   playback: { playing: boolean; frame: number; speed: number };
   /** Camera currently looked through during playback (camera cuts) — runtime only. */
   playbackCameraId: string | null;
+  /** Global-illumination bake status (engine/gi) — runtime only. */
+  giStatus: { state: 'off' | 'waiting' | 'baking' | 'ready' | 'unsupported'; progress: number; probes: number; dims: [number, number, number] | null; bakeMs: number };
   ui: {
     leftPanel: LeftPanel;
     leftOpen: boolean;
@@ -218,6 +220,7 @@ export const useEditor = create<EditorState>()(
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },
     playbackCameraId: null,
+    giStatus: { state: 'waiting', progress: 0, probes: 0, dims: null, bakeMs: 0 },
     ui: {
       leftPanel: 'hierarchy',
       leftOpen: true,
