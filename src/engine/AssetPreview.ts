@@ -1,4 +1,4 @@
-import { ADDRESS_CLAMP_TO_EDGE, Asset, BoundingBox, Color, Entity, FILTER_LINEAR, GAMMA_SRGB, Layer, PIXELFORMAT_RGBA8, RenderTarget, Texture, TONEMAP_ACES2, type AppBase, type RenderComponent } from 'playcanvas';
+import { ADDRESS_CLAMP_TO_EDGE, Asset, BoundingBox, Color, Entity, FILTER_LINEAR, GAMMA_SRGB, Layer, PIXELFORMAT_RGBA8, RenderTarget, Texture, TONEMAP_ACES2, type AppBase, type GraphicsDevice, type RenderComponent } from 'playcanvas';
 
 /** What the previewer reports about a model before it is placed (spec: dimensions, counts, files). */
 export interface ModelPreviewInfo {
@@ -19,6 +19,33 @@ interface ContainerLike {
   animations?: Asset[];
   materials?: Asset[];
   textures?: Asset[];
+}
+
+/**
+ * Reads a square RGBA8 render target back to the CPU and returns it scaled to `out` pixels as a
+ * data URL. WebGL rows come back bottom-up, WebGPU rows top-down.
+ */
+export async function readTarget(device: GraphicsDevice, rt: RenderTarget, size: number, out: number, type: 'image/png' | 'image/jpeg', quality = 0.85): Promise<string> {
+  const data = (await rt.colorBuffer.read(0, 0, size, size, { renderTarget: rt, immediate: true })) as Uint8Array;
+  const flip = !device.isWebGPU;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const row = size * 4;
+  for (let j = 0; j < size; j++) {
+    const src = (flip ? size - 1 - j : j) * row;
+    img.data.set(data.subarray(src, src + row), j * row);
+  }
+  for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+  ctx.putImageData(img, 0, 0);
+  const small = document.createElement('canvas');
+  small.width = small.height = out;
+  const sctx = small.getContext('2d')!;
+  sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(canvas, 0, 0, out, out);
+  return small.toDataURL(type, quality);
 }
 
 /**
@@ -143,27 +170,7 @@ export class AssetPreview {
       this.app.renderNextFrame = true;
       try {
         await this.waitFrame();
-        const data = (await this.rt.colorBuffer.read(0, 0, size, size, { renderTarget: this.rt, immediate: true })) as Uint8Array;
-        // WebGL rows come back bottom-up, WebGPU rows top-down
-        const flip = !device.isWebGPU;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d')!;
-        const img = ctx.createImageData(size, size);
-        const row = size * 4;
-        for (let j = 0; j < size; j++) {
-          const src = (flip ? size - 1 - j : j) * row;
-          img.data.set(data.subarray(src, src + row), j * row);
-        }
-        for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
-        ctx.putImageData(img, 0, 0);
-        const small = document.createElement('canvas');
-        small.width = small.height = out;
-        const sctx = small.getContext('2d')!;
-        sctx.imageSmoothingQuality = 'high';
-        sctx.drawImage(canvas, 0, 0, out, out);
-        return small.toDataURL('image/png');
+        return await readTarget(device, this.rt, size, out, 'image/png');
       } finally {
         this.cam.enabled = false;
         for (const l of this.lights) l.enabled = false;

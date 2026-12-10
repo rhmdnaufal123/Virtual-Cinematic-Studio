@@ -62,3 +62,11 @@ input[type='range'] {
 .safe-top {
   padding-top: env(safe-area-inset-top);
 }
+
+/* touch screens: small controls get a finger-sized hit area (Apple HIG: 44 pt) */
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

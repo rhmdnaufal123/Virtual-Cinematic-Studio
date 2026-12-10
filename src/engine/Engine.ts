@@ -56,6 +56,7 @@ import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
 import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { AudioManager } from '@/audio/AudioManager';
+import { ThumbnailRenderer, type ThumbKind } from './Thumbnails';
 import { blobUrl } from '@/project/Storage';
 import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVegetation, type SculptGrid } from '@/environments/TerrainEdit';
 import type { Keyframe, VegetationItem } from '@/project/types';
@@ -196,6 +197,7 @@ export class Engine {
   gi!: GlobalIllumination;
   /** Off-screen model previews for the import previewer and asset thumbnails. */
   preview!: AssetPreview;
+  private thumbRenderer: ThumbnailRenderer | null = null;
   private giForce = false;
   private giObjects: unknown = null;
   private giEnvKey = '';
@@ -569,7 +571,8 @@ export class Engine {
     this.resizeObserver?.disconnect();
     for (const d of this.disposers) d();
     for (const v of this.views.values()) v.destroy();
-    this.views.clear();
+    this.preview?.destroy();
+    this.thumbRenderer?.destroy();
     this.gi?.destroy();
     this.preview?.destroy();
     this.app?.destroy();
@@ -2466,6 +2469,12 @@ export class Engine {
   }
 
   // ─────────────────────────── capture ───────────────────────────
+  /** Rendered 3D thumbnail of a library item (JPEG data URL), see ThumbnailRenderer. */
+  libraryThumbnail(kind: ThumbKind, id: string, size = 192): Promise<string> {
+    if (!this.thumbRenderer) this.thumbRenderer = new ThumbnailRenderer(this.app, () => this.viewContext(), () => this.waitFrameEnd());
+    return this.thumbRenderer.render(kind, id, size);
+  }
+
   private waitFrameEnd(): Promise<void> {
     return new Promise((resolve) => this.frameEndCallbacks.push(resolve));
   }

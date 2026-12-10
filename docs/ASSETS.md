@@ -44,6 +44,31 @@ Actions:
 The preview also stores a thumbnail (shown in the asset list) and the measured statistics on
 the asset. Assets already in the library have a **Preview** button.
 
+### Library thumbnails (Characters, Props, Lighting)
+
+Every built-in character, prop and light fixture card shows a **rendered 3D thumbnail**, not a
+drawing. `src/engine/Thumbnails.ts` builds the real object (the same `createView` code the
+scene uses: procedural model, fixture geometry, LED strip pixels and effect colours) on a
+private render layer far below the scene, frames it from its bounds at a three-quarter view
+(35° yaw, 12–22° pitch) on a neutral studio floor with key / fill / rim lights, and reads the
+frame back as a JPEG. Lights are shown switched on: their emitter, glow and LED pixels are lit
+and their beam falls on the floor.
+
+* **Lazy** — a card asks for its thumbnail only when it scrolls within ~240 px of view
+  (`IntersectionObserver`); off-screen requests are dropped from the queue. Renders are serial,
+  one per frame, on the main engine (no second GPU context).
+* **Cached** — results live in memory and in the browser Cache Storage (`vcs-thumbs-v4`), so a
+  reload or an offline session shows them immediately. Bumping `THUMB_VERSION` discards old
+  caches.
+* **Fallback** — while a thumbnail renders, or if rendering fails, the card shows its colour
+  swatch (skin / clothing colours, prop colour, light colour).
+* **Preview** — hover a card for ~0.5 s with a mouse, or tap the **i** button on touch, to open
+  a large preview with details: props show category and size; characters show category and
+  height; lights show an **info card** (type and category, class output in cd or lx, beam and
+  hot-spot angle, CCT range, RGB/HSI and addressable pixels, default effect, dimensions, real
+  light count for strips, typical power draw and supply for generic classes, and the product
+  page for named fixtures). Typical power figures are class estimates, labelled as such.
+
 ### Compressed assets
 
 `src/engine/Decoders.ts` configures three decoders before the PlayCanvas application is created:

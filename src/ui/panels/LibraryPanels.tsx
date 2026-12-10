@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useEditor, useScene, useSelectedObject } from '@/app/store';
 import { CHARACTER_CATEGORY_LABELS, CHARACTER_PRESETS, ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
 import { PROPS, PROP_CATEGORY_LABELS } from '@/engine/PropLibrary';
@@ -12,41 +12,130 @@ import { CAMERA_MOVES, generateMove, type MoveId } from '@/animation/CameraMoves
 import { addCharacter, addLight, addProp, applyLightingTemplate } from '@/app/actions';
 import { deletePrefab, placePrefab, renamePrefab, saveSelectionAsPrefab } from '@/app/prefabs';
 import { Icon } from '../components/Icon';
+import { PreviewPopover, SpecList, Thumb } from '../components/Thumb';
+import type { ThumbKind } from '@/engine/Thumbnails';
 import { Badge, Button, Chips, cx, Empty, NumberField, Row, SearchField, Section, Select } from '../components/ui';
 import { EnvironmentEditor } from '../inspector/EnvironmentEditor';
 import { kelvinToRgb } from '@/camera/Optics';
 import type { Prefab } from '@/project/types';
 
-function Card({ title, subtitle, swatch, onAdd, drag, children }: { title: string; subtitle?: string; swatch?: string[]; onAdd: () => void; drag?: object; children?: ReactNode }) {
-  return (
-    <button
-      type="button"
-      draggable={!!drag}
-      onDragStart={(e) => {
-        if (!drag) return;
-        e.dataTransfer.setData('application/x-vcs-item', JSON.stringify(drag));
-        e.dataTransfer.effectAllowed = 'copy';
-      }}
-      onClick={onAdd}
-      title={`Add ${title} (or drag into the viewport)`}
-      className="group flex w-full flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-800 text-left transition hover:border-accent/60 hover:bg-ink-750"
-    >
-      {swatch && (
-        <div className="flex h-10 w-full">
-          {swatch.map((c, i) => (
-            <div key={i} className="flex-1" style={{ background: c }} />
-          ))}
-        </div>
-      )}
-      <div className="flex items-start gap-1 p-2">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] font-medium text-ink-100">{title}</div>
-          {subtitle && <div className="truncate text-[10px] text-ink-400">{subtitle}</div>}
-          {children}
-        </div>
-        <Icon name="plus" size={14} className="mt-0.5 text-ink-400 group-hover:text-accent" />
+function Card({ title, subtitle, swatch, onAdd, drag, children, thumb, preview }: { title: string; subtitle?: string; swatch?: string[] | string; onAdd: () => void; drag?: object; children?: ReactNode; thumb?: { kind: ThumbKind; id: string }; preview?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const timer = useRef(0);
+  const swatchEl = swatch ? (
+    typeof swatch === 'string' ? (
+      <div className="h-full w-full" style={{ background: swatch }} />
+    ) : (
+      <div className="flex h-full w-full">
+        {swatch.map((c, i) => (
+          <div key={i} className="flex-1" style={{ background: c }} />
+        ))}
       </div>
-    </button>
+    )
+  ) : null;
+  return (
+    <div
+      ref={ref}
+      className="group relative"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse' || !thumb) return;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setOpen(true), 450);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        window.clearTimeout(timer.current);
+        setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        draggable={!!drag}
+        onDragStart={(e) => {
+          if (!drag) return;
+          setOpen(false);
+          e.dataTransfer.setData('application/x-vcs-item', JSON.stringify(drag));
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        onClick={onAdd}
+        title={`Add ${title} (or drag into the viewport)`}
+        className="flex w-full flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-800 text-left transition hover:border-accent/60 hover:bg-ink-750"
+      >
+        {thumb ? <Thumb kind={thumb.kind} id={thumb.id} className="aspect-[4/3] w-full" fallback={swatchEl} /> : swatch && <div className="h-10 w-full">{swatchEl}</div>}
+        <div className="flex items-start gap-1 p-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12px] font-medium text-ink-100">{title}</div>
+            {subtitle && <div className="truncate text-[10px] text-ink-400">{subtitle}</div>}
+            {children}
+          </div>
+          <Icon name="plus" size={14} className="mt-0.5 text-ink-400 group-hover:text-accent" />
+        </div>
+      </button>
+      {thumb && (
+        <button
+          type="button"
+          aria-label={`Preview ${title}`}
+          title="Preview and details"
+          onClick={() => setOpen((v) => !v)}
+          className="touch-target absolute right-1 top-1 grid h-7 w-7 place-items-center rounded-full bg-ink-950/70 text-[12px] font-semibold text-ink-100 backdrop-blur hover:bg-accent hover:text-ink-950"
+        >
+          i
+        </button>
+      )}
+      {thumb && (
+        <PreviewPopover anchor={ref.current} open={open} onClose={() => setOpen(false)} kind={thumb.kind} id={thumb.id} title={title}>
+          {preview}
+        </PreviewPopover>
+      )}
+    </div>
+  );
+}
+
+/** Supply of a generic fixture class (what a real unit of that class typically runs on). */
+function fixtureSupply(f: Fixture): string | null {
+  if (f.manufacturer) return null;
+  if (f.lightType === 'directional') return null;
+  if (f.id === 'rgb-backlight' || f.id === 'rgb-gaming') return '5 V USB (typical)';
+  if (f.model === 'strip' || f.model === 'neon-sign' || f.model === 'floor-bar' || f.model === 'hex-panel') return '12–24 V DC adapter (typical)';
+  if (f.model === 'bulb') return 'Mains, E27 socket';
+  if (f.category === 'decor' || f.model === 'accent') return 'Mains (typical)';
+  return 'Mains AC (typical)';
+}
+
+function fixtureSize(f: Fixture): string {
+  const l = f.led;
+  if (!l) return f.model === 'sun' ? '—' : `${Math.round(f.sizeM * 100)} cm emitter`;
+  if (l.shape === 'circle') return `Ø ${Math.round(l.length * 100)} cm`;
+  if (l.shape === 'line') return `${l.length} m × ${Math.round(l.width * 1000)} mm`;
+  return `${l.length} × ${l.height} m`;
+}
+
+/** Info card for a light fixture: the lighting library's hover / tap preview. */
+function FixtureInfo({ f }: { f: Fixture }) {
+  const supply = fixtureSupply(f);
+  return (
+    <>
+      <SpecList
+        rows={[
+          ['Type', `${f.lightType === 'point' ? 'Point / omni' : f.lightType === 'directional' ? 'Directional' : 'Spot'} · ${FIXTURE_CATEGORIES.find((c) => c.id === f.category)!.label}`],
+          ['Output', f.lightType === 'directional' ? `${f.classOutputCd.toLocaleString()} lx (class default)` : `${f.classOutputCd.toLocaleString()} cd (class default)`],
+          f.lightType !== 'directional' && ['Beam', f.lightType === 'point' ? '360° (omni)' : `${Math.min(170, f.beamAngle)}° (hot spot ${f.innerAngle}°)`],
+          ['CCT', f.kelvinRange ? (f.kelvinRange[0] === f.kelvinRange[1] ? `${f.kelvinRange[0]} K` : `${f.kelvinRange[0]}–${f.kelvinRange[1]} K`) : f.rgb ? 'colour only' : `${f.defaultKelvin} K`],
+          ['Colour', f.rgb ? (f.led && f.led.pixels > 1 ? `RGB / HSI, addressable (${f.led.pixels} px)` : 'RGB / HSI') : 'White only'],
+          f.fx && f.fx.mode !== 'static' && ['Effect', `${fxInfo(f.fx.mode).label} (changeable)`],
+          ['Dimensions', fixtureSize(f)],
+          f.led && ['Real lights', `${f.led.lights} along the ${f.led.shape === 'line' ? 'strip' : 'shape'}`],
+          ['Power draw', f.watts !== null ? `~${f.watts} W (typical class)` : 'see product page'],
+          supply && ['Supply', supply]
+        ]}
+      />
+      {f.productUrl && (
+        <a className="block text-[11px] text-cyan hover:underline" href={f.productUrl} target="_blank" rel="noreferrer noopener">
+          {f.manufacturer} product page
+        </a>
+      )}
+    </>
   );
 }
 
@@ -60,7 +149,16 @@ export function CharactersPanel() {
       <Chips value={cat} onChange={setCat} items={[{ value: 'all', label: 'All' }, ...Object.entries(CHARACTER_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]} />
       <div className="grid grid-cols-2 gap-2">
         {list.map((c) => (
-          <Card key={c.id} title={c.name} subtitle={`${CHARACTER_CATEGORY_LABELS[c.category]} · ${c.heightM.toFixed(2)} m`} swatch={[c.skinTone, c.colors.top, c.colors.bottom, c.colors.hair]} onAdd={() => addCharacter(c.id)} drag={{ type: 'character', id: c.id }} />
+          <Card
+            key={c.id}
+            title={c.name}
+            subtitle={`${CHARACTER_CATEGORY_LABELS[c.category]} · ${c.heightM.toFixed(2)} m`}
+            swatch={[c.skinTone, c.colors.top, c.colors.bottom, c.colors.hair]}
+            thumb={{ kind: 'character', id: c.id }}
+            preview={<SpecList rows={[['Category', CHARACTER_CATEGORY_LABELS[c.category]], ['Height', `${c.heightM.toFixed(2)} m`], ['Rig', 'Articulated mannequin, procedural clips']]} />}
+            onAdd={() => addCharacter(c.id)}
+            drag={{ type: 'character', id: c.id }}
+          />
         ))}
       </div>
       {!list.length && <Empty>No characters match.</Empty>}
@@ -80,7 +178,16 @@ export function PropsPanel() {
       <Chips value={cat} onChange={setCat} items={[{ value: 'all', label: 'All' }, ...Object.entries(PROP_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]} />
       <div className="grid grid-cols-2 gap-2">
         {list.map((p) => (
-          <Card key={p.id} title={p.name} subtitle={`${p.size.map((v) => v.toFixed(1)).join(' × ')} m`} swatch={[p.color]} onAdd={() => addProp(p.id)} drag={{ type: 'prop', id: p.id }} />
+          <Card
+            key={p.id}
+            title={p.name}
+            subtitle={`${p.size.map((v) => v.toFixed(1)).join(' × ')} m`}
+            swatch={[p.color]}
+            thumb={{ kind: 'prop', id: p.id }}
+            preview={<SpecList rows={[['Category', PROP_CATEGORY_LABELS[p.category] ?? p.category], ['Size (W × H × D)', `${p.size.map((v) => v.toFixed(2)).join(' × ')} m`]]} />}
+            onAdd={() => addProp(p.id)}
+            drag={{ type: 'prop', id: p.id }}
+          />
         ))}
       </div>
       {!list.length && <Empty>No props match.</Empty>}
@@ -188,15 +295,16 @@ export function LightingPanel() {
         {groups.map((g) => (
           <div key={g.id} className="space-y-1.5">
             <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">{g.id === 'studio' ? g.label : `LED & RGB · ${g.label}`}</div>
-            {g.items.map((f) => (
-              <Card key={f.id} title={f.name} subtitle={fixtureSubtitle(f)} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>
-                <div className="mt-1 flex items-center gap-1">
-                  <span className="h-2 w-8 rounded" style={{ background: fixtureSwatch(f) }} />
-                  {f.manufacturer ? <Badge tone="info">{f.manufacturer}</Badge> : <Badge>Generic</Badge>}
-                  {f.watts !== null && <span className="text-[10px] text-ink-400">~{f.watts} W</span>}
-                </div>
-              </Card>
-            ))}
+            <div className="grid grid-cols-2 gap-2">
+              {g.items.map((f) => (
+                <Card key={f.id} title={f.name} subtitle={fixtureSubtitle(f)} swatch={fixtureSwatch(f)} thumb={{ kind: 'light', id: f.id }} preview={<FixtureInfo f={f} />} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>
+                  <div className="mt-1 flex items-center gap-1">
+                    <span className="h-2 w-6 shrink-0 rounded" style={{ background: fixtureSwatch(f) }} />
+                    {f.manufacturer ? <Badge tone="info">{f.manufacturer}</Badge> : <Badge>Generic</Badge>}
+                  </div>
+                </Card>
+              ))}
+            </div>
           </div>
         ))}
         {!list.length && <div className="text-[11px] text-ink-400">No fixture matches.</div>}
