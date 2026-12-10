@@ -3,6 +3,7 @@ import { Engine, type EngineStats, type GateRect } from '@/engine/Engine';
 import { engineRef } from '@/app/engineRef';
 import { useEditor } from '@/app/store';
 import { ViewportOverlay } from './ViewportOverlay';
+import { importFiles } from '@/assets/Importer';
 
 /**
  * Hosts the PlayCanvas canvas. A fresh canvas is created per mount so React StrictMode's double
@@ -21,7 +22,7 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
     canvas.setAttribute('aria-label', '3D viewport');
     host.prepend(canvas);
     let cancelled = false;
-    const eng = new Engine(canvas, { onStats: setStats, onGate: setGate, onError: () => {} });
+    const eng = new Engine(canvas, { onStats: setStats, onGate: setGate, onError: (m) => useEditor.getState().toast(m, 'error') });
     eng
       .init()
       .then(() => {
@@ -50,13 +51,22 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
   }, []);
 
   const onDrop = (e: React.DragEvent) => {
-    const payload = e.dataTransfer.getData('application/x-vcs-item');
-    if (!payload) return;
-    e.preventDefault();
     const eng = engineRef.current;
-    if (!eng) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const pt = eng.groundPointAt(e.clientX - rect.left, e.clientY - rect.top);
+    const pt = eng?.groundPointAt(e.clientX - rect.left, e.clientY - rect.top) ?? null;
+    if (e.dataTransfer.files.length) {
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files);
+      void importFiles(files, { point: pt }).then((r) => {
+        const ok = r.filter((x) => x.ok).length;
+        const failed = r.filter((x) => !x.ok);
+        useEditor.getState().toast(failed.length ? `Imported ${ok}/${r.length}. ${failed[0].file}: ${failed[0].message}` : `Imported ${ok} file(s)`, failed.length ? (ok ? 'warning' : 'error') : 'success');
+      });
+      return;
+    }
+    const payload = e.dataTransfer.getData('application/x-vcs-item');
+    if (!payload || !eng) return;
+    e.preventDefault();
     window.dispatchEvent(new CustomEvent('vcs:drop-item', { detail: { payload: JSON.parse(payload), point: pt } }));
   };
 
@@ -65,7 +75,7 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
       ref={hostRef}
       className="relative h-full w-full overflow-hidden bg-black"
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('application/x-vcs-item')) e.preventDefault();
+        if (e.dataTransfer.types.includes('application/x-vcs-item') || e.dataTransfer.types.includes('Files')) e.preventDefault();
       }}
       onDrop={onDrop}
     >

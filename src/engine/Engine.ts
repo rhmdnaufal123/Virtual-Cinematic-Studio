@@ -116,6 +116,7 @@ export class Engine {
   private tiles: Entity[] = [];
   private unsub: (() => void) | null = null;
   private sceneRef: SceneDoc | null = null;
+  private projectId = '';
   private revision = -1;
   private time = 0;
   private playFrame = 0;
@@ -304,7 +305,12 @@ export class Engine {
   // ─────────────────────────── store sync ───────────────────────────
   private onStore(s: EditorState, prev: EditorState | null) {
     const scene = s.scene();
-    if (scene !== this.sceneRef || s.revision !== this.revision) this.syncScene(scene, s.revision !== this.revision);
+    if (scene !== this.sceneRef || s.revision !== this.revision) {
+      // full rebuild only when another project/scene is loaded; undo/redo diff by reference
+      const loaded = s.project.id !== this.projectId || scene.id !== this.sceneRef?.id;
+      this.projectId = s.project.id;
+      this.syncScene(scene, loaded);
+    }
     if (!prev || prev.selection !== s.selection || prev.gizmoMode !== s.gizmoMode || prev.gizmoSpace !== s.gizmoSpace || prev.snap !== s.snap || prev.viewMode !== s.viewMode) this.syncGizmo(s);
     if (!prev || prev.nav !== s.nav) this.syncNav(s);
     if (!prev || prev.viewMode !== s.viewMode) this.applyViewMode(s, prev?.viewMode ?? null);
@@ -1101,7 +1107,7 @@ export class Engine {
       this.nav.dolly(-delta * 0.01);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
+      if (isTyping(e) || ((e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt|Shift)/.test(e.code))) return;
       this.nav.keyDown(e.code);
     };
     const onKeyUp = (e: KeyboardEvent) => this.nav.keyUp(e.code);
@@ -1219,6 +1225,15 @@ export class Engine {
     e.setPosition(p.position[0], p.position[1], p.position[2]);
     e.setEulerAngles(p.pitch, p.yaw, 0);
     return e;
+  }
+
+  /** Position / forward of the camera currently rendered in the main view (audio listener). */
+  listenerPose(): { position: [number, number, number]; forward: [number, number, number] } | null {
+    const e = this.view?.entity;
+    if (!e) return null;
+    const p = e.getPosition();
+    const f = e.forward;
+    return { position: [p.x, p.y, p.z], forward: [f.x, f.y, f.z] };
   }
 
   /** World transform of an object (for snapshots / continuity). */

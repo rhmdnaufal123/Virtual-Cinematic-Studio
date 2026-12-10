@@ -1,0 +1,174 @@
+import { unzipSync } from 'fflate';
+import { useEditor } from '@/app/store';
+import { defaultMaterial } from '@/project/defaults';
+import type { AssetLicense } from '@/project/types';
+import { gltfStats, parseGlb } from '../GlbWriter';
+import { placeAsset, storeAsset } from '../Importer';
+import { backendHealth, fetchBytes, fetchJson } from './net';
+import type { AssetProvider, ProviderItem } from './types';
+
+// ───────────────────────────── Sketchfab ─────────────────────────────
+/**
+ * Sketchfab Data API v3. Search is public (CORS-enabled). Downloading needs an API token, which
+ * stays on the companion backend (SKETCHFAB_API_TOKEN) — it is never sent to the browser.
+ * Only models the author marked downloadable are listed; each keeps its Creative Commons licence.
+ */
+const CC: Record<string, { url: string; attribution: boolean; commercial: boolean }> = {
+  'CC Attribution': { url: 'https://creativecommons.org/licenses/by/4.0/', attribution: true, commercial: true },
+  'CC Attribution-ShareAlike': { url: 'https://creativecommons.org/licenses/by-sa/4.0/', attribution: true, commercial: true },
+  'CC Attribution-NoDerivs': { url: 'https://creativecommons.org/licenses/by-nd/4.0/', attribution: true, commercial: true },
+  'CC Attribution-NonCommercial': { url: 'https://creativecommons.org/licenses/by-nc/4.0/', attribution: true, commercial: false },
+  'CC Attribution-NonCommercial-ShareAlike': { url: 'https://creativecommons.org/licenses/by-nc-sa/4.0/', attribution: true, commercial: false },
+  'CC Attribution-NonCommercial-NoDerivs': { url: 'https://creativecommons.org/licenses/by-nc-nd/4.0/', attribution: true, commercial: false },
+  CC0: { url: 'https://creativecommons.org/publicdomain/zero/1.0/', attribution: false, commercial: true },
+  'Free Standard': { url: 'https://sketchfab.com/licenses', attribution: false, commercial: true }
+};
+
+interface SfModel {
+  uid: string;
+  name: string;
+  viewerUrl: string;
+  faceCount?: number;
+  animationCount?: number;
+  user?: { displayName?: string; username?: string; profileUrl?: string };
+  thumbnails?: { images: Array<{ url: string; width: number }> };
+  license?: { label?: string } | null;
+}
+
+function sfLicense(m: SfModel): AssetLicense {
+  const label = m.license?.label ?? 'See model page';
+  const c = CC[label];
+  return { name: label, url: c?.url ?? 'https://sketchfab.com/licenses', attributionRequired: c?.attribution ?? true, commercialUse: c ? c.commercial : null, author: m.user?.displayName ?? m.user?.username ?? null, sourceUrl: m.viewerUrl };
+}
+
+export const Sketchfab: AssetProvider = {
+  id: 'sketchfab',
+  name: 'Sketchfab',
+  homepage: 'https://sketchfab.com',
+  kinds: ['model'],
+  credit: 'Models by their Sketchfab authors under the licence shown on each item. Attribution is saved with the asset and exported in CREDITS.txt.',
+  access: 'direct',
+  async search(query, _kind, cursor, signal) {
+    const url = cursor ?? `https://api.sketchfab.com/v3/search?type=models&downloadable=true&count=24&q=${encodeURIComponent(query || 'prop')}`;
+    const d = await fetchJson<{ results: SfModel[]; next: string | null }>(url, signal);
+    const health = await backendHealth();
+    const canDl = !!health?.providers.sketchfab?.enabled;
+    return {
+      items: d.results.map((m) => {
+        const thumbs = [...(m.thumbnails?.images ?? [])].sort((a, b) => a.width - b.width);
+        return {
+          id: m.uid,
+          name: m.name,
+          kind: 'model' as const,
+          thumbnail: thumbs.find((t) => t.width >= 200)?.url ?? thumbs.at(-1)?.url ?? null,
+          author: m.user?.displayName ?? m.user?.username ?? null,
+          license: sfLicense(m),
+          sourceUrl: m.viewerUrl,
+          info: `${(m.faceCount ?? 0).toLocaleString()} faces${m.animationCount ? ` · ${m.animationCount} anim` : ''}`,
+          downloadable: canDl
+        };
+      }),
+      next: d.next
+    };
+  },
+  async download(item, opts) {
+    const health = await backendHealth();
+    if (!health?.providers.sketchfab?.enabled) throw new Error('Sketchfab downloads need the companion backend with SKETCHFAB_API_TOKEN set (see docs/BACKEND.md). Open the model page to download manually, then import the file.');
+    const bytes = await fetchBytes(`/api/providers/sketchfab/download/${encodeURIComponent(item.id)}`, (l, t) => opts.onProgress?.(t ? l / t : 0, 'Downloading GLB'), opts.signal);
+    const info = parseGlb(bytes);
+    const meta = await storeAsset({ name: item.name, type: 'model', fileName: `${item.id}.glb`, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), license: item.license, provider: 'sketchfab', providerAssetId: item.id, thumbnail: item.thumbnail, stats: gltfStats(info.json), tags: ['sketchfab'] });
+    placeAsset(meta);
+    return { assetIds: [meta.id], type: 'model', message: `${item.name} placed — ${item.license.name}${item.license.attributionRequired ? ' (credit the author)' : ''}` };
+  }
+};
+
+// ───────────────────────────── ambientCG ─────────────────────────────
+/** ambientCG (CC0 PBR materials). Its API has no CORS headers, so requests go through the backend proxy. */
+interface AcgAsset {
+  assetId: string;
+  displayName: string;
+  shortLink: string;
+  previewImage?: Record<string, string>;
+  downloadFolders?: { default?: { downloadFiletypeCategories?: { zip?: { downloads: Array<{ fileName: string; attribute: string; size: number }> } } } };
+}
+
+export const AmbientCG: AssetProvider = {
+  id: 'ambientcg',
+  name: 'ambientCG',
+  homepage: 'https://ambientcg.com',
+  kinds: ['texture'],
+  credit: 'Materials from ambientCG.com, licensed under CC0 1.0.',
+  access: 'backend',
+  async search(query, _kind, cursor, signal) {
+    const health = await backendHealth();
+    if (!health?.providers.ambientcg?.enabled) throw new Error('ambientCG needs the companion backend (its API does not allow direct browser requests). Start it with `npm run server`.');
+    const offset = cursor ? Number(cursor) : 0;
+    const d = await fetchJson<{ foundAssets: AcgAsset[]; numberOfResults: number }>(`/api/providers/ambientcg/search?q=${encodeURIComponent(query)}&offset=${offset}`, signal);
+    return {
+      items: d.foundAssets.map((a) => ({
+        id: a.assetId,
+        name: a.displayName,
+        kind: 'texture' as const,
+        thumbnail: a.previewImage?.['256-PNG'] ?? null,
+        author: 'ambientCG',
+        license: { name: 'CC0 1.0', url: 'https://docs.ambientcg.com/license/', attributionRequired: false, commercialUse: true, author: 'ambientCG (Lennart Demes)', sourceUrl: a.shortLink },
+        sourceUrl: a.shortLink,
+        downloadable: true,
+        raw: a
+      })),
+      next: offset + 24 < d.numberOfResults ? String(offset + 24) : null,
+      total: d.numberOfResults
+    };
+  },
+  async download(item, opts) {
+    const a = item.raw as AcgAsset;
+    const dls = a.downloadFolders?.default?.downloadFiletypeCategories?.zip?.downloads ?? [];
+    const want = `${opts.resolution.toUpperCase()}-JPG`;
+    const dl = dls.find((d) => d.attribute === want) ?? dls.find((d) => d.attribute.endsWith('-JPG')) ?? dls[0];
+    if (!dl) throw new Error('No downloadable ZIP for this material.');
+    const zip = await fetchBytes(`/api/providers/ambientcg/download?file=${encodeURIComponent(dl.fileName)}`, (l, t) => opts.onProgress?.(t ? l / t : l / dl.size, `Downloading ${dl.attribute}`), opts.signal);
+    const files = unzipSync(zip);
+    const slots: Array<[RegExp, keyof ReturnType<typeof defaultMaterial>['maps']]> = [
+      [/_Color\.(jpg|png)$/i, 'baseColor'],
+      [/_NormalGL\.(jpg|png)$/i, 'normal'],
+      [/_Roughness\.(jpg|png)$/i, 'roughness'],
+      [/_Metalness\.(jpg|png)$/i, 'metalness'],
+      [/_AmbientOcclusion\.(jpg|png)$/i, 'ao'],
+      [/_Displacement\.(jpg|png)$/i, 'height'],
+      [/_Opacity\.(jpg|png)$/i, 'opacity'],
+      [/_Emission\.(jpg|png)$/i, 'emissive']
+    ];
+    const mat = defaultMaterial('#ffffff');
+    const ids: string[] = [];
+    for (const [name, data] of Object.entries(files)) {
+      const slot = slots.find(([re]) => re.test(name));
+      if (!slot) continue;
+      const meta = await storeAsset({ name: `${item.name} ${slot[1]}`, type: 'texture', fileName: name, data: new Blob([data as BlobPart], { type: name.endsWith('png') ? 'image/png' : 'image/jpeg' }), license: item.license, provider: 'ambientcg', providerAssetId: item.id, thumbnail: slot[1] === 'baseColor' ? item.thumbnail : null });
+      mat.maps[slot[1]] = meta.id;
+      ids.push(meta.id);
+    }
+    mat.roughness = 1;
+    mat.metalness = mat.maps.metalness ? 1 : 0;
+    mat.tiling = [2, 2];
+    const s = useEditor.getState();
+    const sel = s.selection[0] ? s.scene().objects[s.selection[0]] : null;
+    if (sel && (sel.kind === 'prop' || sel.kind === 'model')) {
+      s.updateObject(sel.id, (o) => void ((o.kind === 'prop' || o.kind === 'model') && (o.data.material = mat)));
+      return { assetIds: ids, type: 'texture', message: `${item.name} applied to ${sel.name}` };
+    }
+    return { assetIds: ids, type: 'texture', message: `${ids.length} maps added — select a prop to apply them` };
+  }
+};
+
+// ───────────────────────────── link-out sources ─────────────────────────────
+/** Sources without a public download API: browse on the official site, then import the files. */
+export const LinkProviders: AssetProvider[] = [
+  { id: 'kenney', name: 'Kenney', homepage: 'https://kenney.nl/assets/category:3D', kinds: ['model'], access: 'link', credit: 'Kenney assets are CC0. Download the pack ZIP on kenney.nl and drop it into the app (GLB/OBJ inside are imported).' },
+  { id: 'smithsonian', name: 'Smithsonian 3D', homepage: 'https://3d.si.edu/cc0', kinds: ['model'], access: 'link', credit: 'Smithsonian Open Access 3D models marked CC0 can be downloaded as GLB on 3d.si.edu, then imported.' },
+  { id: 'nasa', name: 'NASA 3D Resources', homepage: 'https://science.nasa.gov/3d-resources/', kinds: ['model'], access: 'link', credit: 'NASA 3D models follow NASA media usage guidelines (no endorsement implied). Download GLB/OBJ and import.' },
+  { id: 'cgtrader', name: 'CGTrader (free models)', homepage: 'https://www.cgtrader.com/free-3d-models', kinds: ['model'], access: 'link', credit: 'CGTrader licences vary per model (Royalty Free / Editorial). Check the licence on the model page before use; no API download is used.' }
+];
+
+export function providerItemTitle(i: ProviderItem) {
+  return `${i.name}${i.author ? ` — ${i.author}` : ''}\n${i.license.name}`;
+}
