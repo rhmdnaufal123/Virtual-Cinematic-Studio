@@ -42,6 +42,7 @@ import { engineExposure, LUX_PER_UNIT } from '@/camera/Optics';
 import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
+import { configureDecoders } from './Decoders';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
 import { EnvironmentManager } from './EnvironmentManager';
@@ -178,6 +179,7 @@ export class Engine {
     this.device = device;
     this.backend = device.isWebGPU ? 'webgpu' : 'webgl2';
     device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    configureDecoders();
     const app = new Application(this.canvas, { graphicsDevice: device });
     this.app = app;
     app.setCanvasFillMode(FILLMODE_NONE);

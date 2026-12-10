@@ -142,8 +142,8 @@ export interface GlbInfo {
 
 export interface GltfJson {
   asset?: { generator?: string; copyright?: string };
-  buffers?: Array<{ uri?: string; byteLength: number }>;
-  bufferViews?: Array<{ buffer: number; byteOffset?: number; byteLength: number; byteStride?: number; target?: number }>;
+  buffers?: Array<{ uri?: string; byteLength: number; extensions?: Record<string, { fallback?: boolean }> }>;
+  bufferViews?: Array<{ buffer: number; byteOffset?: number; byteLength: number; byteStride?: number; target?: number; extensions?: Record<string, MeshoptView> }>;
   images?: Array<{ uri?: string; bufferView?: number; mimeType?: string; name?: string }>;
   meshes?: Array<{ primitives: Array<{ indices?: number; attributes: Record<string, number> }> }>;
   accessors?: Array<{ count: number }>;
@@ -206,6 +206,15 @@ const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg
  * Packs a .gltf with external (or data-URI) buffers and images into one GLB. `resolve` returns
  * the bytes for a relative URI (from the other dropped files / ZIP entries) or null if missing.
  */
+/** `EXT_meshopt_compression` / `KHR_meshopt_compression` data on a buffer view. */
+interface MeshoptView {
+  buffer: number;
+  byteOffset?: number;
+  byteLength: number;
+  [k: string]: unknown;
+}
+const MESHOPT = ['EXT_meshopt_compression', 'KHR_meshopt_compression'];
+
 export async function packGltf(json: GltfJson, resolve: (uri: string) => Promise<Uint8Array | null>): Promise<{ glb: Uint8Array; missing: string[] }> {
   const missing: string[] = [];
   const parts: Uint8Array[] = [];
@@ -213,10 +222,12 @@ export async function packGltf(json: GltfJson, resolve: (uri: string) => Promise
   const bufferBase: number[] = [];
   for (const b of json.buffers ?? []) {
     let bytes: Uint8Array | null = null;
+    // A meshopt fallback buffer has no data of its own: the decoder fills the views that use it.
+    const fallback = !b.uri && MESHOPT.some((e) => b.extensions?.[e]?.fallback);
     if (b.uri) bytes = dataUri(b.uri) ?? (await resolve(decodeURIComponent(b.uri)));
     if (!bytes) {
       if (b.uri) missing.push(b.uri);
-      bytes = new Uint8Array(b.byteLength);
+      bytes = new Uint8Array(fallback ? 0 : b.byteLength);
     }
     bufferBase.push(offset);
     const len = pad4(bytes.byteLength);
@@ -228,6 +239,12 @@ export async function packGltf(json: GltfJson, resolve: (uri: string) => Promise
   for (const bv of json.bufferViews ?? []) {
     bv.byteOffset = (bv.byteOffset ?? 0) + (bufferBase[bv.buffer] ?? 0);
     bv.buffer = 0;
+    for (const e of MESHOPT) {
+      const m = bv.extensions?.[e];
+      if (!m) continue;
+      m.byteOffset = (m.byteOffset ?? 0) + (bufferBase[m.buffer] ?? 0);
+      m.buffer = 0;
+    }
   }
   json.bufferViews ??= [];
   for (const img of json.images ?? []) {
@@ -258,4 +275,46 @@ export async function packGltf(json: GltfJson, resolve: (uri: string) => Promise
   }
   json.buffers = [{ byteLength: offset }];
   return { glb: packGlb(json, bin), missing };
+}
+
+/**
+ * glTF extensions the installed PlayCanvas glTF parser implements (checked against v2.24.4;
+ * KHR_mesh_quantization is handled by the generic accessor path, verified with a gltfpack file).
+ */
+export const SUPPORTED_GLTF_EXTENSIONS = new Set([
+  'KHR_draco_mesh_compression',
+  'KHR_texture_basisu',
+  'EXT_meshopt_compression',
+  'KHR_meshopt_compression',
+  'KHR_materials_unlit',
+  'KHR_materials_emissive_strength',
+  'KHR_materials_clearcoat',
+  'KHR_materials_sheen',
+  'KHR_materials_transmission',
+  'KHR_materials_volume',
+  'KHR_materials_ior',
+  'KHR_materials_specular',
+  'KHR_materials_iridescence',
+  'KHR_materials_variants',
+  'KHR_materials_dispersion',
+  'KHR_materials_anisotropy',
+  'KHR_materials_diffuse_transmission',
+  'KHR_materials_pbrSpecularGlossiness',
+  'KHR_texture_transform',
+  'KHR_lights_punctual',
+  'KHR_mesh_quantization',
+  'EXT_mesh_gpu_instancing',
+  'EXT_texture_webp'
+]);
+
+/** Compression extensions that need a decoder (configured in engine/Decoders.ts). */
+const COMPRESSION = ['KHR_draco_mesh_compression', 'KHR_texture_basisu', 'EXT_meshopt_compression', 'KHR_meshopt_compression'];
+
+/** Which compression extensions a glTF uses, and which required extensions the engine cannot load. */
+export function gltfExtensionReport(json: GltfJson): { compression: string[]; unsupported: string[] } {
+  const used = new Set([...(json.extensionsUsed ?? []), ...(json.extensionsRequired ?? [])]);
+  return {
+    compression: COMPRESSION.filter((e) => used.has(e)),
+    unsupported: (json.extensionsRequired ?? []).filter((e) => !SUPPORTED_GLTF_EXTENSIONS.has(e))
+  };
 }

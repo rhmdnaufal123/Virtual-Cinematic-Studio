@@ -5,7 +5,7 @@ import { Storage } from '@/project/Storage';
 import { createId, makeObject, transform } from '@/project/defaults';
 import { importProjectFile } from '@/project/ProjectIO';
 import type { AssetLicense, AssetMeta, AssetType, Vec3T } from '@/project/types';
-import { buildGlb, gltfStats, packGltf, parseGlb, type GltfJson, type MeshInput } from './GlbWriter';
+import { buildGlb, gltfExtensionReport, gltfStats, packGltf, parseGlb, type GltfJson, type MeshInput } from './GlbWriter';
 import { parseCube } from '@/rendering/CubeLut';
 import { isSplatPly, parseMtl, parseObj, parsePlyMesh, parseStl, readPlyHeader } from './MeshParsers';
 
@@ -175,10 +175,10 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
       if (e === 'glb') {
         const bytes = new Uint8Array(await f.arrayBuffer());
         const info = parseGlb(bytes);
-        const req = info.json.extensionsRequired ?? [];
+        const ext = gltfExtensionReport(info.json);
         const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: f.name.split('/').pop()!, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), stats: gltfStats(info.json), description: info.json.asset?.copyright ? `© ${info.json.asset.copyright}` : '' });
         if (place) placeAsset(meta, opts.point);
-        results.push({ file: f.name, ok: true, message: req.length ? `Imported (requires ${req.join(', ')})` : 'Imported', assetId: meta.id });
+        results.push({ file: f.name, ok: true, message: gltfImportMessage(ext), assetId: meta.id });
       } else if (e === 'stl') {
         const meshes = parseStl(await f.arrayBuffer());
         const extent = extentOf(meshes);
@@ -249,6 +249,15 @@ async function imageThumb(f: Blob): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Import message for a glTF / GLB: which decoders it uses, and required extensions the engine lacks. */
+function gltfImportMessage(ext: { compression: string[]; unsupported: string[] }, prefix = 'Imported'): string {
+  const names: Record<string, string> = { KHR_draco_mesh_compression: 'Draco', KHR_texture_basisu: 'KTX2/Basis', EXT_meshopt_compression: 'meshopt', KHR_meshopt_compression: 'meshopt' };
+  const dec = [...new Set(ext.compression.map((e) => names[e]))];
+  let m = dec.length ? `${prefix} (${dec.join(' + ')} compressed, decoded on load)` : prefix;
+  if (ext.unsupported.length) m += ` — requires ${ext.unsupported.join(', ')}, which this engine does not support: it may not load`;
+  return m;
 }
 
 export const ACCEPT = '.glb,.gltf,.bin,.obj,.mtl,.stl,.ply,.sog,.hdr,.exr,.png,.jpg,.jpeg,.webp,.avif,.ktx2,.basis,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.zip,.json,.cube,.fbx,.usdz,.usd,.bvh';

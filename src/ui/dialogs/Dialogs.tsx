@@ -516,13 +516,13 @@ export function ProjectDialog() {
 
 export function ImportDialog() {
   const rows: Array<[string, string]> = [
-    ['GLB / glTF', 'Native. Multi-file glTF: drop the .gltf with its .bin and textures (or a ZIP). Animations and PBR materials are kept.'],
+    ['GLB / glTF', 'Native, including Draco, meshopt and KTX2/Basis compression. Multi-file glTF: drop the .gltf with its .bin and textures (or a ZIP). Animations and PBR materials are kept.'],
     ['OBJ (+MTL)', 'Converted to GLB in the browser; MTL diffuse colours applied.'],
     ['STL', 'Converted to GLB (Z-up → Y-up, mm → m when large).'],
     ['PLY', 'Mesh PLY → GLB; Gaussian-splat PLY → splat object.'],
     ['SOG', 'Compressed Gaussian splats.'],
     ['HDR', 'Radiance HDRI → environment lighting & sky.'],
-    ['PNG / JPG / WebP / AVIF / KTX2', 'Textures for the material editor.'],
+    ['PNG / JPG / WebP / AVIF / KTX2 / Basis', 'Textures for the material editor (KTX2 / Basis stay GPU-compressed).'],
     ['MP3 / WAV / OGG / M4A / FLAC', 'Audio clips on the timeline (music, dialogue, SFX).'],
     ['ZIP', 'Expanded and imported; a ZIP with project.json opens as a project.'],
     ['JSON', 'Virtual Cinematic Studio project file.'],

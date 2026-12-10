@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGlb, gltfStats, packGltf, parseGlb, type GltfJson } from '@/assets/GlbWriter';
+import { buildGlb, gltfExtensionReport, gltfStats, packGltf, parseGlb, type GltfJson } from '@/assets/GlbWriter';
 import { isSplatPly, parseMtl, parseObj, parsePlyMesh, parseStl, readPlyHeader } from '@/assets/MeshParsers';
 
 const OBJ = `# cube corner
@@ -114,6 +114,42 @@ function identityCube(n: number, map = (r: number, g: number, b: number) => [r, 
   for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) lines.push(map(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(' '));
   return lines.join('\n');
 }
+
+describe('compressed glTF', () => {
+  it('reports decoders and unsupported required extensions', () => {
+    const r = gltfExtensionReport({
+      asset: { version: '2.0' },
+      extensionsUsed: ['KHR_draco_mesh_compression', 'KHR_texture_basisu', 'KHR_materials_unlit'],
+      extensionsRequired: ['KHR_draco_mesh_compression', 'EXT_made_up']
+    } as GltfJson);
+    expect(r.compression).toEqual(['KHR_draco_mesh_compression', 'KHR_texture_basisu']);
+    expect(r.unsupported).toEqual(['EXT_made_up']);
+  });
+
+  it('remaps meshopt buffer references and drops fallback buffers when packing', async () => {
+    const json = {
+      asset: { version: '2.0' },
+      extensionsUsed: ['EXT_meshopt_compression'],
+      extensionsRequired: ['EXT_meshopt_compression'],
+      buffers: [
+        { uri: 'a.bin', byteLength: 6 },
+        { byteLength: 4096, extensions: { EXT_meshopt_compression: { fallback: true } } },
+        { uri: 'packed.bin', byteLength: 10 }
+      ],
+      bufferViews: [{ buffer: 1, byteOffset: 0, byteLength: 4096, extensions: { EXT_meshopt_compression: { buffer: 2, byteOffset: 2, byteLength: 8, byteStride: 4, count: 1024, mode: 'ATTRIBUTES' } } }]
+    } as unknown as GltfJson;
+    const packed = new Uint8Array([9, 9, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const { glb, missing } = await packGltf(json, async (uri) => (uri === 'a.bin' ? new Uint8Array(6) : uri === 'packed.bin' ? packed : null));
+    expect(missing).toEqual([]);
+    const out = parseGlb(glb);
+    const m = out.json.bufferViews![0].extensions!.EXT_meshopt_compression;
+    expect(m.buffer).toBe(0);
+    // a.bin padded to 8 bytes, fallback buffer contributes nothing, then packed.bin
+    expect(m.byteOffset).toBe(8 + 2);
+    expect(out.bin!.slice(m.byteOffset, m.byteOffset! + m.byteLength)).toEqual(packed.slice(2));
+    expect(out.bin!.byteLength).toBeLessThan(64);
+  });
+});
 
 describe('.cube LUTs', () => {
   it('parses size, title and data (red fastest)', () => {
