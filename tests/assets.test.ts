@@ -106,3 +106,41 @@ describe('GLB writer / packer', () => {
     expect(() => parseGlb(new Uint8Array(20))).toThrow();
   });
 });
+
+import { cubeToStrip, parseCube, sampleCube } from '@/rendering/CubeLut';
+
+function identityCube(n: number, map = (r: number, g: number, b: number) => [r, g, b]): string {
+  const lines = ['TITLE "test"', `LUT_3D_SIZE ${n}`];
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) lines.push(map(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(' '));
+  return lines.join('\n');
+}
+
+describe('.cube LUTs', () => {
+  it('parses size, title and data (red fastest)', () => {
+    const l = parseCube(identityCube(5));
+    expect(l.size).toBe(5);
+    expect(l.title).toBe('test');
+    expect(l.data.length).toBe(125 * 3);
+    expect(Array.from(l.data.subarray(3, 6))).toEqual([0.25, 0, 0]);
+  });
+  it('identity LUT samples back the input, trilinearly between grid points', () => {
+    const l = parseCube(identityCube(17));
+    const v = sampleCube(l, 0.3, 0.55, 0.91);
+    expect(v[0]).toBeCloseTo(0.3, 5);
+    expect(v[1]).toBeCloseTo(0.55, 5);
+    expect(v[2]).toBeCloseTo(0.91, 5);
+  });
+  it('writes the 256×16 Unreal strip: x = blue·16 + red, row = green', () => {
+    const strip = cubeToStrip(parseCube(identityCube(33)));
+    expect(strip.length).toBe(256 * 16 * 4);
+    const px = (r: number, g: number, b: number) => Array.from(strip.subarray((g * 256 + b * 16 + r) * 4, (g * 256 + b * 16 + r) * 4 + 3));
+    expect(px(15, 0, 0)).toEqual([255, 0, 0]);
+    expect(px(0, 15, 0)).toEqual([0, 255, 0]);
+    expect(px(0, 0, 15)).toEqual([0, 0, 255]);
+    expect(px(5, 10, 3)).toEqual([85, 170, 51]);
+  });
+  it('rejects 1D and truncated LUTs', () => {
+    expect(() => parseCube('LUT_1D_SIZE 4\n0 0 0')).toThrow(/1D/);
+    expect(() => parseCube('LUT_3D_SIZE 2\n0 0 0\n1 1 1')).toThrow(/Expected 8/);
+  });
+});

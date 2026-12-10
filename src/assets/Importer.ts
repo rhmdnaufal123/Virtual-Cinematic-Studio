@@ -6,6 +6,7 @@ import { createId, makeObject, transform } from '@/project/defaults';
 import { importProjectFile } from '@/project/ProjectIO';
 import type { AssetLicense, AssetMeta, AssetType, Vec3T } from '@/project/types';
 import { buildGlb, gltfStats, packGltf, parseGlb, type GltfJson, type MeshInput } from './GlbWriter';
+import { parseCube } from '@/rendering/CubeLut';
 import { isSplatPly, parseMtl, parseObj, parsePlyMesh, parseStl, readPlyHeader } from './MeshParsers';
 
 export const USER_LICENSE: AssetLicense = { name: 'User-provided (check your own rights)', url: null, attributionRequired: false, commercialUse: null, author: null, sourceUrl: null };
@@ -216,8 +217,9 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
         if (place) placeAsset(meta);
         results.push({ file: f.name, ok: true, message: 'Audio added to the timeline at the playhead', assetId: meta.id });
       } else if (e === 'cube') {
-        const meta = await storeAsset({ name: base(f.name), type: 'lut', fileName: f.name.split('/').pop()!, data: f });
-        results.push({ file: f.name, ok: true, message: 'LUT stored with the project (not applied by the real-time renderer in this version)', assetId: meta.id });
+        const lut = parseCube(await f.text()); // validate before storing
+        const meta = await storeAsset({ name: lut.title || base(f.name), type: 'lut', fileName: f.name.split('/').pop()!, data: f, description: `3D LUT ${lut.size}³` });
+        results.push({ file: f.name, ok: true, message: `${lut.size}³ LUT added — choose it under Camera → Post / look`, assetId: meta.id });
       } else if (e === 'json') {
         await importProjectFile(f);
         results.push({ file: f.name, ok: true, message: 'Project imported' });

@@ -176,7 +176,7 @@ export class CineView {
   }
 
   /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
-  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number }) {
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; lut?: Texture | null }) {
     const f = this.frame;
     const post = data?.post ?? DEFAULT_POST;
     const optics = data?.optics;
@@ -202,6 +202,9 @@ export class CineView {
     f.grading.contrast = usePost ? post.contrast : 1;
     f.grading.saturation = usePost ? post.saturation : 1;
     f.grading.tint = tmpColor.set(tint.r * wb[0], tint.g * wb[1], tint.b * wb[2], 1).clone();
+    // imported .cube LUT (display-referred, applied after tone mapping)
+    f.colorLUT.texture = usePost ? (editor.lut ?? null) : null;
+    f.colorLUT.intensity = Math.max(0, Math.min(1, post.lutIntensity ?? 1));
     f.colorEnhance.enabled = usePost && (post.shadows !== 0 || post.highlights !== 0 || post.vibrance !== 0);
     f.colorEnhance.shadows = post.shadows;
     f.colorEnhance.highlights = post.highlights;

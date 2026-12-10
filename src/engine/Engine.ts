@@ -1,5 +1,9 @@
 import {
+  ADDRESS_CLAMP_TO_EDGE,
   ADDRESS_REPEAT,
+  FILTER_LINEAR,
+  PIXELFORMAT_SRGBA8,
+  Texture,
   Application,
   Asset,
   BoundingBox,
@@ -23,7 +27,6 @@ import {
   Vec3,
   createGraphicsDevice,
   type GraphicsDevice,
-  type Texture,
   type TransformGizmo
 } from 'playcanvas';
 import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
@@ -32,6 +35,7 @@ import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
 import { engineExposure, LUX_PER_UNIT } from '@/camera/Optics';
 import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { createFlareShapes } from '@/rendering/PostEffects';
+import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
 import { EnvironmentManager } from './EnvironmentManager';
@@ -295,6 +299,41 @@ export class Engine {
       this.texCache.set(key, p);
     }
     return p;
+  }
+
+  private luts = new Map<string, Texture | null | 'loading'>();
+  /** 256×16 strip texture for a project .cube asset; null until loaded (or if invalid). */
+  private lutTexture(id: string | null | undefined): Texture | null {
+    if (!id) return null;
+    const hit = this.luts.get(id);
+    if (hit !== undefined) return hit === 'loading' ? null : hit;
+    this.luts.set(id, 'loading');
+    void (async () => {
+      try {
+        const res = await this.resolveAsset(id);
+        if (!res) throw new Error('LUT asset not found');
+        const lut = parseCube(await (await fetch(res.url)).text());
+        const tex = new Texture(this.device, {
+          name: `lut-${id}`,
+          width: STRIP_N * STRIP_N,
+          height: STRIP_N,
+          format: PIXELFORMAT_SRGBA8,
+          mipmaps: false,
+          minFilter: FILTER_LINEAR,
+          magFilter: FILTER_LINEAR,
+          addressU: ADDRESS_CLAMP_TO_EDGE,
+          addressV: ADDRESS_CLAMP_TO_EDGE
+        });
+        const px = tex.lock() as Uint8Array;
+        px.set(cubeToStrip(lut));
+        tex.unlock();
+        this.luts.set(id, tex);
+      } catch (e) {
+        this.luts.set(id, null);
+        this.events.onError?.(`LUT could not be used: ${(e as Error).message}`);
+      }
+    })();
+    return null;
   }
 
   private viewContext(): ViewContext {
@@ -702,7 +741,7 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10) });
+      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), lut: this.lutTexture(camData.post.lutAssetId) });
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;

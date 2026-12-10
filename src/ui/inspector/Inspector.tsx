@@ -105,6 +105,8 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
   const kFocus = useHasKey(obj.id, 'focusDistance');
   const kAp = useHasKey(obj.id, 'aperture');
   const [meter, setMeter] = useState<{ lux: number; ev: number; ndStops: number } | null>(null);
+  const allAssets = useEditor((s) => s.project.assets);
+  const luts = useMemo(() => allAssets.filter((a) => a.type === 'lut'), [allAssets]);
   const set = (recipe: (d: Draft<CameraData>) => void, key?: string) => upd<'camera'>(obj.id, recipe, key);
   const setS = (recipe: (s: Draft<CameraData['settings']>) => void, key?: string) => set((x) => recipe(x.settings), key);
   const zoom = lens.focalMinMm !== lens.focalMaxMm;
@@ -364,7 +366,21 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
         <Row label="Tint">
           <ColorField value={d.post.tint} onChange={(v) => set((x) => void ((x.post.tint = v), (x.post.lookId = 'custom')), `post-tint-${obj.id}`)} />
         </Row>
-        <p className="text-[10px] leading-4 text-ink-400">Motion blur and LUT files are not applied by the real-time renderer in this version.</p>
+        <Row label="LUT (.cube)">
+          <Select
+            value={d.post.lutAssetId ?? ''}
+            onChange={(v) => set((x) => void (x.post.lutAssetId = v || null))}
+            options={[{ value: '', label: luts.length ? 'None' : 'None — import a .cube file' }, ...luts.map((a) => ({ value: a.id, label: a.name }))]}
+          />
+        </Row>
+        {d.post.lutAssetId && (
+          <Row label="LUT amount">
+            <Slider value={d.post.lutIntensity ?? 1} min={0} max={1} onChange={(v) => set((x) => void (x.post.lutIntensity = v), `post-lut-${obj.id}`)} />
+          </Row>
+        )}
+        <p className="text-[10px] leading-4 text-ink-400">
+          LUTs are applied after tone mapping, resampled to 16³: use display-referred (Rec.709 / sRGB in → out) LUTs. Log-to-display LUTs expect log footage and will look wrong here. Motion blur is not rendered in real time.
+        </p>
       </Section>
 
       <Section title="Rig & body" defaultOpen={false}>
