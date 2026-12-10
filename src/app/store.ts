@@ -128,6 +128,10 @@ export interface EditorState {
     dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview';
     joysticks: boolean;
     sheet: null | 'inspector' | 'library' | 'timeline' | 'storyboard';
+    /** Interface density: auto (finger-sized on touch screens), touch (always) or compact. */
+    density: UiDensity;
+    /** Viewport fills the window: panels, timeline and top bar hidden. */
+    focusView: boolean;
   };
   toasts: Toast[];
   dirty: boolean;
@@ -210,6 +214,43 @@ function collectDescendants(scene: SceneDoc, ids: string[]): Set<string> {
 
 const isTouch = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
 
+export type UiDensity = 'auto' | 'touch' | 'compact';
+
+/** Layout preferences kept per device (not in the project): restored on the next visit. */
+const UI_PREFS_KEY = 'vcs.ui';
+const UI_PREF_FIELDS = ['leftPanel', 'leftOpen', 'rightOpen', 'timelineOpen', 'timelineHeight', 'storyboardOpen', 'joysticks', 'density'] as const;
+type UiPrefs = Partial<Pick<EditorState['ui'], (typeof UI_PREF_FIELDS)[number]>>;
+
+export function loadUiPrefs(): UiPrefs {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(UI_PREFS_KEY) : null;
+    const v = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const out: Record<string, unknown> = {};
+    for (const k of UI_PREF_FIELDS) if (k in v) out[k] = v[k];
+    return out as UiPrefs;
+  } catch {
+    return {};
+  }
+}
+
+function saveUiPrefs(ui: EditorState['ui']) {
+  try {
+    const out: Record<string, unknown> = {};
+    for (const k of UI_PREF_FIELDS) out[k] = ui[k];
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify(out));
+  } catch {
+    /* private mode / quota: not kept */
+  }
+}
+
+/** Finger-sized controls: density Touch, or Auto on a touch screen (iPad, phone, touch laptop in tablet use). */
+export function touchUi(density: UiDensity): boolean {
+  if (density === 'touch') return true;
+  if (density === 'compact') return false;
+  if (typeof window === 'undefined') return false;
+  return matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+}
+
 export const useEditor = create<EditorState>()(
   immer((set, get) => ({
     project: newProject(),
@@ -259,7 +300,9 @@ export const useEditor = create<EditorState>()(
       storyboardOpen: false,
       dialog: 'welcome',
       joysticks: isTouch,
-      sheet: null
+      sheet: null,
+      density: 'auto',
+      focusView: false
     },
     toasts: [],
     dirty: false,
@@ -500,7 +543,10 @@ export const useEditor = create<EditorState>()(
     setGizmoMode: (m) => set((st) => void (st.gizmoMode = m)),
     setViewMode: (v) => set((st) => void (st.viewMode = v)),
     setOverlay: (k, v) => set((st) => void (st.overlays[k] = v)),
-    setUi: (p) => set((st) => void Object.assign(st.ui, p)),
+    setUi: (p) => {
+      set((st) => void Object.assign(st.ui, p));
+      if (UI_PREF_FIELDS.some((k) => k in p)) saveUiPrefs(get().ui);
+    },
     setNav: (p) => set((st) => void Object.assign(st.nav, p)),
     setSnap: (p) => set((st) => void Object.assign(st.snap, p)),
     setFrame: (f) =>

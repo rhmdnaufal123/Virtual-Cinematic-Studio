@@ -81,6 +81,15 @@ export function startAutosave() {
     if (versionDue) lastVersion = Date.now();
     void saveProject(versionDue ? 'Autosave' : undefined, { thumbnail: versionDue });
   }, AUTOSAVE_MS);
+  // iPadOS / iOS Safari may never fire beforeunload (app switch, tab closed from the overview,
+  // the installed app swiped away): save as soon as the page is hidden
+  const flush = () => {
+    if (useEditor.getState().dirty) void saveProject(undefined, { thumbnail: false });
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+  });
+  window.addEventListener('pagehide', flush);
   window.addEventListener('beforeunload', (e) => {
     if (useEditor.getState().dirty) {
       void saveProject(undefined, { thumbnail: false });
@@ -90,6 +99,8 @@ export function startAutosave() {
 }
 
 export async function openProject(id: string) {
+  // switching projects never loses work: unsaved changes are saved first
+  if (useEditor.getState().dirty && useEditor.getState().project.id !== id) await saveProject(undefined, { thumbnail: false });
   const doc = await Storage.loadProject(id);
   if (!doc) throw new Error('Project not found.');
   const s = useEditor.getState();

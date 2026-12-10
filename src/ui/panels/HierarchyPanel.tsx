@@ -176,7 +176,7 @@ export function HierarchyPanel() {
               <button type="button" title={o.locked ? 'Unlock' : 'Lock'} className={cx('h-5 w-5 place-items-center hover:text-ink-100', o.locked ? 'grid text-amber-300' : 'hidden text-ink-400 group-hover:grid')} onClick={(e) => (e.stopPropagation(), st().updateObject(o.id, (x) => void (x.locked = !x.locked)))}>
                 <Icon name={o.locked ? 'lock' : 'unlock'} size={12} />
               </button>
-              <button type="button" title={o.visible ? 'Hide' : 'Show'} className="grid h-5 w-5 place-items-center text-ink-400 hover:text-ink-100" onClick={(e) => (e.stopPropagation(), st().updateObject(o.id, (x) => void (x.visible = !x.visible)))}>
+              <button type="button" title={o.visible ? 'Hide' : 'Show'} className="ib grid h-5 w-5 place-items-center text-ink-400 hover:text-ink-100" onClick={(e) => (e.stopPropagation(), st().updateObject(o.id, (x) => void (x.visible = !x.visible)))}>
                 <Icon name={o.visible ? 'eye' : 'eyeoff'} size={12} />
               </button>
             </div>

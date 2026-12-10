@@ -1,8 +1,9 @@
 import { placePrefab } from './prefabs';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { installHint, requestPersistentStorage } from './pwa';
 import { Viewport } from '@/ui/viewport/Viewport';
 import { ViewportToolbar } from '@/ui/viewport/ViewportToolbar';
+import { ViewportContextMenu } from '@/ui/viewport/ContextMenu';
 import { TopBar } from '@/ui/layout/TopBar';
 import { LeftSidebar, PANELS, PanelContent } from '@/ui/layout/LeftSidebar';
 import { Toasts } from '@/ui/layout/Toasts';
@@ -15,9 +16,9 @@ import { ModelPreviewDialog } from '@/ui/dialogs/ModelPreview';
 import { Joysticks } from '@/ui/mobile/Joysticks';
 import { Icon } from '@/ui/components/Icon';
 import { IconButton, Select, cx } from '@/ui/components/ui';
-import { useEditor, type LeftPanel } from './store';
+import { loadUiPrefs, touchUi, useEditor, type LeftPanel } from './store';
 import { useShortcuts } from './shortcuts';
-import { addCamera, addCharacter, addLight, addProp } from './actions';
+import { addCamera, addCharacter, addLight, addProp, deleteSelection, duplicateSelection, focusSelection, toggleFocusView } from './actions';
 import { restoreLastProject, startAutosave } from '@/project/ProjectIO';
 import { PROJECT_TEMPLATES } from '@/project/Templates';
 import { AudioManager } from '@/audio/AudioManager';
@@ -25,15 +26,41 @@ import type { Vec3T } from '@/project/types';
 
 type Layout = 'desktop' | 'tablet' | 'phone';
 
-function useLayout(): Layout {
-  const get = (): Layout => (window.innerWidth < 720 ? 'phone' : window.innerWidth < 1180 ? 'tablet' : 'desktop');
-  const [l, setL] = useState<Layout>(get);
+/**
+ * Layout from the window size (and touch): phone < 720 px; tablet below 1180 px, or a touch
+ * screen below 1366 px (iPad 11" / 13" landscape: finger-sized, compact bars); desktop above.
+ * `dock`: the library and inspector sit beside the viewport (≥ 1000 px wide, e.g. iPad
+ * landscape) instead of sliding over it (iPad portrait). Follows rotation and Split View.
+ */
+function useLayout(touch: boolean): { layout: Layout; dock: boolean; width: number } {
+  const [w, setW] = useState(() => window.innerWidth);
   useEffect(() => {
-    const on = () => setL(get());
+    const on = () => setW(window.innerWidth);
     window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
+    window.addEventListener('orientationchange', on);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.removeEventListener('orientationchange', on);
+    };
   }, []);
-  return l;
+  const layout: Layout = w < 720 ? 'phone' : w < 1180 || (touch && w < 1366) ? 'tablet' : 'desktop';
+  return { layout, dock: layout === 'desktop' || w >= 1000, width: w };
+}
+
+/** Thumb-reach strip on touch screens: undo / redo and the common selection actions, plus fullscreen. */
+function TouchQuickBar() {
+  const s = useEditor();
+  const sel = s.selection.length > 0;
+  return (
+    <div className="pointer-events-auto absolute left-2 top-[4.5rem] z-20 flex flex-col gap-0.5 rounded-xl border border-ink-700 bg-ink-900/85 p-0.5 shadow-lg backdrop-blur" aria-label="Quick actions" data-testid="quick-bar">
+      <IconButton icon="undo" title="Undo" disabled={!s.history.past.length} onClick={s.undo} />
+      <IconButton icon="redo" title="Redo" disabled={!s.history.future.length} onClick={s.redo} />
+      <IconButton icon="focus" title="Frame selection" disabled={!sel} onClick={focusSelection} />
+      <IconButton icon="copy" title="Duplicate" disabled={!sel} onClick={duplicateSelection} />
+      <IconButton icon="trash" title="Delete" disabled={!sel} onClick={deleteSelection} />
+      <IconButton icon={s.ui.focusView ? 'minimize' : 'maximize'} title={s.ui.focusView ? 'Exit fullscreen viewport' : 'Fullscreen viewport'} active={s.ui.focusView} onClick={() => toggleFocusView()} />
+    </div>
+  );
 }
 
 /** Drag handle that resizes the bottom dock (timeline / storyboard). */
@@ -128,8 +155,9 @@ function PhoneShell() {
 }
 
 export function App() {
-  const layout = useLayout();
   const ui = useEditor((s) => s.ui);
+  const touch = touchUi(ui.density);
+  const { layout, dock } = useLayout(touch);
   const setUi = useEditor((s) => s.setUi);
   const [ready, setReady] = useState(false);
   useShortcuts();
@@ -144,7 +172,13 @@ export function App() {
         s.loadProject(PROJECT_TEMPLATES.find((t) => t.id === 'interview')!.build());
         s.setUi({ dialog: 'welcome' });
       } else s.setUi({ dialog: null });
-      if (window.innerWidth < 1180) s.setUi({ leftOpen: false, rightOpen: window.innerWidth >= 1180, timelineOpen: window.innerWidth >= 720 });
+      // this device's panel layout from last time; panels that would cover the viewport start closed
+      const w = window.innerWidth;
+      useEditor.setState((st) => {
+        Object.assign(st.ui, loadUiPrefs(), { focusView: false });
+        if (w < 1000) Object.assign(st.ui, { leftOpen: false, rightOpen: false });
+        if (w < 720) st.ui.timelineOpen = false;
+      });
       setReady(true);
       startAutosave();
       AudioManager.init();
@@ -156,6 +190,17 @@ export function App() {
       alive = false;
     };
   }, []);
+
+  // overlay panels (iPad portrait, narrow windows): one at a time, the one opened last wins;
+  // turning into the overlay layout (rotation, Split View) keeps only the library
+  const prevOpen = useRef({ left: ui.leftOpen, right: ui.rightOpen, dock });
+  useEffect(() => {
+    const p = prevOpen.current;
+    prevOpen.current = { left: ui.leftOpen, right: ui.rightOpen, dock };
+    if (dock || !ui.leftOpen || !ui.rightOpen) return;
+    if (p.dock || (ui.leftOpen && !p.left)) setUi({ rightOpen: false });
+    else setUi({ leftOpen: false });
+  }, [dock, ui.leftOpen, ui.rightOpen, setUi]);
 
   // drops from library cards onto the viewport
   useEffect(() => {
@@ -181,21 +226,31 @@ export function App() {
     );
 
   const phone = layout === 'phone';
-  const tablet = layout === 'tablet';
-  const bottomOpen = !phone && (ui.timelineOpen || ui.storyboardOpen);
+  const compactUi = ui.density === 'compact';
+  const focus = ui.focusView;
+  const bottomOpen = !phone && !focus && (ui.timelineOpen || ui.storyboardOpen);
+  // docked panel widths: narrower on tablets and in compact mode so the viewport keeps its room
+  const leftW = compactUi ? 248 : layout === 'desktop' ? 300 : 264;
+  const rightW = compactUi ? 280 : layout === 'desktop' ? 330 : 296;
 
   return (
-    <div className={cx('flex h-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', !phone && 'pb-[env(safe-area-inset-bottom)]')}>
-      <TopBar compact={layout !== 'desktop'} />
+    <div className={cx('flex h-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', !phone && 'pb-[env(safe-area-inset-bottom)]', touch && 'touch-ui', compactUi && 'compact-ui')} data-layout={layout} data-dock={dock ? 'docked' : 'overlay'}>
+      {!focus && <TopBar compact={layout !== 'desktop' || compactUi} />}
       <div className="relative flex min-h-0 flex-1">
-        {!phone && <LeftSidebar overlay={tablet} />}
+        {!phone && !focus && <LeftSidebar overlay={!dock} width={leftW} />}
         <main className="relative min-w-0 flex-1">
           <Viewport onReady={(e) => e.autoExposeCameras()} />
-          <ViewportToolbar compact={layout !== 'desktop'} />
+          <ViewportToolbar compact={layout !== 'desktop' || compactUi} />
           {ui.joysticks && <Joysticks />}
+          {touch && <TouchQuickBar />}
+          {focus && !touch && (
+            <button type="button" onClick={() => toggleFocusView(false)} className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-ink-600 bg-ink-900/90 px-3 py-1.5 text-[12px] text-ink-100 shadow-lg backdrop-blur hover:border-accent">
+              Exit fullscreen viewport (Shift+F / Esc)
+            </button>
+          )}
         </main>
-        {!phone && ui.rightOpen && (
-          <aside className={cx('flex w-[330px] shrink-0 flex-col border-l border-ink-700 bg-ink-850', tablet && 'absolute bottom-0 right-0 top-0 z-30 shadow-2xl')} aria-label="Inspector">
+        {!phone && !focus && ui.rightOpen && (
+          <aside style={{ width: rightW }} className={cx('flex shrink-0 flex-col border-l border-ink-700 bg-ink-850', !dock && 'absolute bottom-0 right-0 top-0 z-30 shadow-2xl')} aria-label="Inspector">
             <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-700 px-3">
               <span className="text-[12px] font-semibold">Inspector</span>
               <IconButton icon="x" size={14} title="Close inspector (N)" onClick={() => setUi({ rightOpen: false })} />
@@ -205,8 +260,8 @@ export function App() {
             </div>
           </aside>
         )}
-        {!phone && !ui.rightOpen && (
-          <button type="button" title="Open inspector (N)" onClick={() => setUi({ rightOpen: true })} className="absolute right-2 top-14 z-20 grid h-8 w-8 place-items-center rounded-md border border-ink-700 bg-ink-900/90 text-ink-200 hover:text-accent">
+        {!phone && !focus && !ui.rightOpen && (
+          <button type="button" title="Open inspector (N)" onClick={() => setUi({ rightOpen: true })} className="ib absolute right-2 top-14 z-20 grid h-8 w-8 place-items-center rounded-md border border-ink-700 bg-ink-900/90 text-ink-200 hover:text-accent">
             <Icon name="settings" size={16} />
           </button>
         )}
@@ -218,18 +273,19 @@ export function App() {
             {ui.storyboardOpen && <div className={cx('min-h-0', ui.timelineOpen ? 'h-1/2 border-b border-ink-700' : 'flex-1')}>{<Storyboard />}</div>}
             {ui.timelineOpen && (
               <div className="min-h-0 flex-1">
-                <Timeline compact={tablet} />
+                <Timeline compact={layout !== 'desktop' || compactUi} />
               </div>
             )}
           </div>
         </>
       )}
-      {!phone && !ui.timelineOpen && (
+      {!phone && !focus && !ui.timelineOpen && (
         <button type="button" onClick={() => setUi({ timelineOpen: true })} className="flex h-6 shrink-0 items-center justify-center gap-1 border-t border-ink-700 bg-ink-900 text-[11px] text-ink-400 hover:text-ink-100">
           <Icon name="timeline" size={12} /> Timeline (T)
         </button>
       )}
-      {phone && <PhoneShell />}
+      {phone && !focus && <PhoneShell />}
+      <ViewportContextMenu />
       <Dialogs />
       <ModelPreviewDialog />
       <Toasts />

@@ -1,5 +1,5 @@
 import { useEditor, type Overlays } from '@/app/store';
-import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot } from '@/app/actions';
+import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot, toggleFocusView } from '@/app/actions';
 import { saveSelectionAsPrefab } from '@/app/prefabs';
 import { saveProject, exportProjectJson, exportProjectZip } from '@/project/ProjectIO';
 import { quickScreenshot } from '@/export/Exporters';
@@ -65,6 +65,13 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Deselect', shortcut: 'Esc', onClick: () => s.select([]) },
     { label: 'Frame selection', icon: 'focus', shortcut: 'F', onClick: focusSelection }
   ];
+  const interfaceItems: MenuItem[] = [
+    { divider: true },
+    { heading: 'Interface' },
+    { label: 'Auto (touch-sized on touch screens)', checked: ui.density === 'auto', onClick: () => s.setUi({ density: 'auto' }) },
+    { label: 'Touch (44 px controls)', checked: ui.density === 'touch', onClick: () => s.setUi({ density: 'touch' }) },
+    { label: 'Compact (more viewport)', checked: ui.density === 'compact', onClick: () => s.setUi({ density: 'compact' }) }
+  ];
   const view: MenuItem[] = [
     { heading: 'Viewport' },
     ...(['perspective', 'camera', 'top', 'front', 'side'] as const).map((v, i) => ({ label: v === 'camera' ? 'Active camera' : v[0].toUpperCase() + v.slice(1), shortcut: `Num${[5, 0, 7, 1, 3][i]}`, checked: s.viewMode === v, onClick: () => s.setViewMode(v) })),
@@ -79,7 +86,9 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Inspector', checked: ui.rightOpen, onClick: () => s.setUi({ rightOpen: !ui.rightOpen }) },
     { label: 'Timeline', checked: ui.timelineOpen, onClick: () => s.setUi({ timelineOpen: !ui.timelineOpen }) },
     { label: 'Storyboard', checked: ui.storyboardOpen, onClick: () => s.setUi({ storyboardOpen: !ui.storyboardOpen }) },
-    { label: 'On-screen joysticks', checked: ui.joysticks, onClick: () => s.setUi({ joysticks: !ui.joysticks }) }
+    { label: 'On-screen joysticks', checked: ui.joysticks, onClick: () => s.setUi({ joysticks: !ui.joysticks }) },
+    { label: 'Fullscreen viewport', shortcut: 'Shift+F', checked: ui.focusView, onClick: () => toggleFocusView() },
+    ...interfaceItems
   ];
   const add: MenuItem[] = [
     { label: 'Camera from current view', icon: 'camera', shortcut: 'Ctrl+Shift+C', onClick: () => addCamera({ fromView: true }) },
@@ -100,7 +109,7 @@ export function TopBar({ compact }: { compact: boolean }) {
   ];
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
+    <header className="topbar flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
       <div className="mr-1 flex items-center gap-2 pr-1">
         <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-accent to-orange-600 text-ink-950">
           <Icon name="film" size={16} strokeWidth={2.2} />
@@ -111,7 +120,7 @@ export function TopBar({ compact }: { compact: boolean }) {
         <Menu
           trigger={<Icon name="menu" size={18} />}
           title="Menu"
-          items={[{ heading: 'File' }, ...file, ...file2, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'Help' }, ...help]}
+          items={[{ heading: 'File' }, ...file, ...file2, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'View' }, { label: 'Fullscreen viewport', checked: ui.focusView, onClick: () => toggleFocusView() }, ...interfaceItems, { divider: true }, { heading: 'Help' }, ...help]}
         />
       ) : (
         <nav className="flex items-center">
@@ -123,7 +132,7 @@ export function TopBar({ compact }: { compact: boolean }) {
         </nav>
       )}
       <div className="mx-2 flex min-w-0 flex-1 items-center justify-center gap-2">
-        <button type="button" onClick={() => dialog('project')} className="truncate rounded px-2 py-1 text-[12px] text-ink-200 hover:bg-ink-800" title="Project manager">
+        <button type="button" onClick={() => dialog('project')} className="ib truncate rounded px-2 py-1 text-[12px] text-ink-200 hover:bg-ink-800" title="Project manager">
           {s.project.name}
           <span className="text-ink-400"> / {s.scene().name}</span>
         </button>
@@ -142,7 +151,7 @@ export function TopBar({ compact }: { compact: boolean }) {
         <IconButton icon="settings" title="Graphics settings" onClick={() => dialog('graphics')} />
         {!compact && <IconButton icon="layout" title="Project settings" onClick={() => dialog('projectSettings')} />}
         <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
-        <button type="button" onClick={() => dialog('render')} className="ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
+        <button type="button" onClick={() => dialog('render')} className="ib ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
           <Icon name="video" size={14} />
           {!compact && 'Render'}
         </button>

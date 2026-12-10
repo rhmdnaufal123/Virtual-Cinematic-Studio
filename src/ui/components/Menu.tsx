@@ -26,7 +26,7 @@ export function Menu({ trigger, items, align = 'left', className, title }: { tri
   }, [open]);
   return (
     <div ref={ref} className={cx('relative', className)}>
-      <button type="button" title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={cx('flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
+      <button type="button" title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={cx('ib flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
         {trigger}
       </button>
       {open && (
@@ -49,7 +49,7 @@ export function Menu({ trigger, items, align = 'left', className, title }: { tri
                   setOpen(false);
                   it.onClick?.();
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink-100 hover:bg-ink-700 disabled:opacity-40"
+                className="menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink-100 hover:bg-ink-700 disabled:opacity-40"
               >
                 <span className="grid w-4 place-items-center text-accent">{it.checked ? <Icon name="check" size={12} /> : it.icon ? <Icon name={it.icon} size={13} className="text-ink-300" /> : null}</span>
                 <span className="flex-1">{it.label}</span>

@@ -52,13 +52,13 @@ export function PanelContent({ panel }: { panel: LeftPanel }): ReactNode {
 }
 
 /** Desktop / tablet left side: icon rail + resizable library panel. */
-export function LeftSidebar({ overlay }: { overlay: boolean }) {
+export function LeftSidebar({ overlay, width = 300 }: { overlay: boolean; width?: number }) {
   const ui = useEditor((s) => s.ui);
   const setUi = useEditor((s) => s.setUi);
   const meta = PANELS.find((p) => p.id === ui.leftPanel)!;
   return (
     <>
-      <nav className="flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1.5" aria-label="Library">
+      <nav className="rail flex w-12 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1.5" aria-label="Library">
         {PANELS.map((p) => (
           <button
             key={p.id}
@@ -66,7 +66,7 @@ export function LeftSidebar({ overlay }: { overlay: boolean }) {
             title={p.label}
             aria-label={p.label}
             onClick={() => setUi(ui.leftPanel === p.id && ui.leftOpen ? { leftOpen: false } : { leftPanel: p.id, leftOpen: true })}
-            className={cx('group relative grid h-10 w-10 place-items-center rounded-lg', ui.leftOpen && ui.leftPanel === p.id ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100')}
+            className={cx('ib group relative grid h-10 w-10 place-items-center rounded-lg', ui.leftOpen && ui.leftPanel === p.id ? 'bg-accent/15 text-accent' : 'text-ink-300 hover:bg-ink-800 hover:text-ink-100')}
           >
             <Icon name={p.icon} size={18} />
             <span className="pointer-events-none absolute left-11 z-50 hidden whitespace-nowrap rounded bg-ink-700 px-2 py-0.5 text-[11px] text-ink-100 shadow group-hover:block">{p.label}</span>
@@ -74,7 +74,7 @@ export function LeftSidebar({ overlay }: { overlay: boolean }) {
         ))}
       </nav>
       {ui.leftOpen && (
-        <aside className={cx('flex w-[300px] shrink-0 flex-col border-r border-ink-700 bg-ink-850', overlay && 'absolute bottom-0 left-12 top-0 z-30 shadow-2xl')}>
+        <aside style={{ width }} className={cx('flex shrink-0 flex-col border-r border-ink-700 bg-ink-850', overlay && 'rail-overlay absolute bottom-0 left-12 top-0 z-30 shadow-2xl')}>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-700 px-3">
             <span className="text-[12px] font-semibold">{meta.label}</span>
             <IconButton icon="x" title="Close panel" size={14} onClick={() => setUi({ leftOpen: false })} />

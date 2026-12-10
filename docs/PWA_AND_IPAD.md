@@ -66,6 +66,24 @@ on its own when the device is lost, reports errors or shows only black frames; t
 remembered, so the next start uses WebGL 2 directly. Graphics → Renderer shows what is running and
 why, and can try WebGPU again. If nothing can render, a diagnostics page replaces the viewport.
 
+## iPad 11" workspace
+
+* **Landscape (1194 × 834)**: library left, viewport centre, inspector right, timeline bottom,
+  all docked; the viewport keeps 580 × 565 px with both panels open (876 px with the
+  inspector closed). **Portrait (834 × 1194)**: library and inspector slide over the viewport
+  one at a time; viewport 780 × 925 px. Rotation and Split View re-layout live, with no
+  horizontal scrolling.
+* Touch sizing (Auto on a touch screen): controls are ≥ 44 × 44 px; long press opens the
+  context menu; the quick bar keeps undo / redo in thumb reach; drag library cards onto the
+  viewport; pinch / two-finger pan / twist; on-screen joysticks. See [CONTROLS.md](CONTROLS.md).
+* **Performance**: the recommended graphics preset on an iPad is *Tablet Balanced* (Tablet High
+  with ≥ 6 GB, Tablet Performance on older models): capped pixel ratio, dynamic resolution,
+  adaptive shadows and a 60 / 30 fps cap. See LIGHTING_AND_RENDERING.md → Quality presets.
+* **Saving**: autosave every 30 s while there are changes, a version every 10 minutes, and a
+  save as soon as the page is hidden (app switch, Home gesture, tab closed): iPadOS often never
+  fires `beforeunload`. Opening another project saves the current one first; starting from a
+  template asks before discarding unsaved changes; closing the tab on desktop asks too.
+
 ## Verified
 
 Chromium with the iPad Pro 11 (landscape) profile, the production build served under a sub-path:

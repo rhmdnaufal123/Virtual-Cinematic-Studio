@@ -49,6 +49,8 @@ const P: Record<string, string> = {
   chevron: 'M9 6l6 6-6 6',
   chevdown: 'M6 9l6 6 6-6',
   focus: 'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  maximize: 'M8 3H3v5M21 8V3h-5M16 21h5v-5M3 16v5h5',
+  minimize: 'M3 8h5V3M16 3v5h5M21 16h-5v5M8 21v-5H3',
   image: 'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
   video: 'M3 6h12v12H3zM15 10l6-4v12l-6-4z',
   storyboard: 'M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z',

@@ -418,3 +418,24 @@ export async function recaptureShot(shot: Shot) {
   const thumb = await e.thumbnail(shot.cameraObjectId, 480);
   S().updateShot(shot.id, (x) => void (x.thumbnail = thumb));
 }
+
+/**
+ * Fullscreen viewport: hides the panels, timeline and top bar; where the browser allows it
+ * (desktop, iPadOS Safari, installed app) the page also goes fullscreen. Toggles.
+ */
+export function toggleFocusView(on = !S().ui.focusView) {
+  S().setUi({ focusView: on });
+  const d = document as Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  try {
+    if (on && !(d.fullscreenElement ?? d.webkitFullscreenElement)) {
+      if (el.requestFullscreen) void el.requestFullscreen().catch(() => {});
+      else el.webkitRequestFullscreen?.();
+    } else if (!on && (d.fullscreenElement ?? d.webkitFullscreenElement)) {
+      if (d.exitFullscreen) void d.exitFullscreen().catch(() => {});
+      else d.webkitExitFullscreen?.();
+    }
+  } catch {
+    /* fullscreen not allowed here: the panels are still hidden */
+  }
+}

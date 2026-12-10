@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useEditor } from './store';
-import { addCamera, captureShot, deleteSelection, duplicateSelection, focusSelection, keySelection, snapSelection } from './actions';
+import { addCamera, captureShot, deleteSelection, duplicateSelection, focusSelection, keySelection, snapSelection, toggleFocusView } from './actions';
 import { saveProject } from '@/project/ProjectIO';
 import { quickScreenshot } from '@/export/Exporters';
 
@@ -47,6 +47,7 @@ export function useShortcuts() {
           return handled(), deleteSelection();
         case 'Escape':
           if (s.ui.dialog) return;
+          if (s.ui.focusView && !s.selection.length) return toggleFocusView(false);
           return s.select([]);
         case ' ':
           return handled(), s.setPlaying(!s.playback.playing);
@@ -73,7 +74,7 @@ export function useShortcuts() {
         case '4':
           return s.setGizmoMode('scale');
         case 'f':
-          return focusSelection();
+          return e.shiftKey ? toggleFocusView() : focusSelection();
         case 'j':
           return snapSelection(e.shiftKey ? 'surface' : 'floor');
         case 'k':
@@ -125,6 +126,7 @@ export const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['Wheel', 'Dolly (in camera view: zoom focal length)'],
       ['O', 'Toggle fly / orbit mode'],
       ['F', 'Frame selection'],
+      ['Shift+F', 'Fullscreen viewport (Esc leaves)'],
       ['Gamepad', 'Left stick move · right stick look · triggers up/down']
     ]
   ],
@@ -136,6 +138,9 @@ export const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['2-finger drag', 'Pan'],
       ['2-finger twist', 'Orbit around pivot'],
       ['Tap', 'Select'],
+      ['Long press (or right-click)', 'Context menu for the object under the finger'],
+      ['Quick bar (left edge)', 'Undo, redo, frame, duplicate, delete, fullscreen'],
+      ['Library card “i”', 'Preview and details'],
       ['Joysticks', 'Left = move, right = look (View → On-screen joysticks)']
     ]
   ],

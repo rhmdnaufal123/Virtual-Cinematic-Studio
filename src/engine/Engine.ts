@@ -54,7 +54,7 @@ import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
 import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
-import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
+import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, shadowCap, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { AudioManager } from '@/audio/AudioManager';
 import { ThumbnailRenderer, type ThumbKind } from './Thumbnails';
 import { blobUrl } from '@/project/Storage';
@@ -118,14 +118,19 @@ export function deviceClass(): DeviceClass {
 }
 
 /**
- * Recommended graphics preset: phones get Mobile Performance, tablets Medium (High with ≥ 6 GB
- * memory where the browser reports it), desktops High, high-end desktops (≥ 12 threads, ≥ 8 GB) Ultra.
+ * Recommended graphics preset: phones get Mobile Performance, tablets Tablet Balanced (Tablet
+ * High with ≥ 6 GB memory where the browser reports it; Tablet Performance with ≤ 3 GB or
+ * ≤ 4 cores), desktops Desktop High, high-end desktops (≥ 12 threads, ≥ 8 GB) Desktop Ultra.
  */
 export function recommendedPreset(): Exclude<QualitySettings['preset'], 'custom'> {
   const cls = deviceClass();
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   if (cls === 'phone') return 'mobile';
-  if (cls === 'tablet') return mem && mem >= 6 ? 'high' : 'medium';
+  if (cls === 'tablet') {
+    if (mem && mem >= 6) return 'tablet-high';
+    if ((mem && mem <= 3) || (navigator.hardwareConcurrency ?? 6) <= 4) return 'tablet-performance';
+    return 'tablet-balanced';
+  }
   return (navigator.hardwareConcurrency ?? 4) >= 12 && (mem ?? 8) >= 8 ? 'ultra' : 'high';
 }
 
@@ -221,6 +226,7 @@ export class Engine {
     private events: EngineEvents = {}
   ) {
     this.quality = loadQuality();
+    shadowCap.max = this.quality.shadowResolution;
   }
 
   // ─────────────────────────── bootstrap ───────────────────────────
@@ -634,7 +640,7 @@ export class Engine {
       if (v.root.parent !== parentEntity) v.root.reparent(parentEntity);
     }
     if (!prevScene || prevScene.environment !== scene.environment || full) {
-      const rebuilt = this.env.sync(scene.environment, this.quality);
+      const rebuilt = this.env.sync(scene.environment, this.renderQuality());
       if (rebuilt) this.envColliders = this.env.colliders;
       this.nav.groundHeight = this.env.heightAt;
     }
@@ -894,7 +900,7 @@ export class Engine {
     }
     if (this.sunTimeOverride !== null && scene.environment.sky.mode === 'dynamic') {
       const env = { ...scene.environment, sky: { ...scene.environment.sky, useTimeOfDay: true, timeOfDay: this.sunTimeOverride } };
-      this.env.sync(env, this.quality);
+      this.env.sync(env, this.renderQuality());
     }
 
     this.stepTimeOfDay(s, scene, dt);
@@ -981,6 +987,30 @@ export class Engine {
     if (fps < target * 0.85) next = Math.max(0.5, this.adaptiveScale - 0.1);
     else if (fps > target * 1.6) next = Math.min(1, this.adaptiveScale + 0.05);
     this.adaptiveScale = next;
+    this.applyShadowCap();
+  }
+
+  /**
+   * Adaptive shadows: while adaptive quality has cut the resolution to 65 % or less, shadow maps
+   * drop to half the preset size (not below 512) for the sun and every light; they come back
+   * when the frame rate recovers. Captures and final renders always use the preset.
+   */
+  get effectiveShadowResolution(): number {
+    const q = this.quality;
+    return q.adaptive && !this.capturing && this.adaptiveScale <= 0.65 ? Math.max(512, q.shadowResolution / 2) : q.shadowResolution;
+  }
+
+  private renderQuality(): QualitySettings {
+    const r = this.effectiveShadowResolution;
+    return r === this.quality.shadowResolution ? this.quality : { ...this.quality, shadowResolution: r };
+  }
+
+  private applyShadowCap(force = false) {
+    const r = this.effectiveShadowResolution;
+    if (!force && r === shadowCap.max) return;
+    shadowCap.max = r;
+    for (const v of this.views.values()) if (v instanceof LightView) v.applyLight();
+    this.env.sync({ ...useEditor.getState().scene().environment }, this.renderQuality());
   }
 
   private renderViews(s: EditorState, scene: SceneDoc, _dt: number) {
@@ -1467,8 +1497,14 @@ export class Engine {
     const c = this.canvas;
     c.style.touchAction = 'none';
     c.tabIndex = 0;
-    const pointers = new Map<number, { x: number; y: number; button: number; type: string; startX: number; startY: number; moved: boolean; t: number }>();
+    const pointers = new Map<number, { x: number; y: number; button: number; type: string; startX: number; startY: number; moved: boolean; t: number; held?: boolean }>();
     let pinchDist = 0;
+    // long press (touch / pen) = context menu; any movement or a second finger cancels it
+    let holdTimer = 0;
+    const cancelHold = () => {
+      window.clearTimeout(holdTimer);
+      holdTimer = 0;
+    };
     let pinchAngle = 0;
     let pinchMid = { x: 0, y: 0 };
 
@@ -1484,6 +1520,18 @@ export class Engine {
       if (pointers.size === 1 && e.button === 0 && !e.altKey && brushActive()) {
         this.beginStroke(e.clientX, e.clientY);
       } else if (this.stroke) this.cancelStroke(); // a second finger turns the gesture into navigation
+      cancelHold();
+      if (pointers.size === 1 && e.pointerType !== 'mouse' && e.button === 0 && !brushActive() && !this.gizmoDragging) {
+        const id = e.pointerId;
+        holdTimer = window.setTimeout(() => {
+          holdTimer = 0;
+          const p = pointers.get(id);
+          if (!p || pointers.size !== 1 || Math.hypot(p.x - p.startX, p.y - p.startY) > 10 || this.gizmoDragging) return;
+          p.held = true;
+          navigator.vibrate?.(12);
+          void this.openContextMenu(p.x, p.y);
+        }, 550);
+      }
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -1511,6 +1559,8 @@ export class Engine {
       p.x = e.clientX;
       p.y = e.clientY;
       if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 4) p.moved = true;
+      if (holdTimer && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 10) cancelHold();
+      if (p.held) return; // the finger rests on the open menu's anchor
       if (this.gizmoDragging) return;
       const s = useEditor.getState();
       const camMode = s.viewMode === 'camera';
@@ -1548,8 +1598,15 @@ export class Engine {
     const onUp = (e: PointerEvent) => {
       const p = pointers.get(e.pointerId);
       pointers.delete(e.pointerId);
+      cancelHold();
       if (pointers.size < 2) pinchDist = 0;
       if (!p) return;
+      if (p.held) return; // long press opened the context menu
+      if (p.button === 2 && !p.moved && e.type === 'pointerup' && !this.stroke) {
+        // right click without a drag (right-drag looks around) = context menu
+        void this.openContextMenu(e.clientX, e.clientY);
+        return;
+      }
       if (this.stroke) {
         if (e.type === 'pointercancel') this.cancelStroke();
         else this.endStroke();
@@ -1826,7 +1883,7 @@ export class Engine {
       }
     } else h = wrapHour(h + (t.speed * dt) / 60);
     this.todHour = h;
-    this.env.sync({ ...scene.environment, sky: { ...sky, useTimeOfDay: true, timeOfDay: h } }, this.quality);
+    this.env.sync({ ...scene.environment, sky: { ...sky, useTimeOfDay: true, timeOfDay: h } }, this.renderQuality());
     this.todWriteT += dt;
     if (done || this.todWriteT > 0.125) {
       this.todWriteT = 0;
@@ -2325,7 +2382,7 @@ export class Engine {
     const st = this.stroke;
     if (!st?.dirty) return;
     const env = useEditor.getState().scene().environment;
-    this.env.sync(st.grid ? { ...env, terrainEdit: encodeGrid(st.grid) } : { ...env, vegetation: st.veg! }, this.quality);
+    this.env.sync(st.grid ? { ...env, terrainEdit: encodeGrid(st.grid) } : { ...env, vegetation: st.veg! }, this.renderQuality());
     this.envColliders = this.env.colliders;
     this.nav.groundHeight = this.env.heightAt;
     st.dirty = false;
@@ -2346,15 +2403,25 @@ export class Engine {
 
   private cancelStroke() {
     this.stroke = null;
-    this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+    this.env.sync({ ...useEditor.getState().scene().environment }, this.renderQuality());
     this.envColliders = this.env.colliders;
     this.nav.groundHeight = this.env.heightAt;
   }
 
+  /**
+   * Context menu at a client (page) position: picks the object there (selecting it), then asks
+   * the UI to show the menu (`vcs:context-menu` with the object id, or null for empty space).
+   */
+  async openContextMenu(clientX: number, clientY: number) {
+    const rect = this.canvas.getBoundingClientRect();
+    const id = await this.pick(clientX - rect.left, clientY - rect.top, 'set', true);
+    window.dispatchEvent(new CustomEvent('vcs:context-menu', { detail: { x: clientX, y: clientY, id } }));
+  }
+
   /** Pick the object under a canvas CSS-pixel position. */
-  async pick(x: number, y: number, mode: 'set' | 'add' | 'toggle') {
+  async pick(x: number, y: number, mode: 'set' | 'add' | 'toggle', keepSelection = false): Promise<string | null> {
     const s = useEditor.getState();
-    if (s.viewMode === 'camera') return;
+    if (s.viewMode === 'camera') return null;
     const dpr = this.app.graphicsDevice.width / Math.max(1, this.canvas.clientWidth);
     const w = Math.max(1, Math.floor(this.app.graphicsDevice.width / 2));
     const h = Math.max(1, Math.floor(this.app.graphicsDevice.height / 2));
@@ -2375,9 +2442,12 @@ export class Engine {
       const scene = s.scene();
       let top = id;
       while (scene.objects[top]?.parentId && scene.objects[scene.objects[top].parentId!]?.kind === 'group' && !s.selection.includes(top)) top = scene.objects[top].parentId!;
-      if (scene.objects[top]?.locked) return;
-      s.select([top], mode);
+      if (scene.objects[top]?.locked) return null;
+      // a context menu on an object that is already part of the selection keeps the selection
+      if (!(keepSelection && s.selection.includes(top))) s.select([top], mode);
+      return top;
     } else if (mode === 'set') s.select([]);
+    return null;
   }
 
   // ─────────────────────────── public helpers ───────────────────────────
@@ -2464,8 +2534,7 @@ export class Engine {
     this.adaptiveScale = 1;
     this.resize();
     this.applyAnisotropy();
-    const scene = useEditor.getState().scene();
-    this.env.sync({ ...scene.environment }, q);
+    this.applyShadowCap(true);
   }
 
   // ─────────────────────────── capture ───────────────────────────
@@ -2512,7 +2581,7 @@ export class Engine {
       this.quality = { ...QUALITY_PRESETS.cinematic, preset: 'cinematic', renderScale: 1, adaptive: false, fpsLimit: 0 };
       this.adaptiveScale = 1;
       this.applyAnisotropy();
-      this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+      this.applyShadowCap(true);
     }
     try {
       if (samples <= 1) return await this.renderFrames(opts);
@@ -2545,7 +2614,7 @@ export class Engine {
       if (opts.quality === 'final') {
         this.quality = editorQuality;
         this.applyAnisotropy();
-        this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+        this.applyShadowCap(true);
       }
     }
   }
@@ -2572,6 +2641,7 @@ export class Engine {
     await Promise.race([this.gi.whenReady(), new Promise((r) => setTimeout(r, 120_000))]);
     this.giForce = false;
     this.capturing = true;
+    this.applyShadowCap(); // full-size shadow maps while capturing
     this.capturingHideHelpers = true;
     this.renderCameraId = opts.cameraId ?? null;
     const prevSel = s.selection;
@@ -2601,6 +2671,7 @@ export class Engine {
       }
     } finally {
       this.capturing = false;
+      this.applyShadowCap();
       this.capturingHideHelpers = false;
       this.renderCameraId = null;
       this.app.setCanvasResolution(RESOLUTION_AUTO); // resize() below re-applies supersampling

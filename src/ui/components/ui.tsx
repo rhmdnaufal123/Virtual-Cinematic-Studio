@@ -13,7 +13,7 @@ export function Button({ children, onClick, variant = 'default', size = 'md', cl
       disabled={disabled}
       onClick={onClick}
       className={cx(
-        'inline-flex select-none items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        'btn inline-flex select-none items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
         size === 'sm' ? 'h-7 px-2 text-[12px]' : 'h-8 px-3 text-[13px]',
         variant === 'primary' && 'bg-accent text-ink-950 hover:bg-accent-600',
         variant === 'default' && 'border border-ink-600 bg-ink-750 text-ink-100 hover:bg-ink-700',
@@ -37,7 +37,7 @@ export function IconButton({ icon, onClick, active, title, size = 16, className,
       disabled={disabled}
       onClick={onClick}
       className={cx(
-        'relative inline-grid h-8 min-w-8 place-items-center rounded-md transition-colors disabled:opacity-35',
+        'ib relative inline-grid h-8 min-w-8 place-items-center rounded-md transition-colors disabled:opacity-35',
         active ? 'bg-accent/20 text-accent' : 'text-ink-200 hover:bg-ink-700 hover:text-ink-100',
         className
       )}
@@ -53,7 +53,7 @@ export function Section({ title, children, defaultOpen = true, actions }: { titl
   return (
     <div className="border-b border-ink-700/70">
       <div className="flex items-center">
-        <button type="button" className="flex flex-1 items-center gap-1 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-300 hover:text-ink-100" onClick={() => setOpen(!open)}>
+        <button type="button" className="menu-item flex flex-1 items-center gap-1 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-300 hover:text-ink-100" onClick={() => setOpen(!open)}>
           <Icon name={open ? 'chevdown' : 'chevron'} size={12} />
           {title}
         </button>
@@ -89,7 +89,7 @@ export function NumberField({ value, onChange, step = 0.1, min, max, unit, preci
     else setText(fmt(value, precision));
   };
   return (
-    <div className={cx('flex h-7 items-center overflow-hidden rounded border border-ink-600 bg-ink-900 focus-within:border-accent', className)}>
+    <div className={cx('fld flex h-7 items-center overflow-hidden rounded border border-ink-600 bg-ink-900 focus-within:border-accent', className)}>
       <span
         className="grid h-full w-4 cursor-ew-resize touch-none place-items-center text-ink-400 hover:bg-ink-700"
         onPointerDown={(e) => {
@@ -173,7 +173,7 @@ export function Select<T extends string | number>({ value, onChange, options, cl
   }
   return (
     <select
-      className={cx('h-7 min-w-0 rounded border', /(^|\s)w-/.test(className ?? '') ? '' : 'w-full', ' border-ink-600 bg-ink-900 px-1.5 text-[12px] text-ink-100 outline-none focus:border-accent', className)}
+      className={cx('fld h-7 min-w-0 rounded border', /(^|\s)w-/.test(className ?? '') ? '' : 'w-full', ' border-ink-600 bg-ink-900 px-1.5 text-[12px] text-ink-100 outline-none focus:border-accent', className)}
       value={String(value)}
       onChange={(e) => {
         const o = options.find((x) => String(x.value) === e.target.value);
@@ -219,9 +219,9 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
   const shown = focused ? text : value;
   return (
     <div className="flex items-center gap-1.5">
-      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 shrink-0 cursor-pointer rounded border border-ink-600 bg-ink-900 p-0.5" />
+      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="fld h-7 w-9 shrink-0 cursor-pointer rounded border border-ink-600 bg-ink-900 p-0.5" />
       <input
-        className="h-7 w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-1.5 font-mono text-[12px] outline-none focus:border-accent"
+        className="fld h-7 w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-1.5 font-mono text-[12px] outline-none focus:border-accent"
         value={shown}
         spellCheck={false}
         onFocus={() => {
@@ -242,13 +242,13 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
 }
 
 export function TextField({ value, onChange, placeholder, className, multiline }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; multiline?: boolean }) {
-  const cls = cx('w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-2 text-[12px] text-ink-100 outline-none focus:border-accent', multiline ? 'min-h-16 py-1.5' : 'h-7', className);
+  const cls = cx('w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-2 text-[12px] text-ink-100 outline-none focus:border-accent', multiline ? 'min-h-16 py-1.5' : 'fld h-7', className);
   return multiline ? <textarea className={cls} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /> : <input className={cls} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
 }
 
 export function SearchField({ value, onChange, placeholder = 'Search…' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
-    <div className="flex h-8 items-center gap-1.5 rounded-md border border-ink-600 bg-ink-900 px-2 focus-within:border-accent">
+    <div className="fld flex h-8 items-center gap-1.5 rounded-md border border-ink-600 bg-ink-900 px-2 focus-within:border-accent">
       <Icon name="search" size={14} className="text-ink-400" />
       <input className="h-full w-full min-w-0 bg-transparent text-[12px] outline-none" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
       {value && (
@@ -276,7 +276,7 @@ export function Chips<T extends string>({ value, onChange, items }: { value: T; 
   return (
     <div className="flex flex-wrap gap-1">
       {items.map((i) => (
-        <button key={i.value} type="button" onClick={() => onChange(i.value)} className={cx('rounded-full border px-2 py-0.5 text-[11px]', value === i.value ? 'border-accent bg-accent/15 text-accent' : 'border-ink-600 text-ink-300 hover:text-ink-100')}>
+        <button key={i.value} type="button" onClick={() => onChange(i.value)} className={cx('chip rounded-full border px-2 py-0.5 text-[11px]', value === i.value ? 'border-accent bg-accent/15 text-accent' : 'border-ink-600 text-ink-300 hover:text-ink-100')}>
           {i.label}
         </button>
       ))}
@@ -327,7 +327,7 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function KeyButton({ onClick, title = 'Set keyframe at current frame', active }: { onClick: () => void; title?: string; active?: boolean }) {
   return (
-    <button type="button" title={title} aria-label={title} onClick={onClick} className={cx('grid h-6 w-6 place-items-center rounded hover:bg-ink-700', active ? 'text-accent' : 'text-ink-400')}>
+    <button type="button" title={title} aria-label={title} onClick={onClick} className={cx('ib grid h-6 w-6 place-items-center rounded hover:bg-ink-700', active ? 'text-accent' : 'text-ink-400')}>
       <Icon name="key" size={12} strokeWidth={2} />
     </button>
   );

@@ -221,7 +221,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
         <IconButton icon="prev" title="Go to start (Home)" onClick={() => S().setFrame(0)} />
         <IconButton icon="stepb" title="Previous key (,)" onClick={() => jump(-1)} />
         <IconButton icon="minus" title="Previous frame (←)" onClick={() => S().setFrame(Math.round(frame) - 1)} />
-        <button type="button" onClick={() => S().setPlaying(!playing)} title="Play / pause (Space)" className="grid h-8 w-10 place-items-center rounded-md bg-accent text-ink-950 hover:bg-accent-600">
+        <button type="button" onClick={() => S().setPlaying(!playing)} title="Play / pause (Space)" className="ib grid h-8 w-10 place-items-center rounded-md bg-accent text-ink-950 hover:bg-accent-600">
           <Icon name={playing ? 'pause' : 'play'} size={16} />
         </button>
         <IconButton icon="plus" title="Next frame (→)" onClick={() => S().setFrame(Math.round(frame) + 1)} />

@@ -8,8 +8,9 @@ shortcuts** (or **?**) shows the same table in the app.
 
 | Width | Layout |
 | --- | --- |
-| ≥ 1180 px (desktop) | Menu bar, left icon rail + library panel, viewport with floating toolbars, inspector on the right, resizable bottom dock (timeline and / or storyboard). |
-| 720–1179 px (tablet / iPad) | Compact top bar; library and inspector open as overlays over the viewport; compact timeline; on touch devices the PIP docks top-right so it never sits under a joystick. |
+| ≥ 1180 px (desktop; touch screens from 1366 px) | Menu bar, left icon rail + library panel (300 px), viewport with floating toolbars, inspector on the right (330 px), resizable bottom dock (timeline and / or storyboard). |
+| Tablet, ≥ 1000 px wide (iPad 11" landscape 1194 × 834) | Same four areas **docked**: library left (264 px), viewport centre, inspector right (296 px), timeline bottom; compact top bar and toolbars. |
+| Tablet, 720–999 px (iPad portrait 834 × 1194, Split View) | Compact top bar; library and inspector slide **over** the viewport, one at a time (opening one closes the other); compact timeline. On touch devices the PIP docks top-right so it never sits under a joystick. |
 | < 720 px (phone) | Viewport full width; bottom tab bar (Library, Scene / Edit, Timeline, Shots, Sticks) opening bottom sheets above the tab bar; on-screen joysticks; the Mobile graphics preset. |
 
 ## Viewport navigation (fly mode is the default; **O** toggles orbit)
@@ -58,6 +59,19 @@ rig state: carriage travel, arm angles) once the camera settles. Track rails, sl
 crane column stay where the rig stands while the carriage or arm moves; legs, columns and stands
 reach the floor under the camera wherever it is moved.
 
+The layout follows rotation and Split View live. Panel state (which library panel, which panels
+are open, timeline height, joysticks, interface density) is remembered per device
+(`localStorage` `vcs.ui`); panels that would cover the viewport start closed on narrow screens.
+
+**Interface density** (View → Interface): *Auto* uses finger-sized controls on touch screens,
+*Touch* always, *Compact* never and narrows the docked panels (248 / 280 px) for more
+viewport. With touch sizing every button, menu item, field, chip, switch and slider is at least
+44 × 44 px (Apple HIG), the top bar grows to 54 px and the icon rail to 54 px.
+
+**Fullscreen viewport** (Shift+F, the ⛶ button in the viewport toolbar, View menu, or the quick
+bar): hides the top bar, panels and timeline; where the browser allows it the page also goes
+fullscreen. Esc (with nothing selected) or Shift+F leaves it.
+
 ## Touch (iPad / phone)
 
 | Gesture | Action |
@@ -67,6 +81,8 @@ reach the floor under the camera wherever it is moved.
 | 2-finger drag | Pan |
 | 2-finger twist | Orbit around the pivot |
 | Tap | Select |
+| Long press (550 ms, finger still) | Context menu for the object under the finger, which gets selected: Frame, Properties, Look through (cameras), Aim at… (lights), Snap to floor / onto surface, Keyframe transform, Duplicate, Hide / Show, Lock / Unlock, Delete. On empty space: Add camera from this view, Open library, Undo, Redo. Right-click without dragging opens the same menu with a mouse. |
+| Quick bar (left edge of the viewport, touch only) | Undo, Redo, Frame selection, Duplicate, Delete, Fullscreen viewport — within thumb reach. |
 | Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), a speed slider and *Reset*. When piloting, the bar shows the rig and disabled buttons show what it can't do. Toggle from the *Sticks* tab or View → On-screen joysticks. |
 
 A pen (Apple Pencil, Wacom) acts as a precise pointer: tap to select, drag gizmo handles,

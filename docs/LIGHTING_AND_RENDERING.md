@@ -265,10 +265,13 @@ ambient (status *unsupported*).
 | Preset | Render scale | MSAA | SSAO | Bloom / DOF / flares | Shadows | Clouds | Sky lighting | Anisotropy | FPS cap | Adaptive |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Ultra Cinematic | 1.25 (supersampled, TAA) | – | yes | yes | 4096 | volumetric | yes | 16× | off | no |
-| Ultra | 1.0 (TAA) | – | yes | yes | 4096 | volumetric | yes | 16× | off | no |
-| High | 1.0 | 4× | yes | yes | 2048 | volumetric | yes | 8× | off | no |
+| Desktop Ultra | 1.0 (TAA) | – | yes | yes | 4096 | volumetric | yes | 16× | off | no |
+| Desktop High | 1.0 | 4× | yes | yes | 2048 | volumetric | yes | 8× | off | no |
 | Medium | 1.0 | 2× | no | yes | 2048 | flat | yes | 4× | off | yes |
 | Low | 0.75 | – | no | no | 1024 | flat | yes | 2× | off | yes |
+| Tablet High | 1.0, pixel ratio ≤ 1.5 | 2× | yes | yes | 2048 | flat | yes | 8× | 60 fps | yes (target 40) |
+| Tablet Balanced | 0.85, pixel ratio ≤ 1.25 | – | no | bloom + DOF | 1024 | flat | yes | 4× | 60 fps | yes |
+| Tablet Performance | 0.7, pixel ratio 1 | – | no | no | 1024 | none | yes | 2× | 30 fps | yes |
 | Mobile Performance | 0.6 | – | no | no | 1024 | none | flat ambient | 1× | 30 fps | yes |
 
 Changing any individual setting switches the dialog to **Custom**.
@@ -283,13 +286,23 @@ Changing any individual setting switches the dialog to **Custom**.
 * **Anisotropic filtering** (1×–16×, clamped to the GPU's maximum) is applied to every
   mipmapped texture, including ones loaded later.
 * **Recommended preset**: the dialog marks the preset suggested for this device. Phones →
-  Mobile Performance; tablets (iPad included, detected through touch points) → Medium, or High
-  with ≥ 6 GB reported memory; desktops → Ultra with ≥ 12 threads and ≥ 8 GB, otherwise High.
+  Mobile Performance; tablets (iPad included, detected through touch points) → Tablet Balanced,
+  Tablet High with ≥ 6 GB reported memory, Tablet Performance with ≤ 3 GB or ≤ 4 cores;
+  desktops → Desktop Ultra with ≥ 12 threads and ≥ 8 GB, otherwise Desktop High.
   The browser only exposes coarse hints (`hardwareConcurrency`, `deviceMemory`), so this is a
   starting point, not a benchmark. *Restore default* returns to it.
 * *Adaptive* lowers the render scale (down to half the preset's) when the frame rate drops below
-  the target and raises it again when there is headroom. Captures and exports always render at
-  the requested output resolution.
+  the target and raises it again when there is headroom (dynamic resolution). **Adaptive
+  shadows**: while the scale is at 65 % or less, every shadow map (sun and lights) drops to half
+  the preset size (not below 512) and returns when the frame rate recovers
+  (`Engine.effectiveShadowResolution`, `shadowCap` in ObjectViews). Captures and exports always
+  render at the requested output resolution with full-size shadows.
+* Other levers already in place: lazy-loaded and cached library thumbnails, Draco / meshopt /
+  KTX2 compressed assets, the engine's frustum culling, clustered lighting with an LED light
+  budget, a frame-rate cap, pixel-ratio caps, and location geometry plus vegetation merged into
+  a few static meshes (`MeshMerger`) instead of one draw call per piece. Not implemented: GPU
+  instancing of repeated props and mesh LODs (the procedural models are already low-poly;
+  imported GLBs render at their own detail).
 
 ### Performance overlay (Graphics → Performance overlay)
 

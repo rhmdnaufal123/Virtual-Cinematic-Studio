@@ -1,5 +1,5 @@
 import { useEditor, SPEED_VALUES, type SpeedPreset, type ViewMode } from '@/app/store';
-import { addCamera, captureShot, focusSelection, snapSelection, type SnapAction } from '@/app/actions';
+import { addCamera, captureShot, focusSelection, snapSelection, toggleFocusView, type SnapAction } from '@/app/actions';
 import { Menu } from '../components/Menu';
 import { Icon } from '../components/Icon';
 import { Button, IconButton, NumberField, Slider, Toggle, cx } from '../components/ui';
@@ -20,7 +20,7 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
         <IconButton icon="move" title="Move (W)" active={mode === 'translate'} onClick={() => s.setGizmoMode('translate')} />
         <IconButton icon="rotate" title="Rotate (E)" active={mode === 'rotate'} onClick={() => s.setGizmoMode('rotate')} />
         <IconButton icon="scale" title="Scale (R)" active={mode === 'scale'} onClick={() => s.setGizmoMode('scale')} />
-        <button type="button" title="Gizmo space (world / local)" onClick={() => useEditor.setState((st) => void (st.gizmoSpace = st.gizmoSpace === 'world' ? 'local' : 'world'))} className="h-8 rounded-md px-1.5 text-[10px] font-semibold uppercase text-ink-300 hover:bg-ink-700">
+        <button type="button" title="Gizmo space (world / local)" onClick={() => useEditor.setState((st) => void (st.gizmoSpace = st.gizmoSpace === 'world' ? 'local' : 'world'))} className="ib h-8 rounded-md px-1.5 text-[10px] font-semibold uppercase text-ink-300 hover:bg-ink-700">
           {s.gizmoSpace}
         </button>
         <div className="mx-0.5 h-5 w-px bg-ink-700" />
@@ -34,7 +34,7 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
           trigger={
             <>
               <Icon name={s.viewMode === 'camera' ? 'camera' : 'layout'} size={15} />
-              <span className="text-[12px]">{VIEW_LABELS[s.viewMode]}</span>
+              <span className={cx('text-[12px]', compact && 'sr-only')}>{VIEW_LABELS[s.viewMode]}</span>
               <Icon name="chevdown" size={12} />
             </>
           }
@@ -60,6 +60,7 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
         {!compact && <IconButton icon="layout" title="Multi-view" active={s.multiView} onClick={() => useEditor.setState((st) => void (st.multiView = !st.multiView))} />}
         <NavPopover />
         <IconButton icon="storyboard" title="Capture storyboard shot (Ctrl+Shift+S)" onClick={() => void captureShot()} />
+        {!compact && <IconButton icon={s.ui.focusView ? 'minimize' : 'maximize'} title={s.ui.focusView ? 'Exit fullscreen viewport (Shift+F)' : 'Fullscreen viewport (Shift+F)'} active={s.ui.focusView} onClick={() => toggleFocusView()} />}
       </div>
     </div>
   );
@@ -68,7 +69,7 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
 function Popover({ icon, title, children, active, align = 'left' }: { icon: string; title: string; children: React.ReactNode; active?: boolean; align?: 'left' | 'right' }) {
   return (
     <details className="group relative">
-      <summary title={title} className={cx('grid h-8 min-w-8 cursor-pointer list-none place-items-center rounded-md hover:bg-ink-700', active ? 'text-accent' : 'text-ink-200')}>
+      <summary title={title} className={cx('ib grid h-8 min-w-8 cursor-pointer list-none place-items-center rounded-md hover:bg-ink-700', active ? 'text-accent' : 'text-ink-200')}>
         <Icon name={icon} size={16} />
       </summary>
       <div className={cx('absolute top-full z-50 mt-1 max-h-[70vh] w-64 space-y-2 overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 p-3 text-[12px] shadow-2xl', align === 'right' ? 'right-0' : 'left-0')}>{children}</div>
@@ -135,7 +136,7 @@ function NavPopover() {
       <div className="font-semibold text-ink-200">Navigation</div>
       <div className="grid grid-cols-2 gap-1">
         {(['fly', 'orbit'] as const).map((m) => (
-          <button key={m} type="button" onClick={() => setNav({ mode: m })} className={cx('rounded px-2 py-1 capitalize', nav.mode === m ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
+          <button key={m} type="button" onClick={() => setNav({ mode: m })} className={cx('chip rounded px-2 py-1 capitalize', nav.mode === m ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
             {m}
           </button>
         ))}
@@ -143,7 +144,7 @@ function NavPopover() {
       <div className="text-ink-300">Speed</div>
       <div className="grid grid-cols-3 gap-1">
         {(['very-slow', 'slow', 'normal', 'fast', 'very-fast', 'custom'] as SpeedPreset[]).map((p) => (
-          <button key={p} type="button" onClick={() => setNav({ speed: p })} className={cx('rounded px-1 py-1 text-[11px] capitalize', nav.speed === p ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')} title={p !== 'custom' ? `${SPEED_VALUES[p]} m/s` : 'Custom speed'}>
+          <button key={p} type="button" onClick={() => setNav({ speed: p })} className={cx('chip rounded px-1 py-1 text-[11px] capitalize', nav.speed === p ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')} title={p !== 'custom' ? `${SPEED_VALUES[p]} m/s` : 'Custom speed'}>
             {p.replace('-', ' ')}
           </button>
         ))}

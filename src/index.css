@@ -70,3 +70,44 @@ input[type='range'] {
     min-height: 44px;
   }
 }
+
+/*
+ * Touch interface (Interface → Auto on a touch screen, or Touch): every control a finger
+ * meets is at least 44 × 44 px (Apple HIG). Unlayered, so it wins over the utilities.
+ */
+.touch-ui .ib,
+.touch-ui .menu-item {
+  min-width: 44px;
+  min-height: 44px;
+}
+.touch-ui .btn,
+.touch-ui .fld {
+  min-height: 44px;
+}
+.touch-ui .fld {
+  height: 44px;
+}
+.touch-ui [role='switch'] {
+  min-height: 44px;
+}
+.touch-ui input[type='range'] {
+  height: 44px;
+}
+.touch-ui .topbar {
+  height: 54px;
+}
+.touch-ui .rail {
+  width: 54px;
+}
+.touch-ui .rail-overlay {
+  left: 54px;
+}
+.touch-ui summary {
+  min-height: 44px;
+}
+.touch-ui .chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding-left: 12px;
+  padding-right: 12px;
+}

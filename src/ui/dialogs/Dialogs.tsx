@@ -106,7 +106,17 @@ export function TemplatesDialog() {
   );
 }
 
-const QUALITY_LABELS: Record<Exclude<QualityPreset, 'custom'>, string> = { cinematic: 'Ultra Cinematic', ultra: 'Ultra', high: 'High', medium: 'Medium', low: 'Low', mobile: 'Mobile Performance' };
+const QUALITY_LABELS: Record<Exclude<QualityPreset, 'custom'>, string> = {
+  cinematic: 'Ultra Cinematic',
+  ultra: 'Desktop Ultra',
+  high: 'Desktop High',
+  medium: 'Medium',
+  low: 'Low',
+  'tablet-high': 'Tablet High',
+  'tablet-balanced': 'Tablet Balanced',
+  'tablet-performance': 'Tablet Performance',
+  mobile: 'Mobile Performance'
+};
 
 export function GraphicsDialog() {
   const e = engine();

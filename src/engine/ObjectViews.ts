@@ -31,6 +31,13 @@ import { buildCameraBody, buildRig, poseCraneRig } from '@/camera/CameraRig';
 import { cranePivot, rigState, settleArm, trackAxis, type RigState } from '@/camera/RigConstraints';
 import { LUX_PER_UNIT, candelaToIntensity, kelvinToRgb, luxToIntensity } from '@/camera/Optics';
 
+/**
+ * Shadow-map size ceiling for object lights, set by the engine from the graphics preset and
+ * lowered by adaptive quality when the frame rate drops (Engine.adapt). Final renders use the
+ * full preset value.
+ */
+export const shadowCap = { max: 4096 };
+
 export interface ViewContext {
   app: AppBase;
   kit: Kit;
@@ -450,7 +457,7 @@ export class LightView extends ObjectView {
       // only the primary emitter of a strip casts shadows (one shadow map per strip)
       l.castShadows = d.castShadows && i === 0;
       if (i > 0) return;
-      l.shadowResolution = d.shadowResolution;
+      l.shadowResolution = Math.min(d.shadowResolution, shadowCap.max);
       l.shadowBias = d.shadowBias;
       l.normalOffsetBias = 0.04;
       l.shadowType = soft ? SHADOW_PCSS_32F : SHADOW_PCF3_32F;

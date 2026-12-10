@@ -54,7 +54,7 @@ export interface QualitySettings {
   ledLights: number;
 }
 
-export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'mobile' | 'custom';
+export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'tablet-high' | 'tablet-balanced' | 'tablet-performance' | 'mobile' | 'custom';
 
 export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<QualitySettings, 'preset'>> = {
   // render scale above 1 supersamples: the canvas is rendered larger than the screen and scaled down
@@ -63,6 +63,11 @@ export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<Qual
   high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8, ledLights: 32 },
   medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4, ledLights: 24 },
   low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2, ledLights: 12 },
+  // tablets (iPad 11" class, Retina 2× screens): pixel ratio capped, adaptive resolution and
+  // adaptive shadows on, 60 fps cap for battery and heat; Performance holds 30 fps on older chips
+  'tablet-high': { renderScale: 1, msaa: 2, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: true, targetFps: 40, fpsLimit: 60, anisotropy: 8, ledLights: 24 },
+  'tablet-balanced': { renderScale: 0.85, msaa: 1, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 60, anisotropy: 4, ledLights: 16 },
+  'tablet-performance': { renderScale: 0.7, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 2, ledLights: 8 },
   mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1, ledLights: 8 }
 };
 

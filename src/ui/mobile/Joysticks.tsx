@@ -62,7 +62,7 @@ function Hold({ label, title, onHold, disabled }: { label: ReactNode; title: str
       disabled={disabled}
       title={title}
       aria-label={title}
-      className="h-11 w-11 touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
+      className="h-[44px] w-[44px] touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         onHold(1);
@@ -127,7 +127,7 @@ export function Joysticks() {
         </label>
         <button
           type="button"
-          className="h-8 rounded-full border border-white/20 px-3 active:bg-accent/40"
+          className="h-[44px] rounded-full border border-white/20 px-4 active:bg-accent/40"
           onClick={() => {
             const e = engine();
             if (!e) return;
