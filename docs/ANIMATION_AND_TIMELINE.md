@@ -1,0 +1,108 @@
+# Animation, timeline, characters, physics and audio
+
+Source: `src/animation/` (Interpolation, CameraMoves), `src/ui/timeline/Timeline.tsx`,
+`src/characters/`, `src/engine/Physics.ts`, `src/audio/`. Tests: `tests/animation.test.ts`.
+
+## Timeline model
+
+A scene's `timeline` holds `fps`, `durationFrames`, `tracks`, `markers`, `audio` clips, `loop`
+and `useCameraCuts`.
+
+* **Track** = one animated property of one object:
+  `transform` (position + rotation + scale, 9 values), `focalLength`, `focusDistance`,
+  `aperture`, `lightOutput`, `lightKelvin`, `opacity`, `sunTime` (time of day).
+* **Keyframe** = `{ frame, value[], interp, ease? }`, with `interp` one of:
+  * `linear`;
+  * `bezier`: cubic-Bézier easing on the outgoing segment, handles `[x1, y1, x2, y2]`
+    (default ease-in-out `0.42, 0, 0.58, 1`), editable in the curve view;
+  * `smooth`: Catmull-Rom through neighbouring keys (non-uniform spacing aware), giving C1
+    continuous camera paths;
+  * `step`: hold.
+* Rotations are unwrapped key to key, so 350° → 10° turns 20°, not 340°.
+* Evaluation is pure (`evaluateTimeline(tl, frame)`); the engine applies the result as
+  overrides, so scrubbing never changes the document. **K** (or the key buttons in the
+  inspector) writes the current value at the playhead.
+
+### Timeline UI
+
+Transport (start / prev / play / next / end, loop, speed 0.25×–2×), SMPTE timecode, key / marker /
+cut / capture-shot buttons, interpolation for the selected keys, zoom, ruler scrubbing,
+draggable markers (double-click to rename), audio rows with waveforms and volume, key rows with
+drag, multi-select (Shift), right-click delete, per-track mute / delete / curve view. The
+options menu has *Simulate physics*, *Clear keys / markers* and *Mute audio*. On tablets and
+phones the timeline is compact (bottom dock or bottom sheet).
+
+### Camera cuts and shots
+
+A marker with a `cameraId` is a **cut**: during playback (and in video export) the active
+camera switches at that frame when *Use camera cuts* is on. The cut button adds a cut for the active
+camera at the playhead; the *Camera cuts* toggle turns cutting on or off.
+
+## Camera moves (`CameraMoves.ts`)
+
+30 generated moves, grouped as rotation (Pan Left / Right, Tilt Up / Down, Whip Pan, Dutch
+Roll), translation (Dolly In / Out, Truck Left / Right, Pedestal Up / Down, Crane / Jib Up /
+Down, Arc Left / Right, Orbit 360°, Tracking Shot), combined (Reveal, Slow Push-In, Pull-Out
+Reveal, Drone Fly-over, Drone Rise & Tilt), lens (Zoom In / Out, Crash Zoom, Dolly Zoom,
+Rack Focus) and rig feel (Handheld, Steadicam Float).
+
+Each move starts from the camera's current pose at the playhead, takes a duration and an
+*amount* (degrees, metres, millimetres or a factor, depending on the move), and writes
+ordinary keyframes (transform, focal length, focus distance) or the shake amount. Arcs and
+orbits keep aiming at the focus point; the dolly zoom moves the camera and changes the focal
+length together so the subject keeps its size. Because moves are just keys they can be
+chained, edited in the curve view or combined with hand-set keys.
+
+## Characters (`src/characters/`)
+
+* 22 presets in 15 categories (male / female adult, teenager, child, elderly, police officer,
+  doctor, nurse, soldier, business person, construction worker, fantasy, sci-fi, historical,
+  background extra), built procedurally (`Mannequin.ts`): height, build, skin tone, clothing
+  colours, hair and role accessories (caps, police hat, helmets …).
+* 18 clips: Idle, Stand, Walk, Run, Sprint, Sit, Kneel, Lie Down, Jump, Turn, Look Around,
+  Talk, Point, Wave, Fight Stance / Punch, Dance, Phone Call, Custom Pose. Clips blend when
+  switched; speed and time offset are per character; *root motion* moves walk / run cycles
+  through space.
+* Look-at (another object or the active camera), head yaw / pitch, expressions (neutral,
+  happy, sad, angry, surprised, talking) and **manual posing** of every joint (hips, spine,
+  chest, neck, head, shoulders, elbows, hands, hips / knees / feet), which can be keyed.
+* Imported rigged GLB characters play their own embedded animations (select the clip in the
+  inspector).
+
+## Physics (`Physics.ts`)
+
+Rigid-body dynamics run on **Ammo.js** — the Bullet physics engine compiled to WebAssembly, in
+the build the PlayCanvas engine ships (`public/wasm/ammo`, ~1.2 MB, downloaded only the first
+time you simulate). **Timeline → Options → Simulate physics** builds a Bullet world from the
+scene, steps it at a fixed 240 Hz and bakes the result into transform keys (one per timeline
+frame, then thinned where linear interpolation reproduces the motion within 1 mm / 0.2°) from
+the playhead on. Baking keeps playback, scrubbing and video export deterministic, and the keys
+stay editable. The bake stops when everything has been at rest for ¼ s, or after 8 s.
+
+| Inspector → Physics | |
+| --- | --- |
+| **Static collider** | Box collider from the object's bounds; never moves. |
+| **Dynamic rigid body** | Oriented box collider (bounds measured in the object's own frame). Tips, rolls, slides, bounces and collides with other bodies. |
+| Mass | kg; 0 = estimated from the box volume at 400 kg/m³. |
+| Friction / Bounciness | Coulomb friction (0–1.2) and restitution (0–0.95). |
+| Launch velocity / Spin | Initial linear (m/s) and angular (rad/s) velocity in world space — throw, push, topple. |
+| Joint | *Hang*: ball joint at the top centre (pendulum, hanging lamp). *Hinge*: vertical hinge on the object's left edge (door). |
+
+Colliders in the world: the ground / terrain (a triangle mesh sampled every ~0.5 m from the
+location's height function around the simulated objects), the location's collision boxes,
+static objects, and characters as boxes from their current pose. Gravity 9.81 m/s².
+
+Not implemented (stated plainly): convex-hull or mesh colliders for dynamic objects (boxes
+only), joints between two objects, trigger volumes, and a physics-driven character controller
+(walking navigation uses its own collision against the location's boxes). Parented objects are
+not simulated.
+
+## Audio (`src/audio/`)
+
+* Timeline audio clips (imported MP3 / WAV / OGG / M4A / AAC / FLAC / Opus) with start frame,
+  volume, kind (music / ambience / dialogue / sfx) and optional **positional** playback from an object (Web Audio panner following
+  the camera that is being looked through).
+* Environment ambience beds generated procedurally (no sample files): room tone, wind, rain,
+  ocean, city, forest, hum, drone.
+* Audio unlocks on the first user gesture (browser autoplay policy). Video export mixes the
+  timeline audio offline (`OfflineAudioContext`) so it is sample-accurate.

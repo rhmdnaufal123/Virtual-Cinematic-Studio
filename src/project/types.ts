@@ -1,0 +1,404 @@
+import type { CaptureSettings } from '@/camera/types';
+
+export type Vec3T = [number, number, number];
+
+export interface Transform {
+  position: Vec3T;
+  /** Euler angles in degrees (XYZ). */
+  rotation: Vec3T;
+  scale: Vec3T;
+}
+
+export type ObjectKind = 'character' | 'prop' | 'light' | 'camera' | 'model' | 'group' | 'splat';
+
+export interface MaterialOverride {
+  baseColor: string;
+  metalness: number;
+  roughness: number;
+  emissive: string;
+  emissiveIntensity: number;
+  opacity: number;
+  alphaCutoff: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  /** Library material preset id (PBR preset or imported texture material) */
+  presetId: string | null;
+  /** Asset id of texture maps imported by the user. */
+  maps: { baseColor?: string; normal?: string; roughness?: string; metalness?: string; ao?: string; emissive?: string; opacity?: string; height?: string };
+  tiling: [number, number];
+  offset: [number, number];
+  rotation: number;
+  normalStrength: number;
+  heightScale: number;
+  ior: number;
+  transmission: number;
+  thickness: number;
+}
+
+export interface CharacterData {
+  preset: string;
+  heightM: number;
+  build: number;
+  skinTone: string;
+  colors: { top: string; bottom: string; shoes: string; hair: string; accent: string };
+  clip: string;
+  clipSpeed: number;
+  clipOffset: number;
+  /** Root motion for locomotion clips (else animates in place). */
+  rootMotion: boolean;
+  /** Manual joint rotation offsets in degrees, applied on top of the clip. */
+  pose: Record<string, Vec3T>;
+  headYaw: number;
+  headPitch: number;
+  expression: 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'talking';
+  /** Optional object id to look at. */
+  lookAtId: string | null;
+}
+
+/** Rigid-body settings used by Simulate physics (Ammo.js / Bullet). All optional: defaults apply. */
+export interface PhysicsBody {
+  /** kg; null = estimated from the bounding box volume at 400 kg/m³. */
+  mass?: number | null;
+  /** Coulomb friction coefficient (0 ice … 1 rubber). Default 0.6. */
+  friction?: number;
+  /** Restitution 0 … 0.95. Default 0.25. */
+  bounciness?: number;
+  /** Initial velocity m/s in world space (throw / push). */
+  velocity?: Vec3T;
+  /** Initial spin rad/s in world space. */
+  spin?: Vec3T;
+  /** 'hang' = ball joint at the top centre (pendulum, hanging lamp); 'hinge' = vertical hinge on the object's left edge (door). */
+  joint?: 'none' | 'hang' | 'hinge';
+}
+
+export interface PropData {
+  preset: string;
+  color: string | null;
+  material: MaterialOverride | null;
+  physics: 'none' | 'static' | 'dynamic';
+  body?: PhysicsBody;
+}
+
+export type LightType = 'directional' | 'point' | 'spot' | 'area';
+
+export interface LightData {
+  type: LightType;
+  fixtureId: string;
+  /** Output: candela for punctual/spot/area, lux for directional. */
+  output: number;
+  /** Dimmer 0..1. */
+  dimmer: number;
+  useKelvin: boolean;
+  kelvin: number;
+  color: string;
+  range: number;
+  innerCone: number;
+  outerCone: number;
+  castShadows: boolean;
+  shadowResolution: number;
+  shadowBias: number;
+  softness: number;
+  falloff: 'inverse-squared' | 'linear';
+  /** Physical emitter size in metres (drives soft shadows and the helper model). */
+  sizeM: number;
+  diffusion: number;
+  showFixture: boolean;
+}
+
+export interface OpticalFx {
+  dof: boolean;
+  bokehQuality: 'low' | 'high';
+  breathing: number;
+  distortion: number;
+  vignetting: number;
+  chromaticAberration: number;
+  lensFlare: boolean;
+  anamorphicStreaks: number;
+}
+
+export interface PostFxSettings {
+  lookId: string;
+  toneMapping: 'aces' | 'aces2' | 'filmic' | 'neutral' | 'agx' | 'linear';
+  bloom: number;
+  bloomThreshold: number;
+  vignette: number;
+  grain: number;
+  sharpen: number;
+  saturation: number;
+  contrast: number;
+  brightness: number;
+  tint: string;
+  shadows: number;
+  highlights: number;
+  vibrance: number;
+  motionBlur: number;
+  lutAssetId: string | null;
+  lutIntensity: number;
+}
+
+export type RigType = 'tripod' | 'dolly' | 'slider' | 'jib' | 'crane' | 'steadicam' | 'gimbal' | 'drone' | 'vehicle' | 'shoulder' | 'handheld';
+
+export interface CameraData {
+  bodyId: string;
+  lensId: string;
+  settings: CaptureSettings;
+  rig: RigType;
+  showBody: boolean;
+  accessories: { matteBox: boolean; followFocus: boolean; rails: boolean; topHandle: boolean; monitor: boolean; battery: boolean };
+  optics: OpticalFx;
+  post: PostFxSettings;
+  /** Object id to keep framed (camera target tracking). */
+  targetId: string | null;
+  /** Procedural handheld / steadicam shake amount 0..1. */
+  shake: number;
+  color: string;
+}
+
+export interface ModelData {
+  assetId: string;
+  material: MaterialOverride | null;
+  /** Animation clip name inside the imported asset, if any. */
+  clip: string | null;
+  physics: 'none' | 'static' | 'dynamic';
+  body?: PhysicsBody;
+}
+
+export interface SplatData {
+  assetId: string;
+  quality: 'low' | 'medium' | 'high';
+}
+
+export interface SceneObjectBase {
+  id: string;
+  name: string;
+  parentId: string | null;
+  transform: Transform;
+  visible: boolean;
+  locked: boolean;
+  tags: string[];
+}
+
+export type SceneObject =
+  | (SceneObjectBase & { kind: 'character'; data: CharacterData })
+  | (SceneObjectBase & { kind: 'prop'; data: PropData })
+  | (SceneObjectBase & { kind: 'light'; data: LightData })
+  | (SceneObjectBase & { kind: 'camera'; data: CameraData })
+  | (SceneObjectBase & { kind: 'model'; data: ModelData })
+  | (SceneObjectBase & { kind: 'splat'; data: SplatData })
+  | (SceneObjectBase & { kind: 'group'; data: Record<string, never> });
+
+export type ObjectOfKind<K extends ObjectKind> = Extract<SceneObject, { kind: K }>;
+
+export interface SkySettings {
+  mode: 'dynamic' | 'hdri' | 'color';
+  /** Hour 0..24 when `useTimeOfDay`; drives sun elevation/azimuth. */
+  timeOfDay: number;
+  useTimeOfDay: boolean;
+  azimuth: number;
+  elevation: number;
+  turbidity: number;
+  clouds: 'none' | 'flat' | 'volumetric';
+  cloudCoverage: number;
+  sunLux: number;
+  skyBrightness: number;
+  hdriAssetId: string | null;
+  hdriRotation: number;
+  hdriIntensity: number;
+  color: string;
+  castShadows: boolean;
+}
+
+export interface WeatherSettings {
+  rain: number;
+  snow: number;
+  dust: number;
+  wind: number;
+  fogDensity: number;
+  fogColor: string;
+  /** Height fog via engine volumetric fog when supported. */
+  volumetricFog: boolean;
+}
+
+export type GiQuality = 'low' | 'medium' | 'high';
+
+/** Probe-based global illumination (engine/gi). */
+export interface GiSettings {
+  enabled: boolean;
+  quality: GiQuality;
+  /** Light bounces between surfaces (1–3). */
+  bounces: number;
+  /** Multiplier on bounce light (1 = physically based). */
+  intensity: number;
+}
+
+export const DEFAULT_GI: GiSettings = { enabled: true, quality: 'medium', bounces: 2, intensity: 1 };
+
+export interface EnvironmentSettings {
+  presetId: string;
+  seed: number;
+  /** Generic generator parameters (density, size, building height…). */
+  params: Record<string, number>;
+  sky: SkySettings;
+  weather: WeatherSettings;
+  groundColor: string | null;
+  ambientSound: string | null;
+  ambientVolume: number;
+  /** Global illumination; missing in projects saved before it existed (→ DEFAULT_GI). */
+  gi?: GiSettings;
+}
+
+export type Interpolation = 'linear' | 'smooth' | 'bezier' | 'step';
+
+export interface Keyframe {
+  frame: number;
+  value: number[];
+  interp: Interpolation;
+  /** Bezier ease handles (0..1) for the outgoing segment: [x1,y1,x2,y2]. */
+  ease?: [number, number, number, number];
+}
+
+export type TrackProperty =
+  | 'transform'
+  | 'focalLength'
+  | 'focusDistance'
+  | 'aperture'
+  | 'lightOutput'
+  | 'lightKelvin'
+  | 'opacity'
+  | 'sunTime';
+
+export interface Track {
+  id: string;
+  targetId: string;
+  property: TrackProperty;
+  keys: Keyframe[];
+  muted: boolean;
+}
+
+export interface Marker {
+  id: string;
+  frame: number;
+  label: string;
+  color: string;
+  /** If set, marker switches the active camera at this frame (shot cut). */
+  cameraId: string | null;
+}
+
+export interface AudioClip {
+  id: string;
+  assetId: string;
+  startFrame: number;
+  volume: number;
+  /** If set, the sound is positional, attached to this object. */
+  attachToId: string | null;
+  kind: 'music' | 'ambience' | 'dialogue' | 'sfx';
+}
+
+export interface Timeline {
+  fps: number;
+  durationFrames: number;
+  tracks: Track[];
+  markers: Marker[];
+  audio: AudioClip[];
+  loop: boolean;
+  /** When true, markers with cameraId cut between cameras during playback. */
+  useCameraCuts: boolean;
+}
+
+export type ShotType =
+  | 'EWS'
+  | 'WS'
+  | 'FS'
+  | 'MWS'
+  | 'MS'
+  | 'MCU'
+  | 'CU'
+  | 'ECU'
+  | 'OTS'
+  | 'TWO'
+  | 'POV'
+  | 'INSERT'
+  | 'ESTABLISHING';
+
+export interface Shot {
+  id: string;
+  number: string;
+  sceneName: string;
+  title: string;
+  description: string;
+  shotType: ShotType;
+  cameraObjectId: string | null;
+  /** Snapshot of the camera at capture time (body, lens, settings, transform). */
+  camera: { data: CameraData; transform: Transform } | null;
+  movement: string;
+  /** Transforms of every object at capture time (continuity / blocking). */
+  blocking: Record<string, Transform>;
+  lighting: string;
+  durationSec: number;
+  fps: number;
+  startFrame: number;
+  endFrame: number;
+  thumbnail: string | null;
+  notes: string;
+}
+
+export interface SceneDoc {
+  id: string;
+  name: string;
+  objects: Record<string, SceneObject>;
+  /** Draw / hierarchy order of all object ids. */
+  order: string[];
+  environment: EnvironmentSettings;
+  timeline: Timeline;
+  shots: Shot[];
+  activeCameraId: string | null;
+  bookmarks: Array<{ id: string; name: string; position: Vec3T; yaw: number; pitch: number }>;
+}
+
+export type AssetType = 'model' | 'texture' | 'hdri' | 'audio' | 'splat' | 'lut' | 'animation' | 'scene';
+
+export interface AssetLicense {
+  name: string;
+  url: string | null;
+  attributionRequired: boolean;
+  commercialUse: boolean | null;
+  author: string | null;
+  sourceUrl: string | null;
+}
+
+export interface AssetMeta {
+  id: string;
+  name: string;
+  type: AssetType;
+  fileName: string;
+  mime: string;
+  size: number;
+  /** 'local' = blob stored in IndexedDB; 'remote' = loaded from `remoteUrl`. */
+  storage: 'local' | 'remote';
+  remoteUrl: string | null;
+  /** For multi-file glTF from online providers: rewritten glTF JSON stored as blob. */
+  provider: string | null;
+  providerAssetId: string | null;
+  license: AssetLicense;
+  thumbnail: string | null;
+  tags: string[];
+  folder: string;
+  description: string;
+  favorite: boolean;
+  createdAt: number;
+  lastUsedAt: number;
+  stats: { triangles?: number; meshes?: number; materials?: number; textures?: number; animations?: string[]; bounds?: [number, number, number] } | null;
+}
+
+export interface ProjectDoc {
+  format: 'vcs-project';
+  formatVersion: 1;
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  scenes: SceneDoc[];
+  activeSceneId: string;
+  assets: AssetMeta[];
+  thumbnail: string | null;
+}

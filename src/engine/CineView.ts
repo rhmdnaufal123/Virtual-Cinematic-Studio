@@ -1,0 +1,288 @@
+import {
+  AutoExposureEffect,
+  CameraFrame,
+  Color,
+  Entity,
+  LensFlare,
+  LensFlareEffect,
+  PROJECTION_ORTHOGRAPHIC,
+  PROJECTION_PERSPECTIVE,
+  SSAOTYPE_COMBINE,
+  SSAOTYPE_NONE,
+  TONEMAP_ACES,
+  TONEMAP_ACES2,
+  TONEMAP_AGX,
+  TONEMAP_FILMIC,
+  TONEMAP_LINEAR,
+  TONEMAP_NEUTRAL,
+  Vec3,
+  type AppBase,
+  type Layer,
+  type Texture
+} from 'playcanvas';
+import type { CameraData, PostFxSettings } from '@/project/types';
+import { ExposureEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
+import { DEFAULT_POST } from '@/rendering/Looks';
+import type { ResolvedOptics } from '@/camera/CameraOptics';
+import { hexColor } from './Kit';
+
+export interface QualitySettings {
+  preset: QualityPreset;
+  renderScale: number;
+  msaa: 1 | 2 | 4;
+  taa: boolean;
+  ssao: boolean;
+  bloom: boolean;
+  dof: boolean;
+  shadows: boolean;
+  shadowResolution: number;
+  clouds: 'none' | 'flat' | 'volumetric';
+  skyLighting: boolean;
+  lensFlares: boolean;
+  grain: boolean;
+  maxPixelRatio: number;
+  adaptive: boolean;
+  targetFps: number;
+  /** Frame-rate cap for the editor viewport; 0 = display refresh rate. Captures ignore it. */
+  fpsLimit: number;
+  /** Anisotropic texture filtering (1 = off), clamped to what the GPU supports. */
+  anisotropy: number;
+}
+
+export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'mobile' | 'custom';
+
+export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<QualitySettings, 'preset'>> = {
+  // render scale above 1 supersamples: the canvas is rendered larger than the screen and scaled down
+  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16 },
+  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16 },
+  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8 },
+  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4 },
+  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2 },
+  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1 }
+};
+
+const TONEMAPS: Record<PostFxSettings['toneMapping'], number> = {
+  aces: TONEMAP_ACES,
+  aces2: TONEMAP_ACES2,
+  filmic: TONEMAP_FILMIC,
+  neutral: TONEMAP_NEUTRAL,
+  agx: TONEMAP_AGX,
+  linear: TONEMAP_LINEAR
+};
+
+const tmpColor = new Color();
+
+/**
+ * A rendering camera with its CameraFrame post stack: exposure, auto exposure, DOF, bloom,
+ * grading, colour enhance, vignette, fringing (chromatic aberration), grain, lens distortion,
+ * lens flares and an optional dynamic sky. Used for the main viewport, the PIP preview and the
+ * multi-view tiles.
+ */
+export class CineView {
+  readonly entity: Entity;
+  readonly frame: CameraFrame;
+  readonly exposure: ExposureEffect;
+  readonly autoExposure: AutoExposureEffect;
+  readonly grain: GrainEffect;
+  readonly distortion: LensDistortionEffect;
+  readonly flares: LensFlareEffect;
+  readonly peaking: FocusPeakingEffect;
+  readonly zebras: ZebraEffect;
+  private sunFlare: LensFlare | null = null;
+  private anamorphicFlare: LensFlare | null = null;
+
+  constructor(
+    app: AppBase,
+    name: string,
+    layers: Layer[],
+    private flareShapes: Record<string, Texture>
+  ) {
+    this.entity = new Entity(name);
+    this.entity.addComponent('camera', {
+      clearColor: new Color(0.06, 0.065, 0.075),
+      nearClip: 0.05,
+      farClip: 4000,
+      fov: 40,
+      layers: layers.map((l) => l.id)
+    });
+    app.root.addChild(this.entity);
+    const device = app.graphicsDevice;
+    this.frame = new CameraFrame(app, this.entity.camera!);
+    this.exposure = new ExposureEffect(device);
+    this.autoExposure = new AutoExposureEffect(device);
+    this.autoExposure.enabled = false;
+    this.autoExposure.minEv = -14;
+    this.autoExposure.maxEv = 14;
+    this.grain = new GrainEffect(device);
+    this.distortion = new LensDistortionEffect(device);
+    this.flares = new LensFlareEffect(device);
+    this.flares.shapes = flareShapes as never;
+    this.flares.intensity = 0;
+    this.frame.addEffect(this.exposure);
+    this.frame.addEffect(this.autoExposure);
+    this.frame.addEffect(this.distortion);
+    this.frame.addEffect(this.flares);
+    this.frame.addEffect(this.grain);
+    this.peaking = new FocusPeakingEffect(device);
+    this.zebras = new ZebraEffect(device);
+    this.frame.addEffect(this.zebras);
+    this.frame.addEffect(this.peaking);
+    this.frame.dof.enabled = false;
+    this.frame.update();
+  }
+
+  get camera() {
+    return this.entity.camera!;
+  }
+
+  /** Sun flare follows the sun light; created lazily. */
+  setSun(sunLight: Entity | null, enabled: boolean, anamorphic: number) {
+    const shapes = this.flareShapes;
+    if (!this.sunFlare && sunLight?.light) {
+      this.sunFlare = new LensFlare(
+        {
+          elements: [
+            { shape: shapes.glow, offset: 0, size: 0.35, color: new Color(1, 0.95, 0.85), intensity: 0.6 },
+            { shape: shapes.star, offset: 0, size: 0.5, color: new Color(1, 0.95, 0.9), intensity: 0.25, autoRotate: true },
+            { shape: shapes.disc, offset: 0.4, size: 0.05, color: new Color(0.6, 0.8, 1), intensity: 0.12 },
+            { shape: shapes.ring, offset: 0.7, size: 0.12, color: new Color(0.9, 0.6, 1), intensity: 0.08 },
+            { shape: shapes.disc, offset: 1.1, size: 0.09, color: new Color(1, 0.7, 0.5), intensity: 0.1 },
+            { shape: shapes.ring, offset: 1.5, size: 0.2, color: new Color(0.5, 1, 0.8), intensity: 0.05 }
+          ]
+        } as never,
+        { light: sunLight.light } as never
+      );
+      this.anamorphicFlare = new LensFlare(
+        { elements: [{ shape: shapes.streak, offset: 0, size: 1.6, aspect: 24, color: new Color(0.45, 0.65, 1), intensity: 0.5 }] } as never,
+        { light: sunLight.light } as never
+      );
+      this.flares.add(this.sunFlare);
+      this.flares.add(this.anamorphicFlare);
+    }
+    if (this.sunFlare) this.sunFlare.enabled = enabled;
+    if (this.anamorphicFlare) {
+      this.anamorphicFlare.enabled = enabled && anamorphic > 0;
+      this.anamorphicFlare.intensity = anamorphic;
+    }
+  }
+
+  /** Adds a flare for a practical/fixture light (anamorphic streaks and glints on bright sources). */
+  addLightFlare(light: Entity): LensFlare {
+    const shapes = this.flareShapes;
+    const f = new LensFlare(
+      {
+        elements: [
+          { shape: shapes.glow, offset: 0, size: 0.12, color: new Color(1, 1, 1), intensity: 0.35 },
+          { shape: shapes.streak, offset: 0, size: 0.9, aspect: 20, color: new Color(0.5, 0.7, 1), intensity: 0.4 }
+        ]
+      } as never,
+      { light: light.light } as never
+    );
+    f.useLightColor = true;
+    this.flares.add(f);
+    return f;
+  }
+
+  removeFlare(f: LensFlare) {
+    this.flares.remove(f);
+  }
+
+  /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
+    const f = this.frame;
+    const post = data?.post ?? DEFAULT_POST;
+    const optics = data?.optics;
+    const usePost = editor.post;
+    f.rendering.samples = q.msaa;
+    f.rendering.renderTargetScale = Math.min(1, q.renderScale); // > 1 is done by the canvas size (Engine.resize)
+    f.rendering.toneMapping = TONEMAPS[usePost ? post.toneMapping : 'aces2'];
+    f.rendering.sharpness = usePost ? post.sharpen : 0;
+    f.taa.enabled = q.taa;
+    f.taa.jitter = 1;
+    f.ssao.type = q.ssao ? SSAOTYPE_COMBINE : SSAOTYPE_NONE;
+    f.ssao.intensity = 0.4;
+    f.ssao.radius = 0.6;
+    f.ssao.samples = 12;
+    f.bloom.intensity = q.bloom && usePost ? post.bloom * 0.5 : 0;
+    f.bloom.blurLevel = 14;
+    f.bloom.threshold = post.bloomThreshold;
+    // grading: creative grade × camera white-balance gains
+    const tint = hexColor(usePost ? post.tint : '#ffffff');
+    const wb = opt?.wbGains ?? [1, 1, 1];
+    f.grading.enabled = true;
+    f.grading.brightness = Math.max(0, 1 + (usePost ? post.brightness : 0));
+    f.grading.contrast = usePost ? post.contrast : 1;
+    f.grading.saturation = usePost ? post.saturation : 1;
+    f.grading.tint = tmpColor.set(tint.r * wb[0], tint.g * wb[1], tint.b * wb[2], 1).clone();
+    // imported .cube LUT (display-referred, applied after tone mapping)
+    f.colorLUT.texture = usePost ? (editor.lut ?? null) : null;
+    f.colorLUT.intensity = Math.max(0, Math.min(1, post.lutIntensity ?? 1));
+    f.colorEnhance.enabled = usePost && (post.shadows !== 0 || post.highlights !== 0 || post.vibrance !== 0);
+    f.colorEnhance.shadows = post.shadows;
+    f.colorEnhance.highlights = post.highlights;
+    f.colorEnhance.vibrance = post.vibrance;
+    const vig = (usePost ? post.vignette : 0) + (optics ? optics.vignetting * 0.6 : 0);
+    f.vignette.intensity = Math.min(1, vig);
+    f.vignette.inner = 0.45;
+    f.vignette.outer = 1.1;
+    f.vignette.curvature = 0.6;
+    f.fringing.intensity = optics && editor.dof ? optics.chromaticAberration * 25 : 0;
+    this.grain.intensity = q.grain && usePost ? post.grain : 0;
+    this.distortion.amount = optics && editor.dof ? optics.distortion : 0;
+    this.distortion.aspect = opt?.gate.aspect ?? 16 / 9;
+    // depth of field
+    const dofOn = !!(q.dof && editor.dof && optics?.dof && opt);
+    f.dof.enabled = dofOn;
+    if (dofOn && opt) {
+      f.dof.focusDistance = opt.engineDof.focusDistance;
+      f.dof.focusRange = opt.engineDof.focusRange;
+      f.dof.blurRadius = opt.engineDof.blurRadiusPx;
+      f.dof.nearBlur = true;
+      f.dof.highQuality = optics!.bokehQuality === 'high';
+      f.dof.blurRings = optics!.bokehQuality === 'high' ? 4 : 3;
+      f.dof.blurRingPoints = optics!.bokehQuality === 'high' ? 6 : 4;
+    }
+    // exposure
+    this.exposure.scale = editor.manualExposure;
+    this.autoExposure.enabled = editor.autoExposure;
+    this.flares.intensity = q.lensFlares && optics?.lensFlare && editor.dof ? 1 : 0;
+    // monitoring aids: peaking follows the lens's depth of field (everything is sharp without DOF)
+    this.peaking.on = !!editor.peaking;
+    this.peaking.near = dofOn && opt ? opt.dof.nearM : 0;
+    this.peaking.far = dofOn && opt ? opt.dof.farM : Infinity;
+    this.zebras.threshold = editor.zebras ? Math.pow(0.95, 2.2) : 0; // 95 % display level, linear
+
+    f.update();
+  }
+
+  setPerspective(fovV: number, aspect: number | null) {
+    const c = this.camera;
+    c.projection = PROJECTION_PERSPECTIVE;
+    c.fov = fovV;
+    c.horizontalFov = false;
+    if (aspect) {
+      c.aspectRatioMode = 1; // ASPECT_MANUAL
+      c.aspectRatio = aspect;
+    } else c.aspectRatioMode = 0; // ASPECT_AUTO
+  }
+
+  setOrtho(height: number) {
+    const c = this.camera;
+    c.projection = PROJECTION_ORTHOGRAPHIC;
+    c.orthoHeight = height;
+    c.aspectRatioMode = 0;
+  }
+
+  /** World ray through a normalized viewport point (0..1, top-left origin). */
+  screenRay(nx: number, ny: number, widthPx: number, heightPx: number) {
+    const c = this.camera;
+    const from = c.screenToWorld(nx * widthPx, ny * heightPx, c.nearClip, new Vec3());
+    const to = c.screenToWorld(nx * widthPx, ny * heightPx, c.farClip * 0.5, new Vec3());
+    return { from, dir: to.sub(from).normalize() };
+  }
+
+  destroy() {
+    this.frame.destroy();
+    this.entity.destroy();
+  }
+}

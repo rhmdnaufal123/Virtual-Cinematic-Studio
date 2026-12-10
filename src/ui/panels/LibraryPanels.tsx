@@ -1,0 +1,316 @@
+import { useState, type ReactNode } from 'react';
+import { useEditor, useScene, useSelectedObject } from '@/app/store';
+import { CHARACTER_CATEGORY_LABELS, CHARACTER_PRESETS, ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
+import { PROPS, PROP_CATEGORY_LABELS } from '@/engine/PropLibrary';
+import { ENVIRONMENTS, getEnvironment } from '@/environments/EnvironmentLibrary';
+import { FIXTURES } from '@/lighting/Fixtures';
+import { LIGHTING_TEMPLATES } from '@/lighting/LightingTemplates';
+import { LOOK_PRESETS, applyLook } from '@/rendering/Looks';
+import { MATERIAL_PRESETS, presetMaterial } from '@/rendering/MaterialPresets';
+import { CAMERA_MOVES, generateMove, type MoveId } from '@/animation/CameraMoves';
+import { addCharacter, addLight, addProp, applyLightingTemplate } from '@/app/actions';
+import { Icon } from '../components/Icon';
+import { Badge, Button, Chips, cx, Empty, NumberField, Row, SearchField, Section, Select } from '../components/ui';
+import { EnvironmentEditor } from '../inspector/EnvironmentEditor';
+import { kelvinToRgb } from '@/camera/Optics';
+
+function Card({ title, subtitle, swatch, onAdd, drag, children }: { title: string; subtitle?: string; swatch?: string[]; onAdd: () => void; drag?: object; children?: ReactNode }) {
+  return (
+    <button
+      type="button"
+      draggable={!!drag}
+      onDragStart={(e) => {
+        if (!drag) return;
+        e.dataTransfer.setData('application/x-vcs-item', JSON.stringify(drag));
+        e.dataTransfer.effectAllowed = 'copy';
+      }}
+      onClick={onAdd}
+      title={`Add ${title} (or drag into the viewport)`}
+      className="group flex w-full flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-800 text-left transition hover:border-accent/60 hover:bg-ink-750"
+    >
+      {swatch && (
+        <div className="flex h-10 w-full">
+          {swatch.map((c, i) => (
+            <div key={i} className="flex-1" style={{ background: c }} />
+          ))}
+        </div>
+      )}
+      <div className="flex items-start gap-1 p-2">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[12px] font-medium text-ink-100">{title}</div>
+          {subtitle && <div className="truncate text-[10px] text-ink-400">{subtitle}</div>}
+          {children}
+        </div>
+        <Icon name="plus" size={14} className="mt-0.5 text-ink-400 group-hover:text-accent" />
+      </div>
+    </button>
+  );
+}
+
+export function CharactersPanel() {
+  const [cat, setCat] = useState('all');
+  const [q, setQ] = useState('');
+  const list = CHARACTER_PRESETS.filter((c) => (cat === 'all' || c.category === cat) && (!q || c.name.toLowerCase().includes(q.toLowerCase())));
+  return (
+    <div className="space-y-2 p-2">
+      <SearchField value={q} onChange={setQ} placeholder="Search characters…" />
+      <Chips value={cat} onChange={setCat} items={[{ value: 'all', label: 'All' }, ...Object.entries(CHARACTER_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]} />
+      <div className="grid grid-cols-2 gap-2">
+        {list.map((c) => (
+          <Card key={c.id} title={c.name} subtitle={`${CHARACTER_CATEGORY_LABELS[c.category]} · ${c.heightM.toFixed(2)} m`} swatch={[c.skinTone, c.colors.top, c.colors.bottom, c.colors.hair]} onAdd={() => addCharacter(c.id)} drag={{ type: 'character', id: c.id }} />
+        ))}
+      </div>
+      {!list.length && <Empty>No characters match.</Empty>}
+      <p className="text-[10px] leading-4 text-ink-400">Characters are built-in articulated mannequins with procedural animation clips (idle, walk, run, sit, talk, fight, dance…). Import rigged GLB characters from the Assets panel for production models.</p>
+    </div>
+  );
+}
+
+export function PropsPanel() {
+  const [cat, setCat] = useState('all');
+  const [q, setQ] = useState('');
+  const list = PROPS.filter((p) => (cat === 'all' || p.category === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase())));
+  return (
+    <div className="space-y-2 p-2">
+      <SearchField value={q} onChange={setQ} placeholder="Search props…" />
+      <Chips value={cat} onChange={setCat} items={[{ value: 'all', label: 'All' }, ...Object.entries(PROP_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]} />
+      <div className="grid grid-cols-2 gap-2">
+        {list.map((p) => (
+          <Card key={p.id} title={p.name} subtitle={`${p.size.map((v) => v.toFixed(1)).join(' × ')} m`} swatch={[p.color]} onAdd={() => addProp(p.id)} drag={{ type: 'prop', id: p.id }} />
+        ))}
+      </div>
+      {!list.length && <Empty>No props match.</Empty>}
+    </div>
+  );
+}
+
+export function EnvironmentsPanel() {
+  const scene = useScene();
+  const [cat, setCat] = useState<'interior' | 'exterior' | 'special'>('interior');
+  const setPreset = (id: string) => {
+    const p = getEnvironment(id);
+    useEditor.getState().mutateScene((s) => {
+      const e = s.environment;
+      e.presetId = id;
+      e.params = { __clear: e.params.__clear ?? 0 };
+      e.sky.mode = p.sky.mode ?? 'dynamic';
+      if (p.sky.color) e.sky.color = p.sky.color;
+      e.sky.elevation = p.sky.elevation;
+      e.sky.azimuth = p.sky.azimuth;
+      e.sky.clouds = p.sky.clouds;
+      e.sky.cloudCoverage = p.sky.coverage;
+      e.sky.useTimeOfDay = false;
+      e.weather.fogDensity = p.sky.fog ?? 0;
+    });
+  };
+  return (
+    <div className="flex flex-col">
+      <div className="space-y-2 p-2">
+        <Chips value={cat} onChange={setCat} items={[{ value: 'interior', label: 'Interiors' }, { value: 'exterior', label: 'Exteriors' }, { value: 'special', label: 'Special' }]} />
+        <div className="space-y-1">
+          {ENVIRONMENTS.filter((e) => e.category === cat).map((e) => (
+            <button key={e.id} type="button" onClick={() => setPreset(e.id)} className={cx('flex w-full flex-col rounded-md border px-2 py-1.5 text-left', scene.environment.presetId === e.id ? 'border-accent/70 bg-accent/10' : 'border-ink-700 bg-ink-800 hover:bg-ink-750')}>
+              <span className="text-[12px] font-medium">{e.name}</span>
+              <span className="text-[10px] text-ink-400">{e.description}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <EnvironmentEditor />
+    </div>
+  );
+}
+
+export function LightingPanel() {
+  const [q, setQ] = useState('');
+  const list = FIXTURES.filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div>
+      <Section title="Lighting setups">
+        <p className="text-[10px] leading-4 text-ink-400">Placed around the selected subject (or first character) relative to the active camera. Lights are grouped so they can be moved together.</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          {LIGHTING_TEMPLATES.map((t) => (
+            <button key={t.id} type="button" title={t.description} onClick={() => applyLightingTemplate(t)} className="rounded-md border border-ink-700 bg-ink-800 px-2 py-1.5 text-left hover:border-accent/60">
+              <div className="text-[12px] font-medium">{t.name}</div>
+              <div className="line-clamp-2 text-[10px] text-ink-400">{t.description}</div>
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section title="Fixtures">
+        <SearchField value={q} onChange={setQ} placeholder="Search fixtures…" />
+        <div className="space-y-1.5">
+          {list.map((f) => {
+            const [r, g, b] = kelvinToRgb(f.defaultKelvin);
+            return (
+              <Card key={f.id} title={f.name} subtitle={`${f.lightType} · ${f.kelvinRange ? `${f.kelvinRange[0]}–${f.kelvinRange[1]}K` : `${f.defaultKelvin}K`}${f.rgb ? ' · RGB' : ''}`} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>
+                <div className="mt-1 flex items-center gap-1">
+                  <span className="h-2 w-6 rounded" style={{ background: `rgb(${r * 255},${g * 255},${b * 255})` }} />
+                  {f.manufacturer ? <Badge tone="info">{f.manufacturer}</Badge> : <Badge>Generic</Badge>}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+        <p className="text-[10px] leading-4 text-ink-400">Output values are generic class defaults for previsualization, not manufacturer photometric data — check the linked product pages for official specifications.</p>
+      </Section>
+    </div>
+  );
+}
+
+export function EffectsPanel() {
+  const scene = useScene();
+  const camId = scene.activeCameraId;
+  const cam = camId ? scene.objects[camId] : null;
+  if (!cam || cam.kind !== 'camera') return <Empty>Add a camera to apply looks. Looks are stored per camera.</Empty>;
+  return (
+    <div className="space-y-1.5 p-2">
+      <div className="text-[11px] text-ink-300">
+        Look for <span className="text-cyan">{cam.name}</span> (active camera)
+      </div>
+      {LOOK_PRESETS.map((l) => (
+        <button
+          key={l.id}
+          type="button"
+          onClick={() => useEditor.getState().updateObject(cam.id, (o) => void (o.kind === 'camera' && (o.data.post = applyLook(o.data.post, l.id))))}
+          className={cx('w-full rounded-md border px-2 py-1.5 text-left', cam.data.post.lookId === l.id ? 'border-accent/70 bg-accent/10' : 'border-ink-700 bg-ink-800 hover:bg-ink-750')}
+        >
+          <div className="text-[12px] font-medium">{l.name}</div>
+          <div className="text-[10px] text-ink-400">{l.description}</div>
+        </button>
+      ))}
+      <p className="pt-1 text-[10px] leading-4 text-ink-400">Looks are creative grades built only from parameters the renderer implements (tone curve, grading, bloom, vignette, grain, colour enhance). They are not emulations of specific film stocks. Fine-tune in the camera inspector → Post.</p>
+    </div>
+  );
+}
+
+export function MaterialsPanel() {
+  const sel = useSelectedObject();
+  const ok = sel && (sel.kind === 'prop' || sel.kind === 'model');
+  return (
+    <div className="space-y-2 p-2">
+      {!ok && <div className="rounded-md bg-ink-800 p-2 text-[11px] text-ink-300">Select a prop or imported model, then click a material to apply it. Edit values in the inspector.</div>}
+      <div className="grid grid-cols-2 gap-1.5">
+        {MATERIAL_PRESETS.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            disabled={!ok}
+            onClick={() => sel && useEditor.getState().updateObject(sel.id, (o) => void ((o.kind === 'prop' || o.kind === 'model') && (o.data.material = presetMaterial(m.id))))}
+            className="flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 p-1.5 text-left hover:border-accent/60 disabled:opacity-50"
+          >
+            <span
+              className="h-7 w-7 shrink-0 rounded-full"
+              style={{
+                background: `radial-gradient(circle at 35% 30%, #ffffff${m.values.metalness ? 'cc' : '55'} 0%, ${m.values.baseColor} ${30 + (m.values.roughness ?? 0.5) * 30}%, #000 120%)`,
+                boxShadow: m.values.emissiveIntensity ? `0 0 10px ${m.values.emissive}` : undefined,
+                opacity: m.values.opacity ?? 1
+              }}
+            />
+            <span className="truncate text-[12px]">{m.name}</span>
+          </button>
+        ))}
+      </div>
+      {ok && (
+        <Button size="sm" variant="ghost" onClick={() => sel && useEditor.getState().updateObject(sel.id, (o) => void ((o.kind === 'prop' || o.kind === 'model') && (o.data.material = null)))}>
+          Reset to original material
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function AnimationPanel() {
+  const scene = useScene();
+  const sel = useSelectedObject();
+  const frame = useEditor((s) => s.playback.frame);
+  const [move, setMove] = useState<MoveId>('dolly-in');
+  const def = CAMERA_MOVES.find((m) => m.id === move)!;
+  const [amount, setAmount] = useState(def.defaultAmount);
+  const [dur, setDur] = useState(4);
+  const cam = sel?.kind === 'camera' ? sel : scene.activeCameraId ? scene.objects[scene.activeCameraId] : null;
+  const apply = () => {
+    if (!cam || cam.kind !== 'camera') return;
+    const s = useEditor.getState();
+    const fps = scene.timeline.fps;
+    const start = Math.round(frame);
+    const r = generateMove(move, cam, start, Math.round(dur * fps), amount);
+    s.mutateScene((sc) => {
+      const put = (property: 'transform' | 'focalLength' | 'focusDistance', keys: typeof r.transform) => {
+        if (!keys) return;
+        let t = sc.timeline.tracks.find((x) => x.targetId === cam.id && x.property === property);
+        if (!t) {
+          t = { id: `trk_${Math.random().toString(36).slice(2, 10)}`, targetId: cam.id, property, keys: [], muted: false };
+          sc.timeline.tracks.push(t);
+        }
+        const lo = keys[0].frame;
+        const hi = keys[keys.length - 1].frame;
+        t.keys = [...t.keys.filter((k) => k.frame < lo || k.frame > hi), ...keys].sort((a, b) => a.frame - b.frame);
+      };
+      put('transform', r.transform);
+      put('focalLength', r.focalLength);
+      put('focusDistance', r.focusDistance);
+      if (r.shake !== null) {
+        const o = sc.objects[cam.id];
+        if (o.kind === 'camera') o.data.shake = r.shake;
+      }
+      const end = start + Math.round(dur * fps);
+      if (end > sc.timeline.durationFrames) sc.timeline.durationFrames = end;
+    });
+    s.toast(`${def.name} keyed on ${cam.name}`, 'success');
+  };
+  const groups = ['Rotation', 'Translation', 'Combined', 'Lens', 'Rig feel'] as const;
+  return (
+    <div>
+      <Section title="Camera moves">
+        {!cam ? (
+          <Empty>Add or select a camera.</Empty>
+        ) : (
+          <>
+            <div className="text-[11px] text-ink-300">
+              Target: <span className="text-cyan">{cam.name}</span> · starts at frame {Math.round(frame)}
+            </div>
+            <Row label="Move">
+              <Select
+                value={move}
+                onChange={(v) => {
+                  setMove(v);
+                  setAmount(CAMERA_MOVES.find((m) => m.id === v)!.defaultAmount);
+                }}
+                options={groups.flatMap((g) => CAMERA_MOVES.filter((m) => m.group === g).map((m) => ({ value: m.id, label: m.name, group: g })))}
+              />
+            </Row>
+            <div className="text-[10px] text-ink-400">{def.description}</div>
+            <Row label={def.amountLabel}>
+              <NumberField value={amount} onChange={setAmount} step={0.1} />
+            </Row>
+            <Row label="Duration">
+              <NumberField value={dur} onChange={(v) => setDur(Math.max(0.1, v))} step={0.5} unit="s" />
+            </Row>
+            <Button variant="primary" className="w-full" onClick={apply}>
+              Generate keyframes
+            </Button>
+          </>
+        )}
+      </Section>
+      <Section title="Character clips">
+        {sel?.kind !== 'character' ? (
+          <Empty>Select a character to change its animation.</Empty>
+        ) : (
+          <div className="grid grid-cols-2 gap-1">
+            {ANIMATION_CLIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => useEditor.getState().updateObject(sel.id, (o) => void (o.kind === 'character' && ((o.data.clip = c.id), (o.data.rootMotion = c.speed > 0))))}
+                className={cx('rounded border px-2 py-1 text-left text-[12px]', sel.data.clip === c.id ? 'border-accent/70 bg-accent/10' : 'border-ink-700 bg-ink-800 hover:bg-ink-750')}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}

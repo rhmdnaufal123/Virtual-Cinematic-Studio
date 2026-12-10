@@ -1,0 +1,1622 @@
+import {
+  ADDRESS_CLAMP_TO_EDGE,
+  RENDERSTYLE_SOLID,
+  RENDERSTYLE_WIREFRAME,
+  StandardMaterial,
+  type Material,
+  type MeshInstance,
+  type RenderComponent,
+  ADDRESS_REPEAT,
+  FILTER_LINEAR,
+  PIXELFORMAT_SRGBA8,
+  Texture,
+  Application,
+  Asset,
+  BoundingBox,
+  Color,
+  DEVICETYPE_WEBGL2,
+  DEVICETYPE_WEBGPU,
+  Entity,
+  FILLMODE_NONE,
+  Gizmo,
+  Grid,
+  Layer,
+  Picker,
+  PROJECTION_ORTHOGRAPHIC,
+  PROJECTION_PERSPECTIVE,
+  RESOLUTION_AUTO,
+  RESOLUTION_FIXED,
+  RotateGizmo,
+  ScaleGizmo,
+  TONEMAP_ACES2,
+  TranslateGizmo,
+  Vec3,
+  createGraphicsDevice,
+  type GraphicsDevice,
+  type TransformGizmo
+} from 'playcanvas';
+import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
+import type { CameraData, SceneDoc, SceneObject, Transform, TrackProperty } from '@/project/types';
+import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
+import { engineExposure, LUX_PER_UNIT } from '@/camera/Optics';
+import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
+import { createFlareShapes } from '@/rendering/PostEffects';
+import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
+import { configureDecoders } from './Decoders';
+import { GlobalIllumination } from './gi/GlobalIllumination';
+import { DEFAULT_GI } from '@/project/types';
+import { Kit } from './Kit';
+import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
+import { AssetPreview } from './AssetPreview';
+import { EnvironmentManager } from './EnvironmentManager';
+import { NavigationController, type Collider } from './NavigationController';
+import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
+import { blobUrl } from '@/project/Storage';
+
+export type Backend = 'webgpu' | 'webgl2';
+
+export interface EngineStats {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  objects: number;
+  lights: number;
+  backend: Backend;
+  renderScale: number;
+  gpu: string;
+  meshes: number;
+  cpuUpdateMs: number;
+  cpuRenderMs: number;
+  /** GPU frame time from timer queries, when the device supports them. */
+  gpuMs: number | null;
+  textureMB: number;
+  vramMB: number;
+  fpsLimit: number;
+}
+
+/** Normalized gate rectangle of the active camera inside the viewport (top-left origin). */
+export interface GateRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface EngineEvents {
+  onStats?: (s: EngineStats) => void;
+  onGate?: (g: GateRect | null) => void;
+  onError?: (msg: string) => void;
+  onOptics?: (o: ResolvedOptics | null) => void;
+}
+
+const BACKEND_KEY = 'vcs.backend';
+const QUALITY_KEY = 'vcs.quality';
+
+export type DeviceClass = 'phone' | 'tablet' | 'desktop';
+
+/** Phone, tablet (iPad included: iPadOS reports a Mac with touch) or desktop. */
+export function deviceClass(): DeviceClass {
+  const touch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  if (!touch) return 'desktop';
+  return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
+}
+
+/**
+ * Recommended graphics preset: phones get Mobile Performance, tablets Medium (High with ≥ 6 GB
+ * memory where the browser reports it), desktops High, high-end desktops (≥ 12 threads, ≥ 8 GB) Ultra.
+ */
+export function recommendedPreset(): Exclude<QualitySettings['preset'], 'custom'> {
+  const cls = deviceClass();
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  if (cls === 'phone') return 'mobile';
+  if (cls === 'tablet') return mem && mem >= 6 ? 'high' : 'medium';
+  return (navigator.hardwareConcurrency ?? 4) >= 12 && (mem ?? 8) >= 8 ? 'ultra' : 'high';
+}
+
+export function loadQuality(): QualitySettings {
+  try {
+    const raw = localStorage.getItem(QUALITY_KEY);
+    if (raw) return { ...QUALITY_PRESETS.medium, preset: 'medium', ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  const preset = recommendedPreset();
+  return { preset, ...QUALITY_PRESETS[preset] };
+}
+
+export function saveQuality(q: QualitySettings) {
+  localStorage.setItem(QUALITY_KEY, JSON.stringify(q));
+}
+
+export function preferredBackend(): Backend | 'auto' {
+  const v = localStorage.getItem(BACKEND_KEY);
+  return v === 'webgpu' || v === 'webgl2' ? v : 'auto';
+}
+
+export function setPreferredBackend(b: Backend | 'auto') {
+  if (b === 'auto') localStorage.removeItem(BACKEND_KEY);
+  else localStorage.setItem(BACKEND_KEY, b);
+}
+
+const tmpV = new Vec3();
+const tmpBox = new BoundingBox();
+
+export class Engine {
+  app!: Application;
+  device!: GraphicsDevice;
+  backend: Backend = 'webgl2';
+  kit!: Kit;
+  views = new Map<string, ObjectView>();
+  view!: CineView;
+  env!: EnvironmentManager;
+  nav = new NavigationController();
+  quality: QualitySettings;
+  private helperLayer!: Layer;
+  private bodyLayer!: Layer;
+  private gizmoLayer!: Layer;
+  private gizmos!: Record<'translate' | 'rotate' | 'scale', TransformGizmo>;
+  private activeGizmo: TransformGizmo | null = null;
+  private picker!: Picker;
+  private grid!: Entity;
+  private pip!: Entity;
+  private tiles: Entity[] = [];
+  private unsub: (() => void) | null = null;
+  private sceneRef: SceneDoc | null = null;
+  private projectId = '';
+  private revision = -1;
+  private time = 0;
+  private playFrame = 0;
+  private gizmoDragging = false;
+  private pilotDirty = false;
+  private pilotIdle = 0;
+  private statsTimer = 0;
+  private lastGate = '';
+  private overrides = new Map<string, Map<TrackProperty, number[]>>();
+  private sunTimeOverride: number | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private disposers: Array<() => void> = [];
+  private adaptiveTimer = 0;
+  private adaptiveScale = 1;
+  private capturing = false;
+  /** Probe global illumination (engine/gi). */
+  gi!: GlobalIllumination;
+  /** Off-screen model previews for the import previewer and asset thumbnails. */
+  preview!: AssetPreview;
+  private giForce = false;
+  private giObjects: unknown = null;
+  private giEnvKey = '';
+  private giStatusAt = 0;
+  private frameEndCallbacks: Array<() => void> = [];
+  currentOptics: ResolvedOptics | null = null;
+  private renderCameraId: string | null = null;
+  private fpsAccum = 0;
+  private texCount = -1;
+  private envColliders: Collider[] = [];
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private events: EngineEvents = {}
+  ) {
+    this.quality = loadQuality();
+  }
+
+  // ─────────────────────────── bootstrap ───────────────────────────
+  async init() {
+    const pref = preferredBackend();
+    const order = pref === 'webgl2' ? [DEVICETYPE_WEBGL2] : [DEVICETYPE_WEBGPU, DEVICETYPE_WEBGL2];
+    let device: GraphicsDevice;
+    try {
+      device = await createGraphicsDevice(this.canvas, {
+        deviceTypes: order,
+        antialias: false,
+        alpha: false,
+        powerPreference: 'high-performance',
+        xrCompatible: false
+      } as never);
+    } catch (e) {
+      throw new Error(`No WebGPU or WebGL 2 support: ${(e as Error).message}`);
+    }
+    this.device = device;
+    this.backend = device.isWebGPU ? 'webgpu' : 'webgl2';
+    device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    configureDecoders();
+    const app = new Application(this.canvas, { graphicsDevice: device });
+    this.app = app;
+    app.setCanvasFillMode(FILLMODE_NONE);
+    app.setCanvasResolution(RESOLUTION_AUTO);
+    app.scene.exposure = 1;
+    app.scene.ambientLight = new Color(0, 0, 0);
+    app.scene.lighting.shadowsEnabled = true;
+    this.kit = new Kit(app);
+
+    // layers: helpers (grid, icons, wire overlays) render after world, editor-only
+    const layers = app.scene.layers;
+    const world = layers.getLayerByName('World')!;
+    const skybox = layers.getLayerByName('Skybox')!;
+    const immediate = layers.getLayerByName('Immediate')!;
+    const depth = layers.getLayerByName('Depth')!;
+    this.helperLayer = new Layer({ name: 'Helpers' });
+    layers.insert(this.helperLayer, layers.getTransparentIndex(world) + 1);
+    // camera bodies: opaque layer right after World, excluded from the PIP camera
+    this.bodyLayer = new Layer({ name: 'CameraBodies' });
+    layers.insert(this.bodyLayer, layers.getOpaqueIndex(world) + 1);
+
+    this.preview = new AssetPreview(app, () => this.waitFrameEnd());
+
+    // global illumination: installs its shader chunks before any material compiles
+    this.gi = new GlobalIllumination(app, world, () => this.giFocus());
+    this.gi.onStatus = (st) => {
+      const now = performance.now();
+      if (st.state === 'baking' && st.progress > 0 && st.progress < 1 && now - this.giStatusAt < 150) return;
+      this.giStatusAt = now;
+      useEditor.setState({ giStatus: { state: st.state, progress: st.progress, probes: st.probes, dims: st.dims, bakeMs: st.bakeMs } });
+    };
+
+    const shapes = createFlareShapes(device);
+    this.view = new CineView(app, 'viewport-camera', [world, this.bodyLayer, depth, skybox, immediate, this.helperLayer], shapes);
+    this.env = new EnvironmentManager(app, this.kit, this.view.frame, (id) => this.resolveAsset(id));
+    this.view.setSun(this.env.sun, false, 0);
+
+    // PIP + multi-view tiles: plain cameras (no post stack) with manual exposure scale
+    this.pip = this.makePlainCamera('pip-camera', [world, depth, skybox]);
+    for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, this.bodyLayer, depth, skybox, this.helperLayer]));
+
+    // grid
+    const grid = new Grid(device);
+    this.grid = new Entity('grid');
+    this.grid.addComponent('render', { meshInstances: grid.meshInstances, castShadows: false, receiveShadows: false, layers: [this.helperLayer.id] });
+    app.root.addChild(this.grid);
+
+    // gizmos
+    this.gizmoLayer = Gizmo.createLayer(app);
+    const cam = this.view.camera;
+    this.gizmos = {
+      translate: new TranslateGizmo(cam, this.gizmoLayer),
+      rotate: new RotateGizmo(cam, this.gizmoLayer),
+      scale: new ScaleGizmo(cam, this.gizmoLayer)
+    };
+    for (const g of Object.values(this.gizmos)) {
+      g.size = 1.1;
+      g.on('transform:start', () => (this.gizmoDragging = true));
+      g.on('transform:end', () => {
+        this.gizmoDragging = false;
+        this.commitGizmo();
+      });
+    }
+
+    this.picker = new Picker(app, 1, 1, true);
+
+    // input + resize
+    this.bindInput();
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.canvas.parentElement ?? this.canvas);
+    this.resize();
+
+    app.on('update', (dt: number) => this.update(dt));
+    app.on('frameend', () => {
+      const cbs = this.frameEndCallbacks;
+      this.frameEndCallbacks = [];
+      for (const cb of cbs) cb();
+    });
+
+    // store subscription
+    this.unsub = useEditor.subscribe((s, prev) => this.onStore(s, prev));
+    this.onStore(useEditor.getState(), null);
+    app.start();
+    return this;
+  }
+
+  private makePlainCamera(name: string, layers: Layer[]) {
+    const e = new Entity(name);
+    e.addComponent('camera', {
+      clearColor: new Color(0.05, 0.055, 0.065),
+      nearClip: 0.05,
+      farClip: 3000,
+      layers: layers.map((l) => l.id),
+      toneMapping: TONEMAP_ACES2,
+      priority: 10
+    });
+    e.enabled = false;
+    this.app.root.addChild(e);
+    return e;
+  }
+
+  private async resolveAsset(id: string) {
+    const meta = useEditor.getState().project.assets.find((a) => a.id === id);
+    if (!meta) return null;
+    if (meta.storage === 'remote' && meta.remoteUrl) return { url: meta.remoteUrl, fileName: meta.fileName };
+    const url = await blobUrl(id);
+    return url ? { url, fileName: meta.fileName } : null;
+  }
+
+  private texCache = new Map<string, Promise<Texture | null>>();
+  /** Loads (once) an image asset as a repeating, mipmapped texture. */
+  private loadTexture(id: string, srgb: boolean): Promise<Texture | null> {
+    const key = `${id}:${srgb ? 's' : 'l'}`;
+    let p = this.texCache.get(key);
+    if (!p) {
+      p = (async () => {
+        const res = await this.resolveAsset(id);
+        if (!res) return null;
+        const asset = new Asset(`${res.fileName}:${key}`, 'texture', { url: res.url, filename: res.fileName }, { srgb } as never);
+        this.app.assets.add(asset);
+        await new Promise<void>((resolve, reject) => {
+          asset.once('load', () => resolve());
+          asset.once('error', (e: unknown) => reject(new Error(String(e))));
+          this.app.assets.load(asset);
+        });
+        const tex = asset.resource as Texture;
+        tex.addressU = ADDRESS_REPEAT;
+        tex.addressV = ADDRESS_REPEAT;
+        tex.anisotropy = 8;
+        return tex;
+      })().catch((e: Error) => {
+        this.texCache.delete(key);
+        this.events.onError?.(`Texture failed to load: ${e.message}`);
+        return null;
+      });
+      this.texCache.set(key, p);
+    }
+    return p;
+  }
+
+  private luts = new Map<string, Texture | null | 'loading'>();
+  /** 256×16 strip texture for a project .cube asset; null until loaded (or if invalid). */
+  private lutTexture(id: string | null | undefined): Texture | null {
+    if (!id) return null;
+    const hit = this.luts.get(id);
+    if (hit !== undefined) return hit === 'loading' ? null : hit;
+    this.luts.set(id, 'loading');
+    void (async () => {
+      try {
+        const res = await this.resolveAsset(id);
+        if (!res) throw new Error('LUT asset not found');
+        const lut = parseCube(await (await fetch(res.url)).text());
+        const tex = new Texture(this.device, {
+          name: `lut-${id}`,
+          width: STRIP_N * STRIP_N,
+          height: STRIP_N,
+          format: PIXELFORMAT_SRGBA8,
+          mipmaps: false,
+          minFilter: FILTER_LINEAR,
+          magFilter: FILTER_LINEAR,
+          addressU: ADDRESS_CLAMP_TO_EDGE,
+          addressV: ADDRESS_CLAMP_TO_EDGE
+        });
+        const px = tex.lock() as Uint8Array;
+        px.set(cubeToStrip(lut));
+        tex.unlock();
+        this.luts.set(id, tex);
+      } catch (e) {
+        this.luts.set(id, null);
+        this.events.onError?.(`LUT could not be used: ${(e as Error).message}`);
+      }
+    })();
+    return null;
+  }
+
+  private viewContext(): ViewContext {
+    return {
+      app: this.app,
+      kit: this.kit,
+      loadTexture: (id, srgb) => this.loadTexture(id, srgb),
+      bodyLayerId: this.bodyLayer.id,
+      resolveAsset: (id) => this.resolveAsset(id),
+      onAssetLoaded: (objectId, info) => {
+        this.gi.markDirty();
+        const st = useEditor.getState();
+        const obj = st.scene().objects[objectId];
+        if (obj?.kind === 'model') {
+          const asset = st.project.assets.find((a) => a.id === obj.data.assetId);
+          if (asset && (!asset.stats || asset.stats.triangles !== info.triangles))
+            st.updateAsset(asset.id, (a) => {
+              a.stats = { ...(a.stats ?? {}), triangles: info.triangles, meshes: info.meshes, animations: info.animations };
+            });
+        }
+      },
+      onError: (msg) => {
+        useEditor.getState().toast(msg, 'error');
+        this.events.onError?.(msg);
+      }
+    };
+  }
+
+  resize() {
+    const parent = this.canvas.parentElement;
+    if (!parent || this.capturing) return;
+    const w = Math.max(1, parent.clientWidth);
+    const h = Math.max(1, parent.clientHeight);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    // render scale above 100 % supersamples: a fixed drawing buffer larger than the canvas on
+    // screen, scaled down by the browser (the engine's auto resolution cannot exceed the device
+    // pixel ratio); otherwise the engine sizes the buffer from the CSS size and pixel ratio
+    const ss = Math.min(2, this.quality.renderScale);
+    if (ss > 1.001) {
+      const max = this.device.maxTextureSize || 8192;
+      const ratio = Math.min(this.device.maxPixelRatio, window.devicePixelRatio || 1) * ss;
+      this.app.setCanvasResolution(RESOLUTION_FIXED, Math.min(max, Math.round(w * ratio)), Math.min(max, Math.round(h * ratio)));
+    } else this.app.setCanvasResolution(RESOLUTION_AUTO);
+    this.app.resizeCanvas(w, h);
+    this.lastGate = '';
+  }
+
+  /** Editor frame-rate cap: skip rendering until the frame interval has passed (captures always render). */
+  private limitFrameRate(dt: number) {
+    const limit = this.quality.fpsLimit;
+    if (!limit || this.capturing) {
+      this.app.autoRender = true;
+      return;
+    }
+    this.app.autoRender = false;
+    this.fpsAccum += dt;
+    if (this.fpsAccum >= 1 / limit - 0.004) {
+      this.fpsAccum = Math.min(this.fpsAccum - 1 / limit, 1 / limit);
+      this.app.renderNextFrame = true;
+    }
+  }
+
+  /** Anisotropic filtering for every mip-mapped texture (imported and generated alike). */
+  private applyAnisotropy() {
+    const want = Math.max(1, Math.min(this.quality.anisotropy || 1, this.device.maxAnisotropy || 1));
+    for (const t of (this.device as unknown as { textures: Iterable<{ mipmaps: boolean; anisotropy: number; volume?: boolean }> }).textures) {
+      if (t.mipmaps && !t.volume && t.anisotropy !== want) t.anisotropy = want;
+    }
+  }
+
+  destroy() {
+    this.unsub?.();
+    this.resizeObserver?.disconnect();
+    for (const d of this.disposers) d();
+    for (const v of this.views.values()) v.destroy();
+    this.views.clear();
+    this.gi?.destroy();
+    this.preview?.destroy();
+    this.app?.destroy();
+  }
+
+  // ─────────────────────────── store sync ───────────────────────────
+  private onStore(s: EditorState, prev: EditorState | null) {
+    const scene = s.scene();
+    if (scene !== this.sceneRef || s.revision !== this.revision) {
+      // full rebuild only when another project/scene is loaded; undo/redo diff by reference
+      const loaded = s.project.id !== this.projectId || scene.id !== this.sceneRef?.id;
+      this.projectId = s.project.id;
+      this.syncScene(scene, loaded);
+      this.syncGi(scene, loaded);
+    }
+    if (!prev || prev.selection !== s.selection || prev.gizmoMode !== s.gizmoMode || prev.gizmoSpace !== s.gizmoSpace || prev.snap !== s.snap || prev.viewMode !== s.viewMode) this.syncGizmo(s);
+    if (!prev || prev.nav !== s.nav) this.syncNav(s);
+    if (!prev || prev.viewMode !== s.viewMode) this.applyViewMode(s, prev?.viewMode ?? null);
+    if (!prev || prev.playback.frame !== s.playback.frame) {
+      if (!s.playback.playing) this.playFrame = s.playback.frame;
+    }
+  }
+
+  private syncScene(scene: SceneDoc, full: boolean) {
+    const prevScene = this.sceneRef;
+    this.sceneRef = scene;
+    this.revision = useEditor.getState().revision;
+    if (full) {
+      for (const v of this.views.values()) v.destroy();
+      this.views.clear();
+    }
+    const ctx = this.viewContext();
+    // remove deleted / kind-changed
+    for (const [id, v] of this.views) {
+      const o = scene.objects[id];
+      if (!o || o.kind !== v.obj.kind) {
+        v.destroy();
+        this.views.delete(id);
+      }
+    }
+    // create / update
+    for (const id of scene.order) {
+      const o = scene.objects[id];
+      if (!o) continue;
+      let v = this.views.get(id);
+      if (!v) {
+        v = createView(ctx, o);
+        this.app.root.addChild(v.root);
+        v.init();
+        this.views.set(id, v);
+      } else if (v.obj !== o) v.update(o);
+    }
+    // hierarchy
+    for (const id of scene.order) {
+      const o = scene.objects[id];
+      const v = this.views.get(id);
+      if (!o || !v) continue;
+      const parentEntity = o.parentId ? this.views.get(o.parentId)?.root ?? this.app.root : this.app.root;
+      if (v.root.parent !== parentEntity) v.root.reparent(parentEntity);
+    }
+    if (!prevScene || prevScene.environment !== scene.environment || full) {
+      const rebuilt = this.env.sync(scene.environment, this.quality);
+      if (rebuilt) this.envColliders = this.env.colliders;
+      this.nav.groundHeight = this.env.heightAt;
+    }
+    this.updateColliders();
+    this.syncGizmo(useEditor.getState());
+    if (full) this.frameActiveCamera();
+  }
+
+  /** Puts the editor camera a little behind and above the active cine camera. */
+  frameActiveCamera() {
+    const cv = this.activeCameraView();
+    if (!cv) return;
+    const p = cv.root.getPosition();
+    const f = cv.root.forward;
+    const yaw = (Math.atan2(-f.x, -f.z) * 180) / Math.PI;
+    const pos = p.clone().sub(new Vec3(f.x, 0, f.z).normalize().mulScalar(2.5)).add(new Vec3(0, 0.9, 0));
+    this.setEditorPose({ position: [pos.x, pos.y, pos.z], yaw, pitch: -14 });
+    this.nav.pivot.copy(p).add(new Vec3(f.x, 0, f.z).normalize().mulScalar(3));
+  }
+
+  private updateColliders() {
+    const extra: Collider[] = [];
+    for (const v of this.views.values()) {
+      if (v.obj.kind !== 'prop' && v.obj.kind !== 'model') continue;
+      const b = entityBounds(v.root, tmpBox);
+      if (!b) continue;
+      const he = b.halfExtents;
+      if (Math.max(he.x, he.z) < 0.25 || he.y < 0.3) continue;
+      const mn = b.getMin();
+      const mx = b.getMax();
+      extra.push({ min: [mn.x, mn.y, mn.z], max: [mx.x, mx.y, mx.z] });
+    }
+    this.nav.colliders = [...this.envColliders, ...extra];
+  }
+
+  private syncNav(s: EditorState) {
+    const n = s.nav;
+    this.nav.mode = n.mode;
+    this.nav.speed = n.speed === 'custom' ? n.customSpeed : SPEED_VALUES[n.speed];
+    this.nav.sensitivityH = n.sensitivityH;
+    this.nav.sensitivityV = n.sensitivityV;
+    this.nav.invertY = n.invertY;
+    this.nav.collision = n.collision;
+    this.nav.smoothing = n.smoothing;
+  }
+
+  private applyViewMode(s: EditorState, prev: EditorState['viewMode'] | null) {
+    const mode = s.viewMode;
+    this.nav.ortho = mode === 'top' || mode === 'front' || mode === 'side' ? mode : null;
+    if (mode === 'camera' && s.nav.pilotCamera) {
+      const cv = this.activeCameraView();
+      if (cv) this.nav.setFromEntity(cv.head);
+    } else if (prev === 'camera' && mode === 'perspective') {
+      /* keep editor pose */
+    }
+  }
+
+  private syncGizmo(s: EditorState) {
+    if (!this.gizmos) return;
+    const ids = s.selection.filter((id) => {
+      const o = s.scene().objects[id];
+      return o && !o.locked;
+    });
+    const entities = ids.map((id) => this.views.get(id)?.root).filter((e): e is Entity => !!e);
+    const mode = s.gizmoMode;
+    const want = mode === 'select' || s.viewMode === 'camera' || entities.length === 0 ? null : this.gizmos[mode];
+    for (const g of Object.values(this.gizmos)) {
+      if (g !== want) g.detach();
+    }
+    this.activeGizmo = want;
+    if (want) {
+      want.coordSpace = s.gizmoSpace;
+      want.snap = s.snap.grid;
+      want.snapIncrement = mode === 'scale' ? s.snap.scale : s.snap.gridSize;
+      want.snapAngleIncrement = s.snap.angle;
+      const same = want.nodes.length === entities.length && want.nodes.every((n, i) => n === entities[i]);
+      if (!same) want.attach(entities);
+    }
+  }
+
+  private commitGizmo() {
+    const s = useEditor.getState();
+    const g = this.activeGizmo;
+    if (!g) return;
+    const entries: Array<[string, Transform]> = [];
+    for (const node of g.nodes) {
+      const id = objectIdOf(node as Entity);
+      if (!id) continue;
+      const e = node as Entity;
+      let p = e.getLocalPosition();
+      const r = e.getLocalEulerAngles();
+      const sc = e.getLocalScale();
+      // snap to surface: drop to ground height under the object
+      if (s.snap.surface && g === this.gizmos.translate) {
+        const wp = e.getPosition();
+        const gy = this.env.heightAt(wp.x, wp.z);
+        e.setPosition(wp.x, gy, wp.z);
+        p = e.getLocalPosition();
+      }
+      const t: Transform = {
+        position: [round(p.x), round(p.y), round(p.z)],
+        rotation: [round(r.x, 2), round(r.y, 2), round(r.z, 2)],
+        scale: [round(sc.x), round(sc.y), round(sc.z)]
+      };
+      entries.push([id, t]);
+    }
+    if (!entries.length) return;
+    s.setTransforms(entries);
+    // auto-key objects that already have a transform track (otherwise the track would override the drag)
+    const scene = useEditor.getState().scene();
+    for (const [id, t] of entries) {
+      if (scene.timeline.tracks.some((tr) => tr.targetId === id && tr.property === 'transform'))
+        useEditor.getState().setKey(id, 'transform', Math.round(useEditor.getState().playback.frame), [...t.position, ...t.rotation, ...t.scale]);
+    }
+  }
+
+  // ─────────────────────────── per-frame ───────────────────────────
+  private activeCameraView(): CameraView | null {
+    const s = useEditor.getState();
+    const scene = s.scene();
+    const id = this.renderCameraId ?? s.playbackCameraId ?? scene.activeCameraId;
+    const v = id ? this.views.get(id) : null;
+    if (v instanceof CameraView) return v;
+    for (const v2 of this.views.values()) if (v2 instanceof CameraView) return v2;
+    return null;
+  }
+
+  /** Camera data with timeline overrides (focal / focus / aperture). */
+  private animatedCameraData(v: CameraView): CameraData {
+    const d = v.data;
+    const o = this.overrides.get(v.obj.id);
+    if (!o) return d;
+    const fl = o.get('focalLength')?.[0];
+    const fd = o.get('focusDistance')?.[0];
+    const ap = o.get('aperture')?.[0];
+    if (fl === undefined && fd === undefined && ap === undefined) return d;
+    return { ...d, settings: { ...d.settings, focalLengthMm: fl ?? d.settings.focalLengthMm, focusDistanceM: fd ?? d.settings.focusDistanceM, aperture: ap ?? d.settings.aperture } };
+  }
+
+  private clayMat: StandardMaterial | null = null;
+  private shadingTimer = 0;
+  private appliedShading: 'lit' | 'clay' | 'wireframe' = 'lit';
+  /**
+   * Viewport shading: swaps every world mesh to a neutral clay material or wireframe. Runs when
+   * the mode changes and twice a second (to catch new objects); captures always render lit.
+   */
+  private applyShading(dt: number) {
+    const mode = this.capturing || this.giForce ? 'lit' : useEditor.getState().shading;
+    this.shadingTimer += dt;
+    if (mode === this.appliedShading && (mode === 'lit' || this.shadingTimer < 0.5)) return;
+    this.shadingTimer = 0;
+    if (!this.clayMat) {
+      const m = new StandardMaterial();
+      m.name = 'viewport-clay';
+      m.useMetalness = true;
+      m.metalness = 0;
+      m.gloss = 0.25;
+      m.diffuse = new Color(0.62, 0.62, 0.6);
+      m.update();
+      this.clayMat = m;
+    }
+    const clay = this.clayMat;
+    const allowed = new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id]);
+    for (const r of this.app.root.findComponents('render') as RenderComponent[]) {
+      if (!r.layers.some((l) => allowed.has(l))) continue;
+      r.renderStyle = mode === 'wireframe' ? RENDERSTYLE_WIREFRAME : RENDERSTYLE_SOLID;
+      for (const mi of r.meshInstances) {
+        const m = mi as MeshInstance & { __litMat?: Material | null };
+        if (mode === 'clay') {
+          if (mi.material !== clay) {
+            m.__litMat = mi.material;
+            mi.material = clay;
+          }
+        } else if (m.__litMat) {
+          if (mi.material === clay) mi.material = m.__litMat;
+          delete m.__litMat;
+        }
+      }
+    }
+    this.appliedShading = mode;
+  }
+
+  /** Centroid of the user's objects: where the probe grid is centred when the set is huge. */
+  private giFocus(): [number, number, number] | null {
+    const objs = Object.values(useEditor.getState().scene().objects).filter((o) => o.kind === 'character' || o.kind === 'prop' || o.kind === 'model' || o.kind === 'camera');
+    if (!objs.length) return null;
+    const c: [number, number, number] = [0, 0, 0];
+    for (const o of objs) for (let a = 0; a < 3; a++) c[a] += o.transform.position[a] / objs.length;
+    return c;
+  }
+
+  /** Feed GI settings; re-bake when objects or the environment (not the GI settings) change. */
+  private syncGi(scene: SceneDoc, loaded: boolean) {
+    const { gi, ...env } = scene.environment;
+    this.gi.setSettings(gi ?? DEFAULT_GI);
+    const envKey = JSON.stringify(env);
+    if (loaded || scene.objects !== this.giObjects || envKey !== this.giEnvKey) this.gi.markDirty(loaded ? 1500 : 900);
+    this.giObjects = scene.objects;
+    this.giEnvKey = envKey;
+  }
+
+  private update(dt: number) {
+    this.applyShading(dt);
+    const s = useEditor.getState();
+    this.gi.update(dt, this.giForce || (!s.playback.playing && !this.capturing && !this.gizmoDragging && s.shading === 'lit'));
+    const scene = s.scene();
+    const tl = scene.timeline;
+    const now = performance.now() / 1000;
+
+    // playback clock
+    if (s.playback.playing && !this.capturing) {
+      this.playFrame += dt * tl.fps * s.playback.speed;
+      if (this.playFrame >= tl.durationFrames) {
+        if (tl.loop) this.playFrame = this.playFrame % tl.durationFrames;
+        else {
+          this.playFrame = tl.durationFrames - 1;
+          s.setPlaying(false);
+        }
+      }
+      const f = Math.floor(this.playFrame);
+      if (f !== s.playback.frame) s.setFrame(f);
+    }
+    const frame = s.playback.playing ? this.playFrame : s.playback.frame;
+    this.time = frame / tl.fps;
+
+    // timeline evaluation → transient overrides on views
+    this.overrides = evaluateTimeline(tl, frame);
+    this.sunTimeOverride = null;
+    for (const [id, props] of this.overrides) {
+      if (id === '__environment__') {
+        const st = props.get('sunTime');
+        if (st) this.sunTimeOverride = st[0];
+        continue;
+      }
+      const v = this.views.get(id);
+      if (!v) continue;
+      const tr = props.get('transform');
+      if (tr && !(this.gizmoDragging && this.activeGizmo?.nodes.includes(v.root))) {
+        applyTransform(v.root, { position: [tr[0], tr[1], tr[2]], rotation: [tr[3], tr[4], tr[5]], scale: [tr[6] ?? 1, tr[7] ?? 1, tr[8] ?? 1] });
+      }
+      if (v instanceof LightView) {
+        v.animOutput = props.get('lightOutput')?.[0] ?? null;
+        v.animKelvin = props.get('lightKelvin')?.[0] ?? null;
+        v.applyLight();
+      }
+    }
+    // views that lost their animation return to stored values
+    for (const v of this.views.values()) {
+      if (!this.overrides.has(v.obj.id)) {
+        if (v instanceof LightView && (v.animOutput !== null || v.animKelvin !== null)) {
+          v.animOutput = null;
+          v.animKelvin = null;
+          v.applyLight();
+        }
+      }
+    }
+    if (this.sunTimeOverride !== null && scene.environment.sky.mode === 'dynamic') {
+      const env = { ...scene.environment, sky: { ...scene.environment.sky, useTimeOfDay: true, timeOfDay: this.sunTimeOverride } };
+      this.env.sync(env, this.quality);
+    }
+
+    // camera cuts
+    let cutCam: string | null = null;
+    if (tl.useCameraCuts && (s.playback.playing || this.capturing)) cutCam = cameraAtFrame(tl, frame);
+    if (cutCam !== s.playbackCameraId && (s.playback.playing || this.capturing)) useEditor.setState({ playbackCameraId: cutCam });
+    if (!s.playback.playing && !this.capturing && s.playbackCameraId) useEditor.setState({ playbackCameraId: null });
+
+    const timelineDriven = s.playback.playing || this.capturing || tl.tracks.length > 0 || frame > 0;
+    const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
+    for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
+
+    // navigation / camera pilot
+    const camMode = s.viewMode === 'camera';
+    const activeCam = this.activeCameraView();
+    if (camMode && s.nav.pilotCamera && activeCam && !s.playback.playing) {
+      this.nav.ortho = null;
+      this.nav.update(dt);
+      if (this.nav.active) {
+        this.nav.apply(activeCam.root);
+        this.pilotDirty = true;
+        this.pilotIdle = 0;
+      } else if (this.pilotDirty) {
+        this.pilotIdle += dt;
+        if (this.pilotIdle > 0.25) {
+          this.pilotDirty = false;
+          const p = activeCam.root.getLocalPosition();
+          const r = activeCam.root.getLocalEulerAngles();
+          s.setTransform(activeCam.obj.id, { position: [round(p.x), round(p.y), round(p.z)], rotation: [round(r.x, 2), round(r.y, 2), round(r.z, 2)], scale: activeCam.obj.transform.scale });
+        }
+      }
+    } else if (!camMode) {
+      this.nav.update(dt);
+    }
+
+    this.renderViews(s, scene, dt);
+    this.drawHelpers(s, scene);
+    this.env.followViewer(this.view.entity.getPosition());
+
+    this.limitFrameRate(dt);
+    // new textures (imports, environment maps) pick up the anisotropy setting right away
+    const texCount = (this.device as unknown as { textures: { size: number } }).textures.size;
+    if (texCount !== this.texCount) {
+      this.texCount = texCount;
+      this.applyAnisotropy();
+    }
+
+    // stats + adaptive quality
+    this.statsTimer += dt;
+    if (this.statsTimer > 0.5) {
+      this.statsTimer = 0;
+      const st = this.app.stats;
+      const prof = (this.device as unknown as { gpuProfiler?: { enabled: boolean } }).gpuProfiler;
+      if (prof) prof.enabled = !!s.overlays.stats;
+      this.events.onStats?.({
+        fps: st.frame.fps,
+        frameMs: st.frame.ms,
+        drawCalls: st.drawCalls.total ?? st.drawCalls.forward,
+        triangles: (st.frame as unknown as { triangles?: number }).triangles ?? st.frame.primitives ?? 0,
+        objects: this.views.size,
+        lights: [...this.views.values()].filter((v) => v instanceof LightView).length + this.env.practicals.length,
+        backend: this.backend,
+        renderScale: this.quality.renderScale * this.adaptiveScale,
+        gpu: (this.device as unknown as { unmaskedRenderer?: string }).unmaskedRenderer ?? '',
+        meshes: this.app.root.findComponents('render').reduce((n, rc) => n + ((rc as unknown as { meshInstances: unknown[] }).meshInstances?.length ?? 0), 0),
+        cpuUpdateMs: st.frame.updateTime ?? 0,
+        cpuRenderMs: st.frame.renderTime ?? 0,
+        gpuMs: st.gpuFrameTime ?? null,
+        textureMB: (st.vram?.tex ?? 0) / 1048576,
+        vramMB: ((st.vram?.tex ?? 0) + (st.vram?.vb ?? 0) + (st.vram?.ib ?? 0)) / 1048576,
+        fpsLimit: this.quality.fpsLimit
+      });
+      if (this.quality.adaptive && !this.capturing) this.adapt(st.frame.fps);
+    }
+  }
+
+  private adapt(fps: number) {
+    this.adaptiveTimer++;
+    if (this.adaptiveTimer < 4) return;
+    this.adaptiveTimer = 0;
+    const target = this.quality.targetFps;
+    let next = this.adaptiveScale;
+    if (fps < target * 0.85) next = Math.max(0.5, this.adaptiveScale - 0.1);
+    else if (fps > target * 1.6) next = Math.min(1, this.adaptiveScale + 0.05);
+    this.adaptiveScale = next;
+  }
+
+  private renderViews(s: EditorState, scene: SceneDoc, _dt: number) {
+    const camMode = s.viewMode === 'camera';
+    const activeCam = this.activeCameraView();
+    const ve = this.view.entity;
+    const cw = this.app.graphicsDevice.width;
+    const ch = this.app.graphicsDevice.height;
+    const canvasAspect = cw / Math.max(1, ch);
+    const q = { ...this.quality, renderScale: this.quality.renderScale * this.adaptiveScale };
+
+    // hide the body of the camera we look through
+    for (const v of this.views.values()) if (v instanceof CameraView) v.setBodyVisible(!(camMode && v === activeCam) && !this.capturingHideHelpers);
+
+    let optics: ResolvedOptics | null = null;
+    let camData: CameraData | null = null;
+    if (activeCam) {
+      camData = this.animatedCameraData(activeCam);
+      optics = resolveOptics(camData, Math.round(cw));
+    }
+    this.currentOptics = optics;
+    this.events.onOptics?.(optics);
+
+    const cam = this.view.camera;
+    let gate: GateRect | null = null;
+    if (camMode && activeCam && optics && camData) {
+      ve.setPosition(activeCam.renderPosition);
+      ve.setEulerAngles(activeCam.renderRotation);
+      // fit the gate inside the viewport; outside is matted by the UI overlay
+      const ga = optics.gate.aspect;
+      let vfov = optics.fov.vertical;
+      if (canvasAspect >= ga) gate = { x: (1 - ga / canvasAspect) / 2, y: 0, w: ga / canvasAspect, h: 1 };
+      else {
+        const tanH = Math.tan(((optics.fov.horizontal * Math.PI) / 180) / 2);
+        vfov = (2 * Math.atan(tanH / canvasAspect) * 180) / Math.PI;
+        const gh = canvasAspect / ga;
+        gate = { x: 0, y: (1 - gh) / 2, w: 1, h: gh };
+      }
+      if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
+      this.view.setPerspective(vfov, null);
+      const manual = camData.settings.exposureMode !== 'auto';
+      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
+      this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
+      this.helperLayer.enabled = false;
+      this.gizmoLayer.enabled = false;
+    } else {
+      this.nav.apply(ve);
+      if (this.nav.ortho) this.view.setOrtho(this.nav.orthoHeight);
+      else this.view.setPerspective(50, null);
+      // editor exposure: auto-adapting so any location is readable
+      this.view.apply(q, camData, optics, { dof: false, post: false, autoExposure: true, manualExposure: engineExposure(this.editorEv(scene)) });
+      this.view.setSun(this.env.sun, false, 0);
+      this.helperLayer.enabled = !this.capturingHideHelpers;
+      this.gizmoLayer.enabled = !this.capturingHideHelpers;
+    }
+    cam.nearClip = this.nav.ortho ? -500 : 0.05;
+    this.grid.enabled = s.overlays.grid && !camMode && !this.capturingHideHelpers;
+    const gateKey = gate ? `${gate.x.toFixed(4)},${gate.y.toFixed(4)},${gate.w.toFixed(4)},${gate.h.toFixed(4)}` : 'none';
+    if (gateKey !== this.lastGate) {
+      this.lastGate = gateKey;
+      this.events.onGate?.(gate);
+    }
+
+    // PIP preview of the active camera
+    const pipOn = s.pip && !camMode && !!activeCam && !!optics && !s.multiView && !this.capturing;
+    this.pip.enabled = pipOn;
+    if (pipOn && activeCam && optics) {
+      const pc = this.pip.camera!;
+      const pw = 0.28;
+      const ph = Math.min(0.5, (pw * canvasAspect) / optics.gate.aspect);
+      // with on-screen joysticks the bottom corners are taken: dock the PIP top-right under the toolbar
+      const ch = Math.max(1, this.app.graphicsDevice.canvas.clientHeight);
+      const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - 84 / ch) : 0.03;
+      pc.rect = new (pc.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof pc.rect)(1 - pw - 0.012, py, pw, ph);
+      pc.projection = PROJECTION_PERSPECTIVE;
+      pc.fov = optics.fov.vertical;
+      pc.aspectRatioMode = 1;
+      pc.aspectRatio = optics.gate.aspect;
+      pc.camera.exposureScale = optics.exposure;
+      this.pip.setPosition(activeCam.renderPosition);
+      this.pip.setEulerAngles(activeCam.renderRotation);
+    }
+
+    // multi-view: main view top-left, ortho tiles in the other quadrants
+    const mv = s.multiView && !this.capturing;
+    const half = (x: number, y: number) => new (cam.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof cam.rect)(x, y, 0.5, 0.5);
+    cam.rect = mv ? half(0, 0.5) : new (cam.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof cam.rect)(0, 0, 1, 1);
+    const center = this.nav.pivot;
+    const exposure = optics?.exposure ?? engineExposure(this.editorEv(scene));
+    this.tiles.forEach((t, i) => {
+      t.enabled = mv;
+      if (!mv) return;
+      const c = t.camera!;
+      c.projection = PROJECTION_ORTHOGRAPHIC;
+      c.orthoHeight = Math.max(4, this.nav.orthoHeight);
+      c.nearClip = -500;
+      c.camera.exposureScale = exposure;
+      c.rect = half(i === 0 ? 0.5 : i === 1 ? 0 : 0.5, i === 0 ? 0.5 : 0);
+      if (i === 0) {
+        t.setPosition(center.x, center.y + 50, center.z);
+        t.setEulerAngles(-90, 0, 0);
+      } else if (i === 1) {
+        t.setPosition(center.x, center.y, center.z + 50);
+        t.setEulerAngles(0, 0, 0);
+      } else {
+        t.setPosition(center.x + 50, center.y, center.z);
+        t.setEulerAngles(0, 90, 0);
+      }
+    });
+    void scene;
+  }
+
+  /** Rough editor EV so auto exposure starts in the right range. */
+  private editorEv(scene: SceneDoc) {
+    const lux = this.env.sunLux * 0.5 + this.env.skyLux + 200;
+    void scene;
+    return Math.log2(Math.max(1, lux) / 2.5);
+  }
+
+  /**
+   * Incident light meter: illuminance (lux) at a point on a surface facing `normal`, from the
+   * sun, the sky estimate and every scene light. Used to set camera exposure / ND.
+   */
+  meterAt(point: Vec3, normal: Vec3) {
+    // sky: fraction of a few upward rays that escape the set
+    const dirs = [new Vec3(0, 1, 0), new Vec3(0.6, 0.8, 0), new Vec3(-0.6, 0.8, 0), new Vec3(0, 0.8, 0.6), new Vec3(0, 0.8, -0.6), normal.clone().add(new Vec3(0, 0.4, 0)).normalize()];
+    const open = dirs.filter((d) => !this.occluded(point, d, 200)).length / dirs.length;
+    let lux = this.env.skyLux * (0.08 + 0.92 * open);
+    const sunDir = this.env.sun.up; // towards the sun
+    if (this.env.sun.enabled && !this.occluded(point, sunDir, 500)) lux += this.env.sun.light!.intensity * LUX_PER_UNIT * Math.max(0, normal.dot(sunDir));
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView)) continue;
+      const lp = v.emitter.getPosition();
+      const to = tmpV.sub2(lp, point);
+      const dist = to.length();
+      to.normalize();
+      if (this.occluded(point, to.clone(), dist - 0.3)) continue;
+      lux += v.illuminanceAt(point) * Math.max(0.2, normal.dot(to));
+    }
+    for (const p of this.env.practicals) {
+      if (!p.entity.enabled) continue;
+      const lp = p.entity.getPosition();
+      const d2 = Math.max(0.25, lp.distance(point) ** 2);
+      lux += (p.entity.light!.intensity * LUX_PER_UNIT) / d2 * 0.5;
+    }
+    return lux;
+  }
+
+  /** Ray vs. collider AABBs (environment walls/buildings + large props). */
+  occluded(from: Vec3, dir: Vec3, maxDist: number) {
+    for (const c of this.nav.colliders) {
+      let tmin = 0.05;
+      let tmax = maxDist;
+      let hit = true;
+      for (let a = 0; a < 3; a++) {
+        const o = a === 0 ? from.x : a === 1 ? from.y : from.z;
+        const d = a === 0 ? dir.x : a === 1 ? dir.y : dir.z;
+        if (Math.abs(d) < 1e-6) {
+          if (o < c.min[a] || o > c.max[a]) {
+            hit = false;
+            break;
+          }
+          continue;
+        }
+        let t1 = (c.min[a] - o) / d;
+        let t2 = (c.max[a] - o) / d;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) {
+          hit = false;
+          break;
+        }
+      }
+      if (hit) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Sets each camera's exposure (ND, then ISO, then compensation) so that a subject at the focus
+   * distance is exposed to the incident meter reading. Used after loading templates and by the
+   * inspector's "Meter" button. Not recorded in undo history when `record` is false.
+   */
+  autoExposeCameras(ids?: string[], record = false) {
+    const s = useEditor.getState();
+    const scene = s.scene();
+    const targets = ids ?? Object.values(scene.objects).filter((o) => o.kind === 'camera').map((o) => o.id);
+    const results = new Map<string, { ndStops: number; iso: number; comp: number; lux: number }>();
+    for (const id of targets) {
+      const v = this.views.get(id);
+      if (!(v instanceof CameraView)) continue;
+      v.tick({ time: this.time, now: performance.now() / 1000, timelineDriven: false, dt: 0, lookup: (x) => this.views.get(x) });
+      const m = this.meterCamera(id);
+      if (!m) continue;
+      const d = v.data;
+      const body = d.settings;
+      const o = resolveOptics({ ...d, settings: { ...body, ndStops: 0, exposureCompensation: 0 } });
+      let delta = m.ev - o.ev100; // stops of light to remove (+) or add (−)
+      let iso = body.iso;
+      let nd = 0;
+      if (delta > 0) {
+        nd = Math.min(7, Math.round(delta * 3) / 3);
+        delta -= nd;
+      } else {
+        // too dark: raise ISO up to 3200, the rest becomes positive compensation
+        while (delta < -0.5 && iso < 3200) {
+          iso *= 2;
+          delta += 1;
+        }
+      }
+      const comp = Math.max(-3, Math.min(3, Math.round(-delta * 3) / 3));
+      results.set(id, { ndStops: nd, iso, comp, lux: m.lux });
+    }
+    if (!results.size) return results;
+    s.mutateScene(
+      (sc) => {
+        for (const [id, r] of results) {
+          const o = sc.objects[id];
+          if (o?.kind !== 'camera') continue;
+          o.data.settings.ndStops = r.ndStops;
+          o.data.settings.iso = r.iso;
+          o.data.settings.exposureCompensation = r.comp;
+        }
+      },
+      { record, key: 'meter' }
+    );
+    return results;
+  }
+
+  /** Suggest ISO / ND for the camera so that a subject at its focus distance is correctly exposed. */
+  meterCamera(cameraId: string): { lux: number; ev: number; ndStops: number } | null {
+    const v = this.views.get(cameraId);
+    if (!(v instanceof CameraView)) return null;
+    const d = v.data;
+    const pos = v.head.getPosition();
+    const fwd = v.head.forward;
+    const target = pos.clone().add(fwd.clone().mulScalar(d.settings.focusDistanceM));
+    const lux = this.meterAt(target, fwd.clone().mulScalar(-1));
+    const evNeeded = Math.log2(Math.max(0.01, lux) / 2.5);
+    const o = resolveOptics({ ...d, settings: { ...d.settings, ndStops: 0 } });
+    const nd = Math.max(0, Math.round((evNeeded - o.ev100) * 3) / 3);
+    return { lux, ev: evNeeded, ndStops: Math.min(10, nd) };
+  }
+
+  // ─────────────────────────── helpers (lines) ───────────────────────────
+  private capturingHideHelpers = false;
+
+  private drawHelpers(s: EditorState, scene: SceneDoc) {
+    if (s.viewMode === 'camera' || this.capturingHideHelpers) return;
+    const layer = this.helperLayer;
+    const ov = s.overlays;
+    const pos: number[] = [];
+    const col: number[] = [];
+    const line = (a: Vec3, b: Vec3, c: Color) => {
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      col.push(c.r, c.g, c.b, c.a, c.r, c.g, c.b, c.a);
+    };
+    const sel = new Set(s.selection);
+    const selColor = new Color(1, 0.62, 0.1);
+    // selection boxes
+    for (const id of s.selection) {
+      const v = this.views.get(id);
+      if (!v) continue;
+      const b = entityBounds(v.root, tmpBox);
+      if (!b) continue;
+      const mn = b.getMin().clone();
+      const mx = b.getMax().clone();
+      const c = [
+        new Vec3(mn.x, mn.y, mn.z), new Vec3(mx.x, mn.y, mn.z), new Vec3(mx.x, mn.y, mx.z), new Vec3(mn.x, mn.y, mx.z),
+        new Vec3(mn.x, mx.y, mn.z), new Vec3(mx.x, mx.y, mn.z), new Vec3(mx.x, mx.y, mx.z), new Vec3(mn.x, mx.y, mx.z)
+      ];
+      for (const [a, b2] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) line(c[a], c[b2], selColor);
+    }
+    // camera frustums + focus plane
+    for (const v of this.views.values()) {
+      if (!(v instanceof CameraView) || !v.root.enabled) continue;
+      if (!ov.frustums && !sel.has(v.obj.id)) continue;
+      const d = this.animatedCameraData(v);
+      const o = resolveOptics(d);
+      const isActive = v.obj.id === scene.activeCameraId;
+      const c = sel.has(v.obj.id) ? selColor : isActive ? new Color(0.35, 0.85, 1) : new Color(0.55, 0.6, 0.7);
+      const h = v.head;
+      const p = h.getPosition();
+      const f = h.forward;
+      const r = h.right;
+      const u = h.up;
+      const th = Math.tan(((o.fov.horizontal * Math.PI) / 180) / 2);
+      const tv = Math.tan(((o.fov.vertical * Math.PI) / 180) / 2);
+      const corner = (dist: number, sx: number, sy: number) => p.clone().add(f.clone().mulScalar(dist)).add(r.clone().mulScalar(sx * th * dist)).add(u.clone().mulScalar(sy * tv * dist));
+      const far = Math.min(6, Math.max(1.5, d.settings.focusDistanceM));
+      const cs = [corner(far, -1, -1), corner(far, 1, -1), corner(far, 1, 1), corner(far, -1, 1)];
+      for (let i = 0; i < 4; i++) {
+        line(p, cs[i], c);
+        line(cs[i], cs[(i + 1) % 4], c);
+      }
+      // up indicator triangle
+      const top = corner(far, 0, 1.25);
+      line(cs[2], top, c);
+      line(cs[3], top, c);
+      if (ov.focusPlane || sel.has(v.obj.id)) {
+        const fd = d.settings.focusDistanceM;
+        const fc = [corner(fd, -1, -1), corner(fd, 1, -1), corner(fd, 1, 1), corner(fd, -1, 1)];
+        const focusC = new Color(0.3, 1, 0.45);
+        for (let i = 0; i < 4; i++) line(fc[i], fc[(i + 1) % 4], focusC);
+        line(fc[0], fc[2], focusC);
+        line(fc[1], fc[3], focusC);
+        // near / far DOF limits
+        const dofC = new Color(0.3, 0.7, 0.4);
+        for (const dist of [o.dof.nearM, Math.min(o.dof.farM, fd * 6)]) {
+          if (!Number.isFinite(dist) || dist <= 0) continue;
+          const dc = [corner(dist, -1, -1), corner(dist, 1, -1), corner(dist, 1, 1), corner(dist, -1, 1)];
+          for (let i = 0; i < 4; i++) line(dc[i], dc[(i + 1) % 4], dofC);
+        }
+      }
+    }
+    // light helpers
+    if (ov.lightHelpers) {
+      for (const v of this.views.values()) {
+        if (!(v instanceof LightView) || !v.root.enabled) continue;
+        const d = v.data;
+        const c = sel.has(v.obj.id) ? selColor : new Color(1, 0.85, 0.4);
+        const e = v.emitter;
+        const p = e.getPosition();
+        const dir = e.up.clone().mulScalar(-1);
+        if (d.type === 'spot' || d.type === 'area') {
+          const len = Math.min(d.range, 2.5);
+          const rad = Math.tan(((d.outerCone / 2) * Math.PI) / 180) * len;
+          const a = e.right;
+          const b = e.forward;
+          const ring: Vec3[] = [];
+          for (let i = 0; i < 16; i++) {
+            const t = (i / 16) * Math.PI * 2;
+            ring.push(p.clone().add(dir.clone().mulScalar(len)).add(a.clone().mulScalar(Math.cos(t) * rad)).add(b.clone().mulScalar(Math.sin(t) * rad)));
+          }
+          for (let i = 0; i < 16; i++) line(ring[i], ring[(i + 1) % 16], c);
+          for (let i = 0; i < 16; i += 4) line(p, ring[i], c);
+        } else if (d.type === 'point') {
+          const rr = Math.min(0.5, d.range * 0.05);
+          for (const [ax, bx] of [[e.right, e.up], [e.up, e.forward], [e.right, e.forward]] as const) {
+            for (let i = 0; i < 16; i++) {
+              const t0 = (i / 16) * Math.PI * 2;
+              const t1 = ((i + 1) / 16) * Math.PI * 2;
+              line(p.clone().add(ax.clone().mulScalar(Math.cos(t0) * rr)).add(bx.clone().mulScalar(Math.sin(t0) * rr)), p.clone().add(ax.clone().mulScalar(Math.cos(t1) * rr)).add(bx.clone().mulScalar(Math.sin(t1) * rr)), c);
+            }
+          }
+        } else {
+          line(p, p.clone().add(dir.clone().mulScalar(3)), c);
+        }
+      }
+    }
+    // camera / object paths from transform tracks
+    if (ov.cameraPath) {
+      const tl = scene.timeline;
+      for (const tr of tl.tracks) {
+        if (tr.property !== 'transform' || tr.keys.length < 2) continue;
+        const o = scene.objects[tr.targetId];
+        if (!o) continue;
+        const parent = o.parentId ? this.views.get(o.parentId)?.root : null;
+        const c = o.kind === 'camera' ? new Color(0.35, 0.85, 1) : new Color(0.9, 0.5, 1);
+        const first = tr.keys[0].frame;
+        const last = tr.keys[tr.keys.length - 1].frame;
+        const steps = Math.min(240, Math.max(16, (last - first) / 2));
+        let prev: Vec3 | null = null;
+        for (let i = 0; i <= steps; i++) {
+          const f = first + ((last - first) * i) / steps;
+          const val = evaluateTrack(tr, f);
+          if (!val) continue;
+          const pt = new Vec3(val[0], val[1], val[2]);
+          if (parent) parent.getWorldTransform().transformPoint(pt, pt);
+          if (prev) line(prev, pt, c);
+          prev = pt;
+        }
+        for (const k of tr.keys) {
+          const pt = new Vec3(k.value[0], k.value[1], k.value[2]);
+          if (parent) parent.getWorldTransform().transformPoint(pt, pt);
+          const sz = 0.08;
+          line(pt.clone().add(new Vec3(-sz, 0, 0)), pt.clone().add(new Vec3(sz, 0, 0)), Color.WHITE);
+          line(pt.clone().add(new Vec3(0, -sz, 0)), pt.clone().add(new Vec3(0, sz, 0)), Color.WHITE);
+          line(pt.clone().add(new Vec3(0, 0, -sz)), pt.clone().add(new Vec3(0, 0, sz)), Color.WHITE);
+        }
+      }
+    }
+    // world axes
+    if (ov.axes && !this.nav.ortho) {
+      line(new Vec3(0, 0.001, 0), new Vec3(1, 0.001, 0), new Color(1, 0.25, 0.25));
+      line(new Vec3(0, 0.001, 0), new Vec3(0, 1, 0), new Color(0.3, 1, 0.3));
+      line(new Vec3(0, 0.001, 0), new Vec3(0, 0.001, 1), new Color(0.3, 0.5, 1));
+    }
+    if (pos.length) this.app.drawLineArrays(pos, col, false, layer);
+  }
+
+  // ─────────────────────────── input ───────────────────────────
+  private bindInput() {
+    const c = this.canvas;
+    c.style.touchAction = 'none';
+    c.tabIndex = 0;
+    const pointers = new Map<number, { x: number; y: number; button: number; type: string; startX: number; startY: number; moved: boolean; t: number }>();
+    let pinchDist = 0;
+    let pinchAngle = 0;
+    let pinchMid = { x: 0, y: 0 };
+
+    const onDown = (e: PointerEvent) => {
+      c.focus({ preventScroll: true });
+      if (e.defaultPrevented) return; // gizmo handled it
+      c.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, type: e.pointerType, startX: e.clientX, startY: e.clientY, moved: false, t: performance.now() });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+        pinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
+        pinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      }
+      if (e.button === 2 || e.button === 1) e.preventDefault();
+    };
+    const onMove = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 4) p.moved = true;
+      if (this.gizmoDragging) return;
+      const s = useEditor.getState();
+      const camMode = s.viewMode === 'camera';
+      if (camMode && !s.nav.pilotCamera) return;
+      if (pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (pinchDist > 0) this.nav.dolly((dist - pinchDist) * 0.02);
+        this.nav.pan(mid.x - pinchMid.x, mid.y - pinchMid.y);
+        let da = ((ang - pinchAngle) * 180) / Math.PI;
+        if (da > 180) da -= 360;
+        if (da < -180) da += 360;
+        if (Math.abs(da) < 20) this.nav.twist(-da);
+        pinchDist = dist;
+        pinchAngle = ang;
+        pinchMid = mid;
+        return;
+      }
+      if (p.type === 'touch') {
+        this.nav.look(dx, dy);
+        return;
+      }
+      const alt = e.altKey;
+      if (p.button === 2 || (p.button === 0 && alt)) {
+        if (alt && this.nav.mode !== 'orbit') {
+          this.nav.mode = 'orbit';
+          this.nav.look(dx, dy);
+          this.nav.mode = useEditor.getState().nav.mode;
+        } else this.nav.look(dx, dy);
+      } else if (p.button === 1) this.nav.pan(dx, dy);
+      else if (p.button === 0 && this.nav.mode === 'orbit' && p.moved && !this.activeGizmo) this.nav.look(dx, dy);
+    };
+    const onUp = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchDist = 0;
+      if (!p) return;
+      if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging) {
+        const rect = c.getBoundingClientRect();
+        void this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
+      }
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const s = useEditor.getState();
+      if (s.viewMode === 'camera') {
+        if (!s.nav.pilotCamera) {
+          // wheel in camera view = zoom (focal length) for zoom lenses
+          const id = s.scene().activeCameraId;
+          const o = id ? s.scene().objects[id] : null;
+          if (o?.kind === 'camera') {
+            s.updateObject(o.id, (d) => {
+              if (d.kind !== 'camera') return;
+              const st = d.data.settings;
+              st.focalLengthMm = Math.max(1, Math.round(st.focalLengthMm * (e.deltaY > 0 ? 0.95 : 1.05)));
+            }, 'zoom-wheel');
+          }
+          return;
+        }
+      }
+      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      this.nav.dolly(-delta * 0.01);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTyping(e) || ((e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt|Shift)/.test(e.code))) return;
+      this.nav.keyDown(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent) => this.nav.keyUp(e.code);
+    const onBlur = () => this.nav.clearKeys();
+    const onContext = (e: Event) => e.preventDefault();
+    c.addEventListener('pointerdown', onDown);
+    c.addEventListener('pointermove', onMove);
+    c.addEventListener('pointerup', onUp);
+    c.addEventListener('pointercancel', onUp);
+    c.addEventListener('wheel', onWheel, { passive: false });
+    c.addEventListener('contextmenu', onContext);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    this.disposers.push(() => {
+      c.removeEventListener('pointerdown', onDown);
+      c.removeEventListener('pointermove', onMove);
+      c.removeEventListener('pointerup', onUp);
+      c.removeEventListener('pointercancel', onUp);
+      c.removeEventListener('wheel', onWheel);
+      c.removeEventListener('contextmenu', onContext);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    });
+  }
+
+  /** Pick the object under a canvas CSS-pixel position. */
+  async pick(x: number, y: number, mode: 'set' | 'add' | 'toggle') {
+    const s = useEditor.getState();
+    if (s.viewMode === 'camera') return;
+    const dpr = this.app.graphicsDevice.width / Math.max(1, this.canvas.clientWidth);
+    const w = Math.max(1, Math.floor(this.app.graphicsDevice.width / 2));
+    const h = Math.max(1, Math.floor(this.app.graphicsDevice.height / 2));
+    this.picker.resize(w, h);
+    const world = this.app.scene.layers.getLayerByName('World')!;
+    this.picker.prepare(this.view.camera, this.app.scene, [world, this.helperLayer]);
+    const px = Math.floor((x * dpr) / 2);
+    const py = Math.floor((y * dpr) / 2);
+    const hits = await this.picker.getSelectionAsync(px - 1, py - 1, 3, 3);
+    let id: string | null = null;
+    for (const h2 of hits) {
+      const node = (h2 as { node?: Entity; entity?: Entity }).node ?? (h2 as { entity?: Entity }).entity ?? null;
+      id = objectIdOf(node);
+      if (id) break;
+    }
+    if (id) {
+      // groups: select the top-most group ancestor unless already selected
+      const scene = s.scene();
+      let top = id;
+      while (scene.objects[top]?.parentId && scene.objects[scene.objects[top].parentId!]?.kind === 'group' && !s.selection.includes(top)) top = scene.objects[top].parentId!;
+      if (scene.objects[top]?.locked) return;
+      s.select([top], mode);
+    } else if (mode === 'set') s.select([]);
+  }
+
+  // ─────────────────────────── public helpers ───────────────────────────
+  /** A good point in front of the editor camera on the ground for placing new objects. */
+  placementPoint(): [number, number, number] {
+    const p = this.nav.position;
+    const f = this.nav.forward();
+    let t = 5;
+    if (f.y < -0.05) t = Math.min(15, Math.max(2, (p.y - this.env.heightAt(p.x, p.z)) / -f.y));
+    const x = p.x + f.x * t;
+    const z = p.z + f.z * t;
+    return [round(x, 2), round(this.env.heightAt(x, z), 3), round(z, 2)];
+  }
+
+  /** Ground point under a viewport CSS-pixel position (drag & drop placement). */
+  groundPointAt(x: number, y: number): [number, number, number] | null {
+    const cam = this.view.camera;
+    const from = cam.screenToWorld(x, y, cam.nearClip);
+    const to = cam.screenToWorld(x, y, 200);
+    const dir = to.sub(from).normalize();
+    if (dir.y > -0.001) return null;
+    let t = -from.y / dir.y;
+    for (let i = 0; i < 4; i++) {
+      const px = from.x + dir.x * t;
+      const pz = from.z + dir.z * t;
+      t = (this.env.heightAt(px, pz) - from.y) / dir.y;
+    }
+    return [round(from.x + dir.x * t, 2), round(from.y + dir.y * t, 3), round(from.z + dir.z * t, 2)];
+  }
+
+  focusSelection() {
+    const s = useEditor.getState();
+    const box = new BoundingBox();
+    let any = false;
+    for (const id of s.selection) {
+      const v = this.views.get(id);
+      const b = v ? entityBounds(v.root, tmpBox) : null;
+      if (!b) continue;
+      if (!any) box.copy(b);
+      else box.add(b);
+      any = true;
+    }
+    if (!any) return;
+    this.nav.focusOn(box.center, box.halfExtents.length());
+  }
+
+  /** Editor camera pose (for "create camera from view" / bookmarks). */
+  editorPose() {
+    return { position: this.nav.position.clone(), yaw: this.nav.yaw, pitch: this.nav.pitch };
+  }
+
+  setEditorPose(p: { position: [number, number, number]; yaw: number; pitch: number }) {
+    this.nav.position.set(p.position[0], p.position[1], p.position[2]);
+    this.nav.yaw = p.yaw;
+    this.nav.pitch = p.pitch;
+    this.nav.setFromEntity(this.poseEntity(p));
+  }
+
+  private poseEntity(p: { position: [number, number, number]; yaw: number; pitch: number }) {
+    const e = new Entity();
+    e.setPosition(p.position[0], p.position[1], p.position[2]);
+    e.setEulerAngles(p.pitch, p.yaw, 0);
+    return e;
+  }
+
+  /** Position / forward of the camera currently rendered in the main view (audio listener). */
+  listenerPose(): { position: [number, number, number]; forward: [number, number, number] } | null {
+    const e = this.view?.entity;
+    if (!e) return null;
+    const p = e.getPosition();
+    const f = e.forward;
+    return { position: [p.x, p.y, p.z], forward: [f.x, f.y, f.z] };
+  }
+
+  /** World transform of an object (for snapshots / continuity). */
+  worldPosition(id: string) {
+    return this.views.get(id)?.root.getPosition().clone() ?? null;
+  }
+
+  setQuality(q: QualitySettings) {
+    this.quality = q;
+    saveQuality(q);
+    this.device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, q.maxPixelRatio);
+    this.adaptiveScale = 1;
+    this.resize();
+    this.applyAnisotropy();
+    const scene = useEditor.getState().scene();
+    this.env.sync({ ...scene.environment }, q);
+  }
+
+  // ─────────────────────────── capture ───────────────────────────
+  private waitFrameEnd(): Promise<void> {
+    return new Promise((resolve) => this.frameEndCallbacks.push(resolve));
+  }
+
+  /**
+   * Renders the scene from the active cine camera at a fixed resolution with helpers hidden and
+   * calls `grab` right after each rendered frame (the drawing buffer is still valid then).
+   */
+  async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal }) {
+    const s = useEditor.getState();
+    const prevMode = s.viewMode;
+    const prevFrame = s.playback.frame;
+    const wasPlaying = s.playback.playing;
+    if (wasPlaying) s.setPlaying(false);
+    // finish any pending global-illumination bake first, so every frame has the same lighting
+    this.giForce = true;
+    await Promise.race([this.gi.whenReady(), new Promise((r) => setTimeout(r, 120_000))]);
+    this.giForce = false;
+    this.capturing = true;
+    this.capturingHideHelpers = true;
+    this.renderCameraId = opts.cameraId ?? null;
+    const prevSel = s.selection;
+    s.select([]);
+    s.setViewMode('camera');
+    this.app.setCanvasResolution(RESOLUTION_FIXED, opts.width, opts.height);
+    this.app.resizeCanvas(opts.width, opts.height);
+    try {
+      for (let i = 0; i < opts.frames.length; i++) {
+        if (opts.signal?.aborted) break;
+        const f = opts.frames[i];
+        useEditor.getState().setFrame(f);
+        this.playFrame = f;
+        const warm = i === 0 ? (opts.warmup ?? 3) : this.quality.taa ? 2 : 0;
+        for (let k = 0; k < warm; k++) await this.waitFrameEnd();
+        await new Promise<void>((resolve, reject) => {
+          this.frameEndCallbacks.push(() => {
+            try {
+              const r = opts.onFrame(this.canvas, i, f);
+              if (r instanceof Promise) r.then(resolve, reject);
+              else resolve();
+            } catch (e) {
+              reject(e);
+            }
+          });
+        });
+      }
+    } finally {
+      this.capturing = false;
+      this.capturingHideHelpers = false;
+      this.renderCameraId = null;
+      this.app.setCanvasResolution(RESOLUTION_AUTO); // resize() below re-applies supersampling
+      useEditor.getState().setViewMode(prevMode);
+      useEditor.getState().setFrame(prevFrame);
+      useEditor.getState().select(prevSel);
+      this.resize();
+    }
+  }
+
+  /** Still frame from the active camera at the given size → PNG/JPEG blob. */
+  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null): Promise<Blob> {
+    let out: Blob | null = null;
+    await this.renderSequence({
+      width,
+      height,
+      frames: [useEditor.getState().playback.frame],
+      cameraId,
+      warmup: 4,
+      onFrame: (canvas) => {
+        const copy = document.createElement('canvas');
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        copy.getContext('2d')!.drawImage(canvas, 0, 0);
+        return new Promise<void>((resolve) => copy.toBlob((b) => ((out = b), resolve()), type, quality));
+      }
+    });
+    if (!out) throw new Error('Screenshot failed');
+    return out;
+  }
+
+  /** Small thumbnail (data URL) of the active camera, for storyboard cards. */
+  async thumbnail(cameraId?: string | null, width = 480): Promise<string> {
+    const s = useEditor.getState();
+    const id = cameraId ?? s.scene().activeCameraId;
+    const v = id ? this.views.get(id) : null;
+    const aspect = v instanceof CameraView ? resolveOptics(v.data).gate.aspect : 16 / 9;
+    const h = Math.round(width / aspect / 2) * 2;
+    const blob = await this.screenshot(width, h, 'image/jpeg', 0.8, id);
+    return await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.readAsDataURL(blob);
+    });
+  }
+}
+
+function round(v: number, d = 4) {
+  const k = Math.pow(10, d);
+  return Math.round(v * k) / k;
+}
+
+function isTyping(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null;
+  if (!t) return false;
+  const tag = t.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
+}
+
+export type { SceneObject };

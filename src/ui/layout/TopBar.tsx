@@ -1,0 +1,141 @@
+import { useEditor, type Overlays } from '@/app/store';
+import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot } from '@/app/actions';
+import { saveProject, exportProjectJson, exportProjectZip } from '@/project/ProjectIO';
+import { quickScreenshot } from '@/export/Exporters';
+import { Menu, type MenuItem } from '../components/Menu';
+import { Icon } from '../components/Icon';
+import { IconButton, cx } from '../components/ui';
+
+const OVERLAY_LABELS: Array<[keyof Overlays, string]> = [
+  ['grid', 'Grid'],
+  ['axes', 'Axes gizmo'],
+  ['thirds', 'Rule of thirds'],
+  ['goldenRatio', 'Golden ratio'],
+  ['goldenSpiral', 'Golden spiral'],
+  ['symmetry', 'Symmetry'],
+  ['crosshair', 'Center cross'],
+  ['horizon', 'Horizon line'],
+  ['safeFrame', 'Safe frame'],
+  ['actionSafe', 'Action safe (93%)'],
+  ['titleSafe', 'Title safe (90%)'],
+  ['letterbox', 'Opaque letterbox'],
+  ['frustums', 'Camera frustums'],
+  ['lightHelpers', 'Light helpers'],
+  ['cameraPath', 'Motion paths'],
+  ['focusPlane', 'Focus plane / DOF'],
+  ['focusPeaking', 'Focus peaking (camera view)'],
+  ['zebras', 'Zebras 95% (camera view)'],
+  ['stats', 'Performance stats']
+];
+
+export function overlayMenuItems(): MenuItem[] {
+  const s = useEditor.getState();
+  return OVERLAY_LABELS.map(([k, label]) => ({ label, checked: s.overlays[k], onClick: () => s.setOverlay(k, !s.overlays[k]) }));
+}
+
+export function TopBar({ compact }: { compact: boolean }) {
+  const s = useEditor();
+  const ui = s.ui;
+  const dialog = (d: NonNullable<typeof ui.dialog>) => s.setUi({ dialog: d });
+  const file: MenuItem[] = [
+    { label: 'New project…', icon: 'plus', onClick: () => dialog('templates') },
+    { label: 'Open / manage projects…', icon: 'folder', onClick: () => dialog('project') },
+    { divider: true },
+    { label: 'Save', icon: 'save', shortcut: 'Ctrl+S', onClick: () => void saveProject() },
+    { label: 'Save as version…', onClick: () => void saveProject(prompt('Version label', `Version ${new Date().toLocaleString()}`) ?? undefined) },
+    { divider: true },
+    { label: 'Import files…', icon: 'upload', shortcut: 'Ctrl+I', onClick: () => dialog('import') },
+    { label: 'Export project (.json)', icon: 'download', onClick: exportProjectJson },
+    { label: 'Export project + assets (.zip)', icon: 'download', onClick: () => void exportProjectZip() },
+    { divider: true },
+    { label: 'Render image / video…', icon: 'video', shortcut: 'Ctrl+R', onClick: () => dialog('render') },
+    { label: 'Quick screenshot (PNG)', icon: 'image', shortcut: 'F12', onClick: () => void quickScreenshot() }
+  ];
+  const edit: MenuItem[] = [
+    { label: 'Undo', icon: 'undo', shortcut: 'Ctrl+Z', disabled: !s.history.past.length, onClick: s.undo },
+    { label: 'Redo', icon: 'redo', shortcut: 'Ctrl+Y', disabled: !s.history.future.length, onClick: s.redo },
+    { divider: true },
+    { label: 'Duplicate', icon: 'copy', shortcut: 'Ctrl+D', disabled: !s.selection.length, onClick: duplicateSelection },
+    { label: 'Delete', icon: 'trash', shortcut: 'Del', disabled: !s.selection.length, onClick: deleteSelection },
+    { label: 'Group', icon: 'group', shortcut: 'Ctrl+G', onClick: addGroup },
+    { label: 'Select all', shortcut: 'Ctrl+A', onClick: () => s.select(s.scene().order) },
+    { label: 'Deselect', shortcut: 'Esc', onClick: () => s.select([]) },
+    { label: 'Frame selection', icon: 'focus', shortcut: 'F', onClick: focusSelection }
+  ];
+  const view: MenuItem[] = [
+    { heading: 'Viewport' },
+    ...(['perspective', 'camera', 'top', 'front', 'side'] as const).map((v, i) => ({ label: v === 'camera' ? 'Active camera' : v[0].toUpperCase() + v.slice(1), shortcut: `Num${[5, 0, 7, 1, 3][i]}`, checked: s.viewMode === v, onClick: () => s.setViewMode(v) })),
+    { label: 'Multi-view (4 tiles)', checked: s.multiView, onClick: () => useEditor.setState((st) => void (st.multiView = !st.multiView)) },
+    { label: 'Camera preview (PIP)', checked: s.pip, onClick: () => useEditor.setState((st) => void (st.pip = !st.pip)) },
+    { divider: true },
+    { heading: 'Overlays & guides' },
+    ...overlayMenuItems(),
+    { divider: true },
+    { heading: 'Panels' },
+    { label: 'Left panel', checked: ui.leftOpen, onClick: () => s.setUi({ leftOpen: !ui.leftOpen }) },
+    { label: 'Inspector', checked: ui.rightOpen, onClick: () => s.setUi({ rightOpen: !ui.rightOpen }) },
+    { label: 'Timeline', checked: ui.timelineOpen, onClick: () => s.setUi({ timelineOpen: !ui.timelineOpen }) },
+    { label: 'Storyboard', checked: ui.storyboardOpen, onClick: () => s.setUi({ storyboardOpen: !ui.storyboardOpen }) },
+    { label: 'On-screen joysticks', checked: ui.joysticks, onClick: () => s.setUi({ joysticks: !ui.joysticks }) }
+  ];
+  const add: MenuItem[] = [
+    { label: 'Camera from current view', icon: 'camera', shortcut: 'Ctrl+Shift+C', onClick: () => addCamera({ fromView: true }) },
+    { label: 'Character…', icon: 'user', onClick: () => s.setUi({ leftPanel: 'characters', leftOpen: true }) },
+    { label: 'Prop…', icon: 'box', onClick: () => s.setUi({ leftPanel: 'props', leftOpen: true }) },
+    { label: 'Light…', icon: 'light', onClick: () => s.setUi({ leftPanel: 'lighting', leftOpen: true }) },
+    { label: 'Environment…', icon: 'globe', onClick: () => s.setUi({ leftPanel: 'environments', leftOpen: true }) },
+    { label: 'Empty group', icon: 'group', onClick: addGroup },
+    { divider: true },
+    { label: 'Storyboard shot from active camera', icon: 'storyboard', shortcut: 'Ctrl+Shift+S', onClick: () => void captureShot() }
+  ];
+  const help: MenuItem[] = [
+    { label: 'Welcome & templates', onClick: () => dialog('welcome') },
+    { label: 'Keyboard & touch controls', shortcut: '?', onClick: () => dialog('shortcuts') },
+    { label: 'Graphics settings', onClick: () => dialog('graphics') },
+    { label: 'About & credits', onClick: () => dialog('about') }
+  ];
+
+  return (
+    <header className="flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
+      <div className="mr-1 flex items-center gap-2 pr-1">
+        <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-accent to-orange-600 text-ink-950">
+          <Icon name="film" size={16} strokeWidth={2.2} />
+        </div>
+        {!compact && <span className="hidden text-[13px] font-semibold tracking-tight xl:inline">Virtual Cinematic Studio</span>}
+      </div>
+      {compact ? (
+        <Menu
+          trigger={<Icon name="menu" size={18} />}
+          title="Menu"
+          items={[{ heading: 'File' }, ...file, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'Help' }, ...help]}
+        />
+      ) : (
+        <nav className="flex items-center">
+          <Menu trigger="File" items={file} />
+          <Menu trigger="Edit" items={edit} />
+          <Menu trigger="View" items={view} />
+          <Menu trigger="Add" items={add} />
+          <Menu trigger="Help" items={help} />
+        </nav>
+      )}
+      <div className="mx-2 flex min-w-0 flex-1 items-center justify-center gap-2">
+        <button type="button" onClick={() => dialog('project')} className="truncate rounded px-2 py-1 text-[12px] text-ink-200 hover:bg-ink-800" title="Project manager">
+          {s.project.name}
+          <span className="text-ink-400"> / {s.scene().name}</span>
+        </button>
+        <span className={cx('h-1.5 w-1.5 shrink-0 rounded-full', s.dirty ? 'bg-amber-400' : 'bg-emerald-400')} title={s.dirty ? 'Unsaved changes (autosaves every 30 s)' : s.lastSavedAt ? `Saved ${new Date(s.lastSavedAt).toLocaleTimeString()}` : 'Saved'} />
+      </div>
+      <div className="flex items-center gap-0.5">
+        <IconButton icon="undo" title="Undo (Ctrl+Z)" disabled={!s.history.past.length} onClick={s.undo} />
+        <IconButton icon="redo" title="Redo (Ctrl+Y)" disabled={!s.history.future.length} onClick={s.redo} />
+        {!compact && <IconButton icon="save" title="Save (Ctrl+S)" onClick={() => void saveProject()} />}
+        <IconButton icon="storyboard" title="Storyboard" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
+        <IconButton icon="settings" title="Graphics settings" onClick={() => dialog('graphics')} />
+        <button type="button" onClick={() => dialog('render')} className="ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
+          <Icon name="video" size={14} />
+          {!compact && 'Render'}
+        </button>
+      </div>
+    </header>
+  );
+}

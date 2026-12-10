@@ -1,0 +1,650 @@
+import { create } from 'zustand';
+import { immer } from 'zustand/middleware/immer';
+import { enableMapSet, type Draft } from 'immer';
+import type { AssetMeta, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform } from '@/project/types';
+import { createId, newProject, newScene, uniqueName } from '@/project/defaults';
+
+enableMapSet();
+
+export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
+export type ViewMode = 'perspective' | 'camera' | 'top' | 'front' | 'side';
+export type LeftPanel =
+  | 'hierarchy'
+  | 'characters'
+  | 'props'
+  | 'environments'
+  | 'cameras'
+  | 'lenses'
+  | 'lighting'
+  | 'materials'
+  | 'animation'
+  | 'effects'
+  | 'assets'
+  | 'online';
+
+export interface Overlays {
+  grid: boolean;
+  axes: boolean;
+  safeFrame: boolean;
+  actionSafe: boolean;
+  titleSafe: boolean;
+  thirds: boolean;
+  goldenRatio: boolean;
+  goldenSpiral: boolean;
+  symmetry: boolean;
+  crosshair: boolean;
+  horizon: boolean;
+  frustums: boolean;
+  lightHelpers: boolean;
+  cameraPath: boolean;
+  focusPlane: boolean;
+  /** Camera view only: edges inside the depth of field highlighted. */
+  focusPeaking: boolean;
+  /** Camera view only: stripes where the displayed level reaches 95 %. */
+  zebras: boolean;
+  stats: boolean;
+  letterbox: boolean;
+}
+
+export type SpeedPreset = 'very-slow' | 'slow' | 'normal' | 'fast' | 'very-fast' | 'custom';
+export const SPEED_VALUES: Record<Exclude<SpeedPreset, 'custom'>, number> = {
+  'very-slow': 0.5,
+  slow: 1.5,
+  normal: 4,
+  fast: 9,
+  'very-fast': 20
+};
+
+export interface NavSettings {
+  mode: 'fly' | 'orbit';
+  speed: SpeedPreset;
+  customSpeed: number;
+  sensitivityH: number;
+  sensitivityV: number;
+  invertY: boolean;
+  collision: boolean;
+  smoothing: number;
+  /** When in camera view, navigation drives the active cine camera ("pilot" mode). */
+  pilotCamera: boolean;
+}
+
+export interface Toast {
+  id: string;
+  kind: 'info' | 'success' | 'error' | 'warning';
+  message: string;
+}
+
+interface History {
+  past: SceneDoc[];
+  future: SceneDoc[];
+  lastKey: string | null;
+  lastTime: number;
+}
+
+export interface EditorState {
+  project: ProjectDoc;
+  selection: string[];
+  gizmoMode: GizmoMode;
+  gizmoSpace: 'world' | 'local';
+  snap: { grid: boolean; gridSize: number; angle: number; scale: number; surface: boolean };
+  viewMode: ViewMode;
+  overlays: Overlays;
+  multiView: boolean;
+  pip: boolean;
+  /** Viewport shading (editor only; renders and exports are always lit). */
+  shading: 'lit' | 'clay' | 'wireframe';
+  nav: NavSettings;
+  playback: { playing: boolean; frame: number; speed: number };
+  /** Camera currently looked through during playback (camera cuts) — runtime only. */
+  playbackCameraId: string | null;
+  /** Global-illumination bake status (engine/gi) — runtime only. */
+  giStatus: { state: 'off' | 'waiting' | 'baking' | 'ready' | 'unsupported'; progress: number; probes: number; dims: [number, number, number] | null; bakeMs: number };
+  ui: {
+    leftPanel: LeftPanel;
+    leftOpen: boolean;
+    rightOpen: boolean;
+    timelineOpen: boolean;
+    timelineHeight: number;
+    storyboardOpen: boolean;
+    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates';
+    joysticks: boolean;
+    sheet: null | 'inspector' | 'library' | 'timeline' | 'storyboard';
+  };
+  toasts: Toast[];
+  dirty: boolean;
+  lastSavedAt: number | null;
+  history: History;
+  /** Monotonic counter used by the engine to know when to resync everything (load/undo). */
+  revision: number;
+
+  // ── actions ──
+  scene: () => SceneDoc;
+  mutateScene: (recipe: (s: Draft<SceneDoc>) => void, opts?: { record?: boolean; key?: string }) => void;
+  undo: () => void;
+  redo: () => void;
+  addObject: (obj: SceneObject, opts?: { select?: boolean }) => void;
+  addObjects: (objs: SceneObject[]) => void;
+  removeObjects: (ids: string[]) => void;
+  duplicateObjects: (ids: string[]) => string[];
+  updateObject: (id: string, recipe: (o: Draft<SceneObject>) => void, key?: string) => void;
+  setTransform: (id: string, t: Transform, record?: boolean) => void;
+  setTransforms: (entries: Array<[string, Transform]>) => void;
+  groupObjects: (ids: string[]) => void;
+  ungroup: (groupId: string) => void;
+  setParent: (id: string, parentId: string | null) => void;
+  reorder: (id: string, beforeId: string | null) => void;
+  select: (ids: string[], mode?: 'set' | 'add' | 'toggle') => void;
+  setActiveCamera: (id: string | null) => void;
+  setGizmoMode: (m: GizmoMode) => void;
+  setViewMode: (v: ViewMode) => void;
+  setOverlay: (k: keyof Overlays, v: boolean) => void;
+  setUi: (p: Partial<EditorState['ui']>) => void;
+  setNav: (p: Partial<NavSettings>) => void;
+  setSnap: (p: Partial<EditorState['snap']>) => void;
+  setFrame: (f: number) => void;
+  setPlaying: (p: boolean) => void;
+  setPlaybackSpeed: (s: number) => void;
+  loadProject: (p: ProjectDoc) => void;
+  newProject: (name?: string) => void;
+  renameProject: (name: string) => void;
+  switchScene: (id: string) => void;
+  addScene: (name?: string) => void;
+  duplicateScene: (id: string) => void;
+  deleteScene: (id: string) => void;
+  renameScene: (id: string, name: string) => void;
+  addAsset: (a: AssetMeta) => void;
+  updateAsset: (id: string, recipe: (a: Draft<AssetMeta>) => void) => void;
+  removeAsset: (id: string) => void;
+  setKey: (targetId: string, property: TrackProperty, frame: number, value: number[]) => void;
+  removeKey: (trackId: string, frame: number) => void;
+  updateKey: (trackId: string, frame: number, recipe: (k: Draft<Keyframe>) => void) => void;
+  removeTrack: (trackId: string) => void;
+  addShot: (shot: Shot) => void;
+  updateShot: (id: string, recipe: (s: Draft<Shot>) => void) => void;
+  removeShot: (id: string) => void;
+  moveShot: (id: string, dir: -1 | 1) => void;
+  toast: (message: string, kind?: Toast['kind'], ms?: number) => void;
+  dismissToast: (id: string) => void;
+  markSaved: () => void;
+}
+
+const HISTORY_LIMIT = 150;
+
+function sceneOf(p: ProjectDoc | Draft<ProjectDoc>): SceneDoc {
+  return (p.scenes.find((s) => s.id === p.activeSceneId) ?? p.scenes[0]) as SceneDoc;
+}
+
+function collectDescendants(scene: SceneDoc, ids: string[]): Set<string> {
+  const out = new Set(ids);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const o of Object.values(scene.objects)) {
+      if (o.parentId && out.has(o.parentId) && !out.has(o.id)) {
+        out.add(o.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+const isTouch = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+
+export const useEditor = create<EditorState>()(
+  immer((set, get) => ({
+    project: newProject(),
+    selection: [],
+    gizmoMode: 'translate',
+    gizmoSpace: 'world',
+    snap: { grid: false, gridSize: 0.25, angle: 15, scale: 0.1, surface: false },
+    viewMode: 'perspective',
+    overlays: {
+      grid: true,
+      axes: true,
+      safeFrame: false,
+      actionSafe: false,
+      titleSafe: false,
+      thirds: true,
+      goldenRatio: false,
+      goldenSpiral: false,
+      symmetry: false,
+      crosshair: false,
+      horizon: false,
+      frustums: true,
+      lightHelpers: true,
+      cameraPath: true,
+      focusPlane: false,
+      focusPeaking: false,
+      zebras: false,
+      stats: false,
+      letterbox: true
+    },
+    multiView: false,
+    pip: true,
+    shading: 'lit',
+    nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
+    playback: { playing: false, frame: 0, speed: 1 },
+    playbackCameraId: null,
+    giStatus: { state: 'waiting', progress: 0, probes: 0, dims: null, bakeMs: 0 },
+    ui: {
+      leftPanel: 'hierarchy',
+      leftOpen: true,
+      rightOpen: true,
+      timelineOpen: true,
+      timelineHeight: 210,
+      storyboardOpen: false,
+      dialog: 'welcome',
+      joysticks: isTouch,
+      sheet: null
+    },
+    toasts: [],
+    dirty: false,
+    lastSavedAt: null,
+    history: { past: [], future: [], lastKey: null, lastTime: 0 },
+    revision: 0,
+
+    scene: () => sceneOf(get().project),
+
+    mutateScene: (recipe, opts = {}) => {
+      const record = opts.record ?? true;
+      const before = sceneOf(get().project);
+      set((st) => {
+        const scene = sceneOf(st.project) as Draft<SceneDoc>;
+        recipe(scene);
+        st.project.updatedAt = Date.now();
+        st.dirty = true;
+        if (record) {
+          const now = Date.now();
+          const coalesce = opts.key && st.history.lastKey === opts.key && now - st.history.lastTime < 1200;
+          if (!coalesce) {
+            st.history.past.push(before as Draft<SceneDoc>);
+            if (st.history.past.length > HISTORY_LIMIT) st.history.past.shift();
+          }
+          st.history.future = [];
+          st.history.lastKey = opts.key ?? null;
+          st.history.lastTime = now;
+        }
+      });
+    },
+
+    undo: () =>
+      set((st) => {
+        const prev = st.history.past.pop();
+        if (!prev) return;
+        const idx = st.project.scenes.findIndex((s) => s.id === st.project.activeSceneId);
+        st.history.future.push(st.project.scenes[idx]);
+        st.project.scenes[idx] = prev;
+        st.history.lastKey = null;
+        st.selection = st.selection.filter((id) => prev.objects[id]);
+        st.revision++;
+        st.dirty = true;
+      }),
+
+    redo: () =>
+      set((st) => {
+        const next = st.history.future.pop();
+        if (!next) return;
+        const idx = st.project.scenes.findIndex((s) => s.id === st.project.activeSceneId);
+        st.history.past.push(st.project.scenes[idx]);
+        st.project.scenes[idx] = next;
+        st.history.lastKey = null;
+        st.selection = st.selection.filter((id) => next.objects[id]);
+        st.revision++;
+        st.dirty = true;
+      }),
+
+    addObject: (obj, opts = {}) => {
+      get().mutateScene((s) => {
+        const o = { ...obj, name: uniqueName(s as SceneDoc, obj.name) };
+        s.objects[o.id] = o as Draft<SceneObject>;
+        s.order.push(o.id);
+        if (o.kind === 'camera' && !s.activeCameraId) s.activeCameraId = o.id;
+      });
+      if (opts.select !== false) set((st) => void (st.selection = [obj.id]));
+    },
+
+    addObjects: (objs) => {
+      get().mutateScene((s) => {
+        for (const obj of objs) {
+          s.objects[obj.id] = obj as Draft<SceneObject>;
+          s.order.push(obj.id);
+          if (obj.kind === 'camera' && !s.activeCameraId) s.activeCameraId = obj.id;
+        }
+      });
+    },
+
+    removeObjects: (ids) => {
+      const scene = get().scene();
+      const all = collectDescendants(scene, ids.filter((id) => !scene.objects[id]?.locked));
+      if (!all.size) return;
+      get().mutateScene((s) => {
+        for (const id of all) delete s.objects[id];
+        s.order = s.order.filter((id) => !all.has(id));
+        s.timeline.tracks = s.timeline.tracks.filter((t) => !all.has(t.targetId));
+        if (s.activeCameraId && all.has(s.activeCameraId)) {
+          s.activeCameraId = Object.values(s.objects).find((o) => o.kind === 'camera')?.id ?? null;
+        }
+        for (const o of Object.values(s.objects)) {
+          if (o.kind === 'camera' && o.data.targetId && all.has(o.data.targetId)) o.data.targetId = null;
+          if (o.kind === 'character' && o.data.lookAtId && all.has(o.data.lookAtId)) o.data.lookAtId = null;
+        }
+      });
+      set((st) => void (st.selection = st.selection.filter((id) => !all.has(id))));
+    },
+
+    duplicateObjects: (ids) => {
+      const scene = get().scene();
+      const all = collectDescendants(scene, ids);
+      const map = new Map<string, string>();
+      for (const id of all) map.set(id, createId(scene.objects[id].kind));
+      const created: string[] = [];
+      get().mutateScene((s) => {
+        for (const id of scene.order) {
+          if (!all.has(id)) continue;
+          const src = scene.objects[id];
+          const copy = structuredClone(src) as SceneObject;
+          copy.id = map.get(id)!;
+          copy.name = uniqueName(s as SceneDoc, src.name);
+          copy.locked = false;
+          copy.parentId = src.parentId && map.has(src.parentId) ? map.get(src.parentId)! : src.parentId;
+          if (ids.includes(id)) {
+            copy.transform.position = [copy.transform.position[0] + 0.5, copy.transform.position[1], copy.transform.position[2] + 0.5];
+            created.push(copy.id);
+          }
+          s.objects[copy.id] = copy as Draft<SceneObject>;
+          s.order.push(copy.id);
+        }
+      });
+      set((st) => void (st.selection = created));
+      return created;
+    },
+
+    updateObject: (id, recipe, key) => {
+      if (!get().scene().objects[id]) return;
+      get().mutateScene(
+        (s) => {
+          const o = s.objects[id];
+          if (o) recipe(o);
+        },
+        { key: key ?? `upd:${id}` }
+      );
+    },
+
+    setTransform: (id, t, record = true) => {
+      get().mutateScene(
+        (s) => {
+          const o = s.objects[id];
+          if (o) o.transform = { position: [...t.position], rotation: [...t.rotation], scale: [...t.scale] };
+        },
+        { record, key: record ? undefined : `tr:${id}` }
+      );
+    },
+
+    setTransforms: (entries) => {
+      get().mutateScene((s) => {
+        for (const [id, t] of entries) {
+          const o = s.objects[id];
+          if (o) o.transform = { position: [...t.position], rotation: [...t.rotation], scale: [...t.scale] };
+        }
+      });
+    },
+
+    groupObjects: (ids) => {
+      if (!ids.length) return;
+      const scene = get().scene();
+      const objs = ids.map((id) => scene.objects[id]).filter(Boolean);
+      const c = [0, 0, 0];
+      for (const o of objs) for (let i = 0; i < 3; i++) c[i] += o.transform.position[i] / objs.length;
+      const gid = createId('group');
+      get().mutateScene((s) => {
+        s.objects[gid] = {
+          id: gid,
+          name: uniqueName(s as SceneDoc, 'Group'),
+          kind: 'group',
+          parentId: objs[0].parentId,
+          transform: { position: [c[0], 0, c[2]], rotation: [0, 0, 0], scale: [1, 1, 1] },
+          visible: true,
+          locked: false,
+          tags: [],
+          data: {}
+        };
+        s.order.push(gid);
+        for (const o of objs) {
+          const d = s.objects[o.id];
+          d.parentId = gid;
+          d.transform.position = [o.transform.position[0] - c[0], o.transform.position[1], o.transform.position[2] - c[2]];
+        }
+      });
+      set((st) => void (st.selection = [gid]));
+    },
+
+    ungroup: (groupId) => {
+      const scene = get().scene();
+      const g = scene.objects[groupId];
+      if (!g || g.kind !== 'group') return;
+      get().mutateScene((s) => {
+        for (const o of Object.values(s.objects)) {
+          if (o.parentId === groupId) {
+            o.parentId = g.parentId;
+            // groups carry yaw/translation only in the common case; bake translation
+            o.transform.position = [o.transform.position[0] + g.transform.position[0], o.transform.position[1] + g.transform.position[1], o.transform.position[2] + g.transform.position[2]];
+          }
+        }
+        delete s.objects[groupId];
+        s.order = s.order.filter((id) => id !== groupId);
+      });
+      set((st) => void (st.selection = []));
+    },
+
+    setParent: (id, parentId) => {
+      const scene = get().scene();
+      if (parentId && collectDescendants(scene, [id]).has(parentId)) return; // no cycles
+      get().mutateScene((s) => {
+        if (s.objects[id]) s.objects[id].parentId = parentId;
+      });
+    },
+
+    reorder: (id, beforeId) => {
+      get().mutateScene((s) => {
+        s.order = s.order.filter((x) => x !== id);
+        const idx = beforeId ? s.order.indexOf(beforeId) : -1;
+        if (idx < 0) s.order.push(id);
+        else s.order.splice(idx, 0, id);
+      });
+    },
+
+    select: (ids, mode = 'set') =>
+      set((st) => {
+        if (mode === 'set') st.selection = [...ids];
+        else if (mode === 'add') st.selection = Array.from(new Set([...st.selection, ...ids]));
+        else {
+          const cur = new Set(st.selection);
+          for (const id of ids) {
+            if (cur.has(id)) cur.delete(id);
+            else cur.add(id);
+          }
+          st.selection = Array.from(cur);
+        }
+      }),
+
+    setActiveCamera: (id) => get().mutateScene((s) => void (s.activeCameraId = id), { key: 'activeCam' }),
+    setGizmoMode: (m) => set((st) => void (st.gizmoMode = m)),
+    setViewMode: (v) => set((st) => void (st.viewMode = v)),
+    setOverlay: (k, v) => set((st) => void (st.overlays[k] = v)),
+    setUi: (p) => set((st) => void Object.assign(st.ui, p)),
+    setNav: (p) => set((st) => void Object.assign(st.nav, p)),
+    setSnap: (p) => set((st) => void Object.assign(st.snap, p)),
+    setFrame: (f) =>
+      set((st) => {
+        const tl = sceneOf(st.project).timeline;
+        st.playback.frame = Math.max(0, Math.min(tl.durationFrames, f));
+      }),
+    setPlaying: (p) => set((st) => void (st.playback.playing = p)),
+    setPlaybackSpeed: (s) => set((st) => void (st.playback.speed = s)),
+
+    loadProject: (p) =>
+      set((st) => {
+        st.project = p as Draft<ProjectDoc>;
+        st.selection = [];
+        st.history = { past: [], future: [], lastKey: null, lastTime: 0 };
+        st.playback.frame = 0;
+        st.playback.playing = false;
+        st.dirty = false;
+        st.revision++;
+      }),
+
+    newProject: (name) => get().loadProject(newProject(name)),
+    renameProject: (name) =>
+      set((st) => {
+        st.project.name = name;
+        st.dirty = true;
+      }),
+
+    switchScene: (id) =>
+      set((st) => {
+        if (!st.project.scenes.some((s) => s.id === id)) return;
+        st.project.activeSceneId = id;
+        st.selection = [];
+        st.history = { past: [], future: [], lastKey: null, lastTime: 0 };
+        st.playback.frame = 0;
+        st.revision++;
+      }),
+    addScene: (name) =>
+      set((st) => {
+        const sc = newScene(name ?? `Scene ${st.project.scenes.length + 1}`);
+        st.project.scenes.push(sc as Draft<SceneDoc>);
+        st.project.activeSceneId = sc.id;
+        st.selection = [];
+        st.history = { past: [], future: [], lastKey: null, lastTime: 0 };
+        st.revision++;
+        st.dirty = true;
+      }),
+    duplicateScene: (id) =>
+      set((st) => {
+        const src = st.project.scenes.find((s) => s.id === id);
+        if (!src) return;
+        const copy = structuredClone(JSON.parse(JSON.stringify(src))) as SceneDoc;
+        copy.id = createId('scene');
+        copy.name = `${src.name} copy`;
+        st.project.scenes.push(copy as Draft<SceneDoc>);
+        st.project.activeSceneId = copy.id;
+        st.history = { past: [], future: [], lastKey: null, lastTime: 0 };
+        st.revision++;
+        st.dirty = true;
+      }),
+    deleteScene: (id) =>
+      set((st) => {
+        if (st.project.scenes.length <= 1) return;
+        st.project.scenes = st.project.scenes.filter((s) => s.id !== id);
+        if (st.project.activeSceneId === id) st.project.activeSceneId = st.project.scenes[0].id;
+        st.selection = [];
+        st.history = { past: [], future: [], lastKey: null, lastTime: 0 };
+        st.revision++;
+        st.dirty = true;
+      }),
+    renameScene: (id, name) =>
+      set((st) => {
+        const s = st.project.scenes.find((x) => x.id === id);
+        if (s) s.name = name;
+        st.dirty = true;
+      }),
+
+    addAsset: (a) =>
+      set((st) => {
+        st.project.assets = st.project.assets.filter((x) => x.id !== a.id);
+        st.project.assets.unshift(a as Draft<AssetMeta>);
+        st.dirty = true;
+      }),
+    updateAsset: (id, recipe) =>
+      set((st) => {
+        const a = st.project.assets.find((x) => x.id === id);
+        if (a) recipe(a);
+        st.dirty = true;
+      }),
+    removeAsset: (id) =>
+      set((st) => {
+        st.project.assets = st.project.assets.filter((x) => x.id !== id);
+        st.dirty = true;
+      }),
+
+    setKey: (targetId, property, frame, value) =>
+      get().mutateScene((s) => {
+        let track = s.timeline.tracks.find((t) => t.targetId === targetId && t.property === property);
+        if (!track) {
+          track = { id: createId('trk'), targetId, property, keys: [], muted: false } as Draft<Track>;
+          s.timeline.tracks.push(track);
+        }
+        const existing = track.keys.find((k) => k.frame === frame);
+        if (existing) existing.value = [...value];
+        else {
+          track.keys.push({ frame, value: [...value], interp: 'smooth' });
+          track.keys.sort((a, b) => a.frame - b.frame);
+        }
+      }),
+    removeKey: (trackId, frame) =>
+      get().mutateScene((s) => {
+        const t = s.timeline.tracks.find((x) => x.id === trackId);
+        if (!t) return;
+        t.keys = t.keys.filter((k) => k.frame !== frame);
+        if (!t.keys.length) s.timeline.tracks = s.timeline.tracks.filter((x) => x.id !== trackId);
+      }),
+    updateKey: (trackId, frame, recipe) =>
+      get().mutateScene((s) => {
+        const t = s.timeline.tracks.find((x) => x.id === trackId);
+        const k = t?.keys.find((x) => x.frame === frame);
+        if (k && t) {
+          recipe(k);
+          t.keys.sort((a, b) => a.frame - b.frame);
+        }
+      }),
+    removeTrack: (trackId) => get().mutateScene((s) => void (s.timeline.tracks = s.timeline.tracks.filter((x) => x.id !== trackId))),
+
+    addShot: (shot) => get().mutateScene((s) => void s.shots.push(shot as Draft<Shot>)),
+    updateShot: (id, recipe) =>
+      get().mutateScene(
+        (s) => {
+          const sh = s.shots.find((x) => x.id === id);
+          if (sh) recipe(sh);
+        },
+        { key: `shot:${id}` }
+      ),
+    removeShot: (id) => get().mutateScene((s) => void (s.shots = s.shots.filter((x) => x.id !== id))),
+    moveShot: (id, dir) =>
+      get().mutateScene((s) => {
+        const i = s.shots.findIndex((x) => x.id === id);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= s.shots.length) return;
+        const [it] = s.shots.splice(i, 1);
+        s.shots.splice(j, 0, it);
+      }),
+
+    toast: (message, kind = 'info', ms) => {
+      const id = createId('toast');
+      set((st) => void st.toasts.push({ id, kind, message }));
+      setTimeout(() => get().dismissToast(id), ms ?? (kind === 'error' ? 7000 : 3500));
+    },
+    dismissToast: (id) => set((st) => void (st.toasts = st.toasts.filter((t) => t.id !== id))),
+    markSaved: () =>
+      set((st) => {
+        st.dirty = false;
+        st.lastSavedAt = Date.now();
+      })
+  }))
+);
+
+/** Hook selecting the active scene document. */
+export function useScene(): SceneDoc {
+  return useEditor((s) => sceneOf(s.project));
+}
+
+export function useSelectedObject(): SceneObject | null {
+  return useEditor((s) => {
+    const id = s.selection[0];
+    return id ? sceneOf(s.project).objects[id] ?? null : null;
+  });
+}
+
+export function getScene(): SceneDoc {
+  return sceneOf(useEditor.getState().project);
+}
