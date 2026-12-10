@@ -2,9 +2,9 @@ import { useMemo } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { getEnvironment, SCULPTABLE_ENVIRONMENTS } from '@/environments/EnvironmentLibrary';
 import type { TerrainBrush } from '@/app/store';
-import { keySunTime } from '@/app/actions';
+import { TimeOfDayPanel } from './TimeOfDayPanel';
 import { AMBIENT_SOUNDS } from '@/audio/AmbientSounds';
-import { Button, ColorField, KeyButton, NumberField, Row, Section, Select, Slider, Toggle } from '../components/ui';
+import { Button, ColorField, NumberField, Row, Section, Select, Slider, Toggle } from '../components/ui';
 import { DEFAULT_GI, type EnvironmentSettings, type GiQuality } from '@/project/types';
 import { engine } from '@/app/engineRef';
 import type { Draft } from 'immer';
@@ -83,17 +83,7 @@ export function EnvironmentEditor() {
         )}
         {sky.mode !== 'color' && (
           <>
-            <Row label="Time of day" hint="Drives sun elevation/azimuth (simplified solar path, not geolocated)">
-              <div className="flex items-center gap-1">
-                <Toggle checked={sky.useTimeOfDay} onChange={(v) => m((e) => void (e.sky.useTimeOfDay = v))} />
-                {sky.useTimeOfDay && <KeyButton onClick={() => keySunTime(sky.timeOfDay)} title="Key time of day at current frame" />}
-              </div>
-            </Row>
-            {sky.useTimeOfDay ? (
-              <Row label="Hour">
-                <Slider value={sky.timeOfDay} min={0} max={24} step={0.05} precision={2} unit="h" onChange={(v) => m((e) => void (e.sky.timeOfDay = v), 'env-tod')} />
-              </Row>
-            ) : (
+            {!sky.useTimeOfDay && (
               <>
                 <Row label="Sun elevation">
                   <Slider value={sky.elevation} min={-20} max={90} step={0.5} unit="°" onChange={(v) => m((e) => void (e.sky.elevation = v), 'env-elev')} />
@@ -103,9 +93,6 @@ export function EnvironmentEditor() {
                 </Row>
               </>
             )}
-            <Row label="Sun" hint="Direct sun illuminance on a perpendicular surface. Clear-sky noon ≈ 100 000 lux">
-              <NumberField value={sky.sunLux} step={1000} min={0} unit="lx" precision={0} onChange={(v) => m((e) => void (e.sky.sunLux = Math.max(0, v)), 'env-sunlux')} />
-            </Row>
             <Row label="Sun shadows">
               <Toggle checked={sky.castShadows} onChange={(v) => m((e) => void (e.sky.castShadows = v))} />
             </Row>
@@ -134,10 +121,8 @@ export function EnvironmentEditor() {
             )}
           </>
         )}
-        <Row label="Sky brightness">
-          <Slider value={sky.skyBrightness} min={0} max={3} step={0.01} onChange={(v) => m((e) => void (e.sky.skyBrightness = v), 'env-skyb')} />
-        </Row>
       </Section>
+      <TimeOfDayPanel />
 
       <GiSection />
 

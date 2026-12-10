@@ -188,7 +188,7 @@ export class CineView {
   }
 
   /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
-  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; compensation?: number; wbGains?: [number, number, number]; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
     const f = this.frame;
     const post = data?.post ?? DEFAULT_POST;
     const optics = data?.optics;
@@ -208,7 +208,7 @@ export class CineView {
     f.bloom.threshold = post.bloomThreshold;
     // grading: creative grade × camera white-balance gains
     const tint = hexColor(usePost ? post.tint : '#ffffff');
-    const wb = opt?.wbGains ?? [1, 1, 1];
+    const wb = editor.wbGains ?? opt?.wbGains ?? [1, 1, 1];
     f.grading.enabled = true;
     f.grading.brightness = Math.max(0, 1 + (usePost ? post.brightness : 0));
     f.grading.contrast = usePost ? post.contrast : 1;
@@ -245,6 +245,7 @@ export class CineView {
     // exposure
     this.exposure.scale = editor.manualExposure;
     this.autoExposure.enabled = editor.autoExposure;
+    this.autoExposure.compensation = editor.compensation ?? 0;
     this.flares.intensity = q.lensFlares && optics?.lensFlare && editor.dof ? 1 : 0;
     // monitoring aids: peaking follows the lens's depth of field (everything is sharp without DOF)
     this.peaking.on = !!editor.peaking;

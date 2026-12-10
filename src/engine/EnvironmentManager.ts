@@ -29,6 +29,7 @@ import { getProp } from '@/engine/PropLibrary';
 import { LUX_PER_UNIT } from '@/camera/Optics';
 import { hexColor, rng, type Kit } from './Kit';
 import { MeshMerger } from './MeshMerger';
+import { viewExposure } from '@/environments/TimeOfDay';
 import { TriGrid } from './SnapWorld';
 import type { Collider } from './NavigationController';
 
@@ -221,7 +222,8 @@ export class EnvironmentManager {
   private applySky(env: EnvironmentSettings, q: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean }) {
     const s = env.sky;
     const sunPos = s.useTimeOfDay ? sunFromTime(s.timeOfDay) : { elevation: s.elevation, azimuth: s.azimuth };
-    const key = JSON.stringify([s, sunPos, q, env.weather.fogDensity, env.weather.fogColor, env.weather.volumetricFog]);
+    const ambient = viewExposure(env).ambient;
+    const key = JSON.stringify([s, sunPos, q, env.weather.fogDensity, env.weather.fogColor, env.weather.volumetricFog, ambient]);
     const light = this.sun.light!;
     light.castShadows = s.castShadows && q.shadows;
     light.shadowResolution = q.shadowResolution;
@@ -252,7 +254,9 @@ export class EnvironmentManager {
       scene.fog.type = FOG_NONE;
       scene.skybox = null;
       this.sunLux = (s.sunLux * Math.min(1, sunUp / 0.1)) * (1 - clouds * 0.6);
-      this.skyLux = s.sunLux * 0.12 * s.skyBrightness * Math.max(0.02, sunUp) + 0.1;
+      this.skyLux = (s.sunLux * 0.12 * s.skyBrightness * Math.max(0.02, sunUp) + 0.1) * ambient;
+      // the sky's environment lighting (ambient + reflections) scales with the ambient setting
+      scene.skyboxIntensity = ambient;
       // low-power presets skip sky-based environment lighting: approximate it with a flat
       // sky-tinted ambient term of comparable illuminance so interiors don't go black
       if (q.skyLighting) scene.ambientLight = new Color(0, 0, 0);
@@ -272,16 +276,17 @@ export class EnvironmentManager {
         const c = hexColor(s.color);
         scene.envAtlas = null;
         scene.skybox = null;
-        scene.ambientLight = new Color(c.r * s.skyBrightness * 0.02, c.g * s.skyBrightness * 0.02, c.b * s.skyBrightness * 0.02);
+        const k = s.skyBrightness * 0.02 * ambient;
+        scene.ambientLight = new Color(c.r * k, c.g * k, c.b * k);
         this.sunLux = 0;
-        this.skyLux = 50 * s.skyBrightness;
+        this.skyLux = 50 * s.skyBrightness * ambient;
       } else {
         this.sun.enabled = true;
         light.intensity = (s.sunLux / LUX_PER_UNIT) * Math.min(1, sunUp / 0.1);
         light.color = new Color(1, 0.96, 0.9);
         scene.ambientLight = new Color(0, 0, 0);
         this.sunLux = s.sunLux * Math.min(1, sunUp / 0.1);
-        this.skyLux = 8000 * s.hdriIntensity;
+        this.skyLux = 8000 * s.hdriIntensity * ambient;
         void this.loadHdri(env);
       }
       if (env.weather.fogDensity > 0) {
@@ -327,7 +332,7 @@ export class EnvironmentManager {
     const key = `${id}|${env.sky.hdriRotation}|${env.sky.hdriIntensity}`;
     const scene = this.app.scene;
     if (key === this.hdriKey) {
-      scene.skyboxIntensity = env.sky.hdriIntensity;
+      scene.skyboxIntensity = env.sky.hdriIntensity * viewExposure(env).ambient;
       return;
     }
     this.hdriKey = key;
@@ -356,7 +361,7 @@ export class EnvironmentManager {
     this.hdriTextures = [skybox, atlas];
     scene.skybox = skybox;
     scene.envAtlas = atlas;
-    scene.skyboxIntensity = env.sky.hdriIntensity;
+    scene.skyboxIntensity = env.sky.hdriIntensity * viewExposure(env).ambient;
     scene.skyboxRotation = new Quat().setFromEulerAngles(0, env.sky.hdriRotation, 0);
   }
 

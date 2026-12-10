@@ -2,6 +2,7 @@ import { useEditor } from './store';
 import { engine } from './engineRef';
 import type { CameraData, LightData, SceneObject, Shot, Transform, Vec3T } from '@/project/types';
 import { createId, makeObject, transform, uniqueName } from '@/project/defaults';
+import { envPreset, locationDefaults, wrapHour, type EnvPreset } from '@/environments/TimeOfDay';
 import { aimEuler, newCamera, newCharacter, newLight, newProp } from '@/project/Builders';
 import { getProp } from '@/engine/PropLibrary';
 import { buildLightingTemplate, type LightingTemplate } from '@/lighting/LightingTemplates';
@@ -123,6 +124,55 @@ export function focusSelection() {
 export type SnapAction = 'floor' | 'surface' | 'object' | 'wall' | 'ceiling' | 'grid';
 
 /** Snap the selected objects by their real shape (Engine.snapObjects). */
+/** Eases the sun to an hour (one undo step); turns the time-of-day sun on. */
+export function animateTimeOfDay(hour: number) {
+  const s = S();
+  s.mutateScene((sc) => {
+    sc.environment.sky.useTimeOfDay = true;
+    if (sc.environment.sky.mode === 'color') sc.environment.sky.mode = 'dynamic';
+  }, { key: 'tod-jump' });
+  useEditor.setState((st) => {
+    st.tod.playing = false;
+    st.tod.target = wrapHour(hour);
+  });
+}
+
+export function setTimePlaying(playing: boolean) {
+  const s = S();
+  if (playing) {
+    const sky = s.scene().environment.sky;
+    if (!sky.useTimeOfDay || sky.mode === 'color') {
+      s.mutateScene((sc) => {
+        sc.environment.sky.useTimeOfDay = true;
+        if (sc.environment.sky.mode === 'color') sc.environment.sky.mode = 'dynamic';
+      });
+    }
+  }
+  useEditor.setState((st) => {
+    st.tod.playing = playing;
+    st.tod.target = null;
+  });
+}
+
+const PRESET_LABELS: Record<EnvPreset, string> = { reset: 'Environment reset', realistic: 'Realistic daylight', cinematic: 'Cinematic golden hour', studio: 'Studio lighting' };
+
+/** Reset Environment / Realistic / Cinematic / Studio Lighting (one undo step, eased time). */
+export function applyEnvPreset(p: EnvPreset) {
+  const s = S();
+  const env = s.scene().environment;
+  const r = envPreset(p, env, locationDefaults(env.presetId));
+  s.mutateScene((sc) => {
+    sc.environment.sky = r.env.sky;
+    sc.environment.weather = r.env.weather;
+    sc.environment.exposure = r.env.exposure;
+  });
+  useEditor.setState((st) => {
+    st.tod.playing = false;
+    st.tod.target = r.hour;
+  });
+  s.toast(PRESET_LABELS[p], 'success', 1500);
+}
+
 export function snapSelection(mode: SnapAction) {
   const s = useEditor.getState();
   if (!s.selection.length) return s.toast('Select objects to snap first.', 'info');

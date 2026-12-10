@@ -272,6 +272,21 @@ export interface VegetationItem {
   r: number;
 }
 
+/** Viewport (editor view) exposure and light balance; cine cameras keep their own exposure. */
+export interface ViewExposure {
+  mode: 'auto' | 'manual';
+  /** Manual exposure, EV100. */
+  ev: number;
+  /** Exposure compensation in stops (auto and manual). */
+  compensation: number;
+  /** Viewport white balance (K): 6500 = neutral daylight. */
+  whiteBalanceK: number;
+  /** Ambient / sky-fill multiplier (environment lighting, flat ambient). */
+  ambient: number;
+  /** Re-meter cameras on manual exposure (ND, ISO, compensation) when the sky or sun changes. */
+  camerasFollow: boolean;
+}
+
 export interface EnvironmentSettings {
   presetId: string;
   seed: number;
@@ -288,6 +303,8 @@ export interface EnvironmentSettings {
   terrainEdit?: TerrainEdit | null;
   /** Painted vegetation and rocks (any location). */
   vegetation?: VegetationItem[];
+  /** Viewport exposure (missing in older projects → DEFAULT_VIEW_EXPOSURE). */
+  exposure?: ViewExposure;
 }
 
 export type Interpolation = 'linear' | 'smooth' | 'bezier' | 'step';

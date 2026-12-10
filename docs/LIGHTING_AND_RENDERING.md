@@ -102,6 +102,27 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
 * **Ambience**: procedural Web Audio beds (room tone, wind, rain, ocean, city, forest, hum,
   drone).
 
+### Time of day and exposure (Environment → Time of day & exposure; `src/environments/TimeOfDay.ts`)
+
+* **Clock**: digital 24 h readout, slider with the day's phases underneath, hour / minute inputs,
+  ▶ Play / ❚❚ Pause with a speed (1 min/s … 3 h/s) and quick times (dawn, morning, noon,
+  afternoon, golden, night) that ease the sun there instead of jumping. Phases: night 00:00–04:59,
+  dawn 05:00–06:59, morning 07:00–10:59, midday 11:00–14:59, afternoon 15:00–16:59, golden hour /
+  sunset 17:00–18:59, night 19:00–23:59. The sun path is a simplified mid-latitude arc, not a
+  geolocated ephemeris. Playing the clock saves the time a few times a second without filling
+  the undo history; a time-of-day keyframe track still overrides it during timeline playback.
+* **Viewport exposure**: *Auto* (adapts, with EV compensation) or *Manual EV* (EV100), its own
+  white balance (K) and an *Ambient* multiplier for the sky's environment lighting / flat
+  ambient. Sky brightness and sun intensity (klx) sit beside them. Cine cameras keep their own
+  exposure (Inspector → Camera); a camera on auto exposure now honours its compensation.
+* **Cameras follow the light** (on by default): when the sun or sky changes by a quarter stop,
+  cameras on manual exposure are re-metered (ND, then ISO, then compensation) like an operator
+  would, so a set-up done at dusk is not blown out at noon. Turn it off to keep hand-set values.
+* **Presets**: *Realistic* (physical daylight, auto exposure, neutral), *Cinematic* (eases to
+  17:54, haze, −0.5 EV, warmer balance, less fill), *Studio Lighting* (dark backdrop, no sun, low
+  ambient — the scene lights do the work), *Reset Environment* (sky, weather and exposure back to
+  the location's own defaults). Each is one undo step.
+
 ### Global illumination (`src/engine/gi/`)
 
 Environment → **Global illumination** (on by default). A grid of light probes is fitted inside

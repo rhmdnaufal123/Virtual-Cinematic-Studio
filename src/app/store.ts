@@ -106,6 +106,8 @@ export interface EditorState {
   terrainBrush: TerrainBrush | null;
   /** Character being driven with WASD / joystick (Inspector → Drive); recording writes keys while the timeline plays. */
   drive: { id: string; recording: boolean } | null;
+  /** Time-of-day playback: running clock (speed in clock minutes per second) and an eased jump target. */
+  tod: { playing: boolean; speed: number; target: number | null };
   /** Viewport shading (editor only; renders and exports are always lit). */
   shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
@@ -239,6 +241,7 @@ export const useEditor = create<EditorState>()(
     pip: true,
     terrainBrush: null,
     drive: null,
+    tod: { playing: false, speed: 15, target: null },
     shading: 'lit',
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },

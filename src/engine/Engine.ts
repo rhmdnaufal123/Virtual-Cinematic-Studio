@@ -39,7 +39,8 @@ import {
 import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
 import type { CameraData, SceneDoc, SceneObject, Transform, TrackProperty } from '@/project/types';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
-import { engineExposure, LUX_PER_UNIT } from '@/camera/Optics';
+import { engineExposure, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
+import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
 import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
@@ -882,6 +883,9 @@ export class Engine {
       this.env.sync(env, this.quality);
     }
 
+    this.stepTimeOfDay(s, scene, dt);
+    this.followLight(s, scene);
+
     // camera cuts
     let cutCam: string | null = null;
     if (tl.useCameraCuts && (s.playback.playing || this.capturing)) cutCam = cameraAtFrame(tl, frame);
@@ -1002,7 +1006,7 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
+      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;
@@ -1010,8 +1014,11 @@ export class Engine {
       this.nav.apply(ve);
       if (this.nav.ortho) this.view.setOrtho(this.nav.orthoHeight);
       else this.view.setPerspective(50, null);
-      // editor exposure: auto-adapting so any location is readable
-      this.view.apply(q, camData, optics, { dof: false, post: false, autoExposure: true, manualExposure: engineExposure(this.editorEv(scene)) });
+      // viewport exposure (Environment → Time of day & exposure): auto-adapting by default so any
+      // location and hour is readable, or a fixed EV; own white balance
+      const ex = viewExposure(scene.environment);
+      const auto = ex.mode === 'auto';
+      this.view.apply(q, camData, optics, { dof: false, post: false, autoExposure: auto, manualExposure: auto ? engineExposure(this.editorEv(scene)) : engineExposure(ex.ev, ex.compensation), compensation: auto ? ex.compensation : 0, wbGains: whiteBalanceGains(ex.whiteBalanceK, 0) });
       this.view.setSun(this.env.sun, false, 0);
       this.helperLayer.enabled = !this.capturingHideHelpers;
       this.gizmoLayer.enabled = !this.capturingHideHelpers;
@@ -1049,7 +1056,8 @@ export class Engine {
     const half = (x: number, y: number) => new (cam.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof cam.rect)(x, y, 0.5, 0.5);
     cam.rect = mv ? half(0, 0.5) : new (cam.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof cam.rect)(0, 0, 1, 1);
     const center = this.nav.pivot;
-    const exposure = optics?.exposure ?? engineExposure(this.editorEv(scene));
+    const vx = viewExposure(scene.environment);
+    const exposure = optics?.exposure ?? (vx.mode === 'manual' ? engineExposure(vx.ev, vx.compensation) : engineExposure(this.editorEv(scene)));
     this.tiles.forEach((t, i) => {
       t.enabled = mv;
       if (!mv) return;
@@ -1541,6 +1549,78 @@ export class Engine {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     });
+  }
+
+  // ─────────────────────────── time of day ───────────────────────────
+  private todHour: number | null = null;
+  private todWriteT = 0;
+  /**
+   * Runs the clock (Environment → Time of day ▶) or eases to a picked time, moving the sun every
+   * frame and saving the time a few times a second (not as undo steps).
+   */
+  private stepTimeOfDay(s: EditorState, scene: SceneDoc, dt: number) {
+    const t = s.tod;
+    const sky = scene.environment.sky;
+    if ((!t.playing && t.target == null) || this.capturing || this.sunTimeOverride !== null || sky.mode === 'color') {
+      this.todHour = null;
+      if (t.target != null && !this.capturing) useEditor.setState((st) => void (st.tod.target = null));
+      return;
+    }
+    let h = this.todHour ?? (sky.useTimeOfDay ? sky.timeOfDay : 12);
+    let done = false;
+    if (t.target != null) {
+      h = lerpHour(h, t.target, 1 - Math.exp(-dt * 4));
+      const d = wrapHour(t.target - h);
+      if (Math.min(d, 24 - d) < 0.004) {
+        h = t.target;
+        done = true;
+      }
+    } else h = wrapHour(h + (t.speed * dt) / 60);
+    this.todHour = h;
+    this.env.sync({ ...scene.environment, sky: { ...sky, useTimeOfDay: true, timeOfDay: h } }, this.quality);
+    this.todWriteT += dt;
+    if (done || this.todWriteT > 0.125) {
+      this.todWriteT = 0;
+      const hh = Math.round(h * 1000) / 1000;
+      s.mutateScene((sc) => {
+        sc.environment.sky.useTimeOfDay = true;
+        sc.environment.sky.timeOfDay = hh;
+      }, { record: false });
+      if (done) {
+        this.todHour = null;
+        useEditor.setState((st) => void (st.tod.target = null));
+      }
+    }
+  }
+
+  private lightKey = '';
+  private lightScene = '';
+  private remeterAt = 0;
+  private lastRemeter = 0;
+  /**
+   * Cameras on manual exposure follow the light like an operator re-metering (ND, ISO,
+   * compensation) when the sun or sky changes by a quarter stop, so noon isn't blown out after a
+   * dusk setup. Off with Environment → Exposure → Cameras follow the light.
+   */
+  private followLight(s: EditorState, scene: SceneDoc) {
+    const key = `${Math.round(Math.log2(this.env.sunLux + 1) * 4)}|${Math.round(Math.log2(this.env.skyLux + 1) * 4)}`;
+    const now = performance.now();
+    if (scene.id !== this.lightScene || !this.lightKey) {
+      // a loaded / switched scene keeps the exposures it was saved with
+      this.lightScene = scene.id;
+      this.lightKey = key;
+      return;
+    }
+    if (key !== this.lightKey) {
+      this.lightKey = key;
+      if (viewExposure(scene.environment).camerasFollow && !this.capturing && !s.playback.playing) this.remeterAt = now + (this.todHour !== null ? 0 : 350);
+    }
+    if (this.remeterAt && now >= this.remeterAt && now - this.lastRemeter > 250) {
+      this.remeterAt = 0;
+      this.lastRemeter = now;
+      const ids = Object.values(scene.objects).filter((o) => o.kind === 'camera' && o.data.settings.exposureMode !== 'auto').map((o) => o.id);
+      if (ids.length) this.autoExposeCameras(ids, false);
+    }
   }
 
   // ─────────────────────────── camera pilot on its rig ───────────────────────────
