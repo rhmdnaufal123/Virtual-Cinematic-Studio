@@ -71,12 +71,31 @@ chained, edited in the curve view or combined with hand-set keys.
 
 ## Physics (`Physics.ts`)
 
-Props and imported models can be *static* or *dynamic*. **Timeline → Options → Simulate
-physics** drops every dynamic object under gravity (9.81 m/s²) onto the ground, environment
-colliders, static objects and already-settled objects, with bounce (restitution 0.28), and
-bakes the motion into linear transform keys from the playhead. Scope, stated plainly: vertical
-drop and settle only, with no tipping, rolling, friction sliding or lateral object-object
-collisions. A full rigid-body engine (e.g. Ammo.js) would be the next step.
+Rigid-body dynamics run on **Ammo.js** — the Bullet physics engine compiled to WebAssembly, in
+the build the PlayCanvas engine ships (`public/wasm/ammo`, ~1.2 MB, downloaded only the first
+time you simulate). **Timeline → Options → Simulate physics** builds a Bullet world from the
+scene, steps it at a fixed 240 Hz and bakes the result into transform keys (one per timeline
+frame, then thinned where linear interpolation reproduces the motion within 1 mm / 0.2°) from
+the playhead on. Baking keeps playback, scrubbing and video export deterministic, and the keys
+stay editable. The bake stops when everything has been at rest for ¼ s, or after 8 s.
+
+| Inspector → Physics | |
+| --- | --- |
+| **Static collider** | Box collider from the object's bounds; never moves. |
+| **Dynamic rigid body** | Oriented box collider (bounds measured in the object's own frame). Tips, rolls, slides, bounces and collides with other bodies. |
+| Mass | kg; 0 = estimated from the box volume at 400 kg/m³. |
+| Friction / Bounciness | Coulomb friction (0–1.2) and restitution (0–0.95). |
+| Launch velocity / Spin | Initial linear (m/s) and angular (rad/s) velocity in world space — throw, push, topple. |
+| Joint | *Hang*: ball joint at the top centre (pendulum, hanging lamp). *Hinge*: vertical hinge on the object's left edge (door). |
+
+Colliders in the world: the ground / terrain (a triangle mesh sampled every ~0.5 m from the
+location's height function around the simulated objects), the location's collision boxes,
+static objects, and characters as boxes from their current pose. Gravity 9.81 m/s².
+
+Not implemented (stated plainly): convex-hull or mesh colliders for dynamic objects (boxes
+only), joints between two objects, trigger volumes, and a physics-driven character controller
+(walking navigation uses its own collision against the location's boxes). Parented objects are
+not simulated.
 
 ## Audio (`src/audio/`)
 

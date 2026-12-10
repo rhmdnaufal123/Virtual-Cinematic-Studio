@@ -27,7 +27,7 @@ src/
                   ObjectViews (one view class per object kind), EnvironmentManager (sky, sun, weather, HDRI),
                   gi/ (light-probe global illumination: capture, SH projection, shader chunks),
                   NavigationController (fly/orbit, keyboard, touch, gamepad), Kit / MeshMerger (procedural meshes),
-                  PropLibrary, Physics (drop & settle bake)
+                  PropLibrary, Physics (Ammo.js / Bullet rigid-body bake)
   rendering/      PostEffects (exposure, grain, lens distortion), Looks (12 post presets), MaterialPresets
   animation/      Interpolation (track evaluation, timecode), CameraMoves (30 generated moves)
   assets/         Importer, GlbWriter (GLB build/pack/parse), MeshParsers (OBJ/MTL, STL, PLY), providers/*

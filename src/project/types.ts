@@ -55,11 +55,28 @@ export interface CharacterData {
   lookAtId: string | null;
 }
 
+/** Rigid-body settings used by Simulate physics (Ammo.js / Bullet). All optional: defaults apply. */
+export interface PhysicsBody {
+  /** kg; null = estimated from the bounding box volume at 400 kg/m³. */
+  mass?: number | null;
+  /** Coulomb friction coefficient (0 ice … 1 rubber). Default 0.6. */
+  friction?: number;
+  /** Restitution 0 … 0.95. Default 0.25. */
+  bounciness?: number;
+  /** Initial velocity m/s in world space (throw / push). */
+  velocity?: Vec3T;
+  /** Initial spin rad/s in world space. */
+  spin?: Vec3T;
+  /** 'hang' = ball joint at the top centre (pendulum, hanging lamp); 'hinge' = vertical hinge on the object's left edge (door). */
+  joint?: 'none' | 'hang' | 'hinge';
+}
+
 export interface PropData {
   preset: string;
   color: string | null;
   material: MaterialOverride | null;
   physics: 'none' | 'static' | 'dynamic';
+  body?: PhysicsBody;
 }
 
 export type LightType = 'directional' | 'point' | 'spot' | 'area';
@@ -143,6 +160,7 @@ export interface ModelData {
   /** Animation clip name inside the imported asset, if any. */
   clip: string | null;
   physics: 'none' | 'static' | 'dynamic';
+  body?: PhysicsBody;
 }
 
 export interface SplatData {
