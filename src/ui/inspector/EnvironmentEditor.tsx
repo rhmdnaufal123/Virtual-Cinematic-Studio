@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useEditor, useScene } from '@/app/store';
-import { getEnvironment } from '@/environments/EnvironmentLibrary';
+import { getEnvironment, SCULPTABLE_ENVIRONMENTS } from '@/environments/EnvironmentLibrary';
+import type { TerrainBrush } from '@/app/store';
 import { keySunTime } from '@/app/actions';
 import { AMBIENT_SOUNDS } from '@/audio/AmbientSounds';
 import { Button, ColorField, KeyButton, NumberField, Row, Section, Select, Slider, Toggle } from '../components/ui';
@@ -47,6 +48,8 @@ export function EnvironmentEditor() {
           </div>
         </Row>
       </Section>
+
+      <TerrainSection />
 
       <Section title="Sky & sun">
         <Row label="Sky">
@@ -172,6 +175,109 @@ export function EnvironmentEditor() {
         <p className="text-[10px] leading-4 text-ink-400">Ambiences are synthesized in the browser (Web Audio noise shaping) — placeholders for timing, not recorded location sound. Import your own audio for the timeline.</p>
       </Section>
     </>
+  );
+}
+
+const BRUSH_DEFAULT: TerrainBrush = { mode: 'raise', radius: 6, strength: 0.25, plant: 'round', density: 3 };
+const STRENGTH: Record<TerrainBrush['mode'], { min: number; max: number; step: number; def: number; unit?: string; hint: string }> = {
+  raise: { min: 0.02, max: 2, step: 0.02, def: 0.25, unit: 'm', hint: 'Height added per dab at the brush centre' },
+  lower: { min: 0.02, max: 2, step: 0.02, def: 0.25, unit: 'm', hint: 'Height removed per dab at the brush centre' },
+  flatten: { min: 0.05, max: 1, step: 0.05, def: 0.5, hint: 'How far each dab pulls the ground towards the height where the stroke started' },
+  smooth: { min: 0.05, max: 1, step: 0.05, def: 0.5, hint: 'How strongly each dab averages out bumps' },
+  plant: { min: 0, max: 0, step: 1, def: 0, hint: '' },
+  erase: { min: 0, max: 0, step: 1, def: 0, hint: '' }
+};
+
+/** Terrain sculpting and vegetation painting brushes (engine handles the strokes in the viewport). */
+function TerrainSection() {
+  const env = useScene().environment;
+  const brush = useEditor((s) => s.terrainBrush);
+  const viewMode = useEditor((s) => s.viewMode);
+  const m = useEnvMutate();
+  const sculptable = SCULPTABLE_ENVIRONMENTS.has(env.presetId);
+  const veg = env.vegetation ?? [];
+  const set = (patch: Partial<TerrainBrush>) => useEditor.setState((s) => void (s.terrainBrush = { ...(s.terrainBrush ?? BRUSH_DEFAULT), ...patch }));
+  const pickMode = (mode: TerrainBrush['mode']) => {
+    if (brush?.mode === mode) return useEditor.setState((s) => void (s.terrainBrush = null));
+    const st = STRENGTH[mode];
+    set(brush && st.def && STRENGTH[brush.mode].unit === st.unit ? { mode } : { mode, ...(st.def ? { strength: st.def } : {}) });
+  };
+  const modes: Array<{ id: TerrainBrush['mode']; label: string; sculpt: boolean }> = [
+    { id: 'raise', label: 'Raise', sculpt: true },
+    { id: 'lower', label: 'Lower', sculpt: true },
+    { id: 'flatten', label: 'Flatten', sculpt: true },
+    { id: 'smooth', label: 'Smooth', sculpt: true },
+    { id: 'plant', label: 'Plant', sculpt: false },
+    { id: 'erase', label: 'Erase plants', sculpt: false }
+  ];
+  const st = brush ? STRENGTH[brush.mode] : null;
+  return (
+    <Section title="Terrain & vegetation" defaultOpen={!!brush || env.presetId === 'open-terrain'}>
+      <div className="flex flex-wrap gap-1 px-3 pb-2" role="group" aria-label="Terrain brush" data-testid="terrain-brush">
+        {modes.map((md) => (
+          <Button key={md.id} size="sm" variant={brush?.mode === md.id ? 'primary' : 'default'} disabled={md.sculpt && !sculptable} onClick={() => pickMode(md.id)} title={md.sculpt && !sculptable ? 'This location has no terrain to sculpt' : undefined}>
+            {md.label}
+          </Button>
+        ))}
+      </div>
+      {!sculptable && <p className="px-3 pb-2 text-[10px] leading-4 text-ink-400">This location is built on flat floors, so only planting works here. Choose “Open Terrain (sculptable)” or a landscape (forest, mountain, desert, village, farm) to sculpt.</p>}
+      {brush && (
+        <>
+          <Row label="Radius">
+            <Slider value={brush.radius} min={0.5} max={30} step={0.5} unit="m" onChange={(v) => set({ radius: v })} />
+          </Row>
+          {st && st.max > 0 && (
+            <Row label="Strength" hint={st.hint}>
+              <Slider value={Math.min(st.max, Math.max(st.min, brush.strength))} min={st.min} max={st.max} step={st.step} unit={st.unit} onChange={(v) => set({ strength: v })} />
+            </Row>
+          )}
+          {brush.mode === 'plant' && (
+            <>
+              <Row label="Plant">
+                <Select
+                  value={brush.plant}
+                  onChange={(v) => set({ plant: v })}
+                  options={[
+                    { value: 'round', label: 'Broadleaf tree' },
+                    { value: 'pine', label: 'Pine tree' },
+                    { value: 'palm', label: 'Palm tree' },
+                    { value: 'bush', label: 'Bush' },
+                    { value: 'grass', label: 'Grass tuft' },
+                    { value: 'rock', label: 'Rock' }
+                  ]}
+                />
+              </Row>
+              <Row label="Density" hint="Items tried per dab; spacing between items of the same kind is kept automatically">
+                <Slider value={brush.density} min={1} max={20} step={1} precision={0} onChange={(v) => set({ density: Math.round(v) })} />
+              </Row>
+            </>
+          )}
+          <p className="px-3 pb-2 text-[10px] leading-4 text-ink-400">
+            {viewMode === 'camera'
+              ? 'Switch to the editor view to paint: brushes are off while looking through a camera.'
+              : 'Drag on the ground in the viewport to paint (one finger on touch screens; two fingers still navigate). Right-drag or Alt-drag orbits. Each stroke is one undo step.'}
+          </p>
+          <div className="flex justify-end px-3 pb-2">
+            <Button size="sm" onClick={() => useEditor.setState((s) => void (s.terrainBrush = null))}>
+              Done
+            </Button>
+          </div>
+        </>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 text-[11px] text-ink-400">
+        <span data-testid="terrain-stats">
+          {env.terrainEdit ? 'Sculpted' : 'Not sculpted'} · {veg.length} plant{veg.length === 1 ? '' : 's'}
+        </span>
+        <span className="flex gap-1">
+          <Button size="sm" disabled={!env.terrainEdit} onClick={() => m((e) => void (e.terrainEdit = null), 'terrain-clear')}>
+            Clear sculpt
+          </Button>
+          <Button size="sm" disabled={!veg.length} onClick={() => m((e) => void (e.vegetation = []), 'veg-clear')}>
+            Clear plants
+          </Button>
+        </span>
+      </div>
+    </Section>
   );
 }
 

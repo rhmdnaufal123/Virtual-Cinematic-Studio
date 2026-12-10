@@ -22,7 +22,7 @@ src/
                   CameraOptics (resolve body+lens+settings → gate/FOV/DOF/exposure), CameraRig (3D bodies + rigs)
   lighting/       Fixtures (named products + generic types), LightingTemplates, LightRig (3D fixtures)
   characters/     CharacterLibrary (presets, clips, joints), Mannequin (procedural rig), CharacterAnimator
-  environments/   EnvironmentLibrary (43 procedural sets with seeds / parameters)
+  environments/   EnvironmentLibrary (44 procedural sets with seeds / parameters)
   engine/         Engine (PlayCanvas app, sync loop, picking, gizmos, capture), CineView (camera + post stack),
                   ObjectViews (one view class per object kind), EnvironmentManager (sky, sun, weather, HDRI),
                   gi/ (light-probe global illumination: capture, SH projection, shader chunks),

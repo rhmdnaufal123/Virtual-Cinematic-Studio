@@ -46,16 +46,40 @@ the first character, else the placement point), oriented relative to the active 
 
 ## Environments
 
-43 procedural sets in three groups: **interior** (film studio cyc, living room, bedroom,
+44 procedural sets in three groups: **interior** (film studio cyc, living room, bedroom,
 kitchen, bathroom, open office, hospital ward, pharmacy, restaurant, classroom, laboratory,
 police station, prison block, warehouse, studio apartment, hotel lobby, shopping mall),
 **exterior** (city street, downtown, residential area, village, forest, beach, mountain valley,
 desert, highway, parking lot, industrial area, construction site, farm, stadium, school and
 hospital exteriors) and **special** (abandoned building, post-apocalyptic city, haunted house,
 underground tunnel, space station, futuristic city, medieval village, historical city, fantasy
-world, empty grid). Each has a `seed` and parameters (width, depth,
+world, open terrain, empty grid). Each has a `seed` and parameters (width, depth,
 rows, clear area …) and is generated deterministically, so the same seed always rebuilds the
 same set. Walls and large furniture become navigation colliders.
+
+### Terrain sculpting and vegetation (`src/environments/TerrainEdit.ts`)
+
+Environment → **Terrain & vegetation** arms a brush; drag on the ground in the editor view
+(one finger on touch screens, two fingers still navigate; right- or Alt-drag still orbits). A
+ring that follows the ground shows the radius. Each stroke is one undo step.
+
+* **Raise / Lower** add or remove height (metres per dab at the centre, cosine falloff).
+  **Flatten** pulls the ground towards the height where the stroke started. **Smooth** averages
+  out bumps (5 × 5 box filter, blended by strength).
+* Sculpting is a 96 m × 96 m grid of offsets (0.5 m spacing) centred on the origin, added to the
+  location's own heightfield and saved in the scene as Int16 millimetres (±32 m). It works on the
+  locations built on terrain: *Open Terrain (sculptable)*, village, medieval village, forest,
+  mountain valley, desert, farm and fantasy world. Interiors and paved streets have flat floors
+  and only accept planting. Once sculpted, the terrain mesh is rebuilt finer (about 0.75 m, at
+  most 260 × 260 vertices).
+* **Plant** scatters broadleaf, pine or palm trees, bushes, grass tufts or rocks in the brush,
+  keeping a minimum spacing per kind; **Erase plants** removes items inside the brush. Plants
+  sit on the sculpted ground and are saved as a compact list (kind, position, scale, rotation).
+* While dragging, the location is rebuilt as a live preview, paced by how long a rebuild takes
+  on the device; the stroke is written to the project when the pointer is released.
+* Physics, character placement and the editor camera's ground follow the sculpted height.
+  Painted trees are built like the location's own trees (thicker trunks become navigation
+  colliders); bushes, grass and rocks are visual set dressing only.
 
 ### Sky, sun and weather (`EnvironmentManager.ts`)
 

@@ -23,7 +23,8 @@ import {
   type CameraFrame
 } from 'playcanvas';
 import type { EnvironmentSettings } from '@/project/types';
-import { envParam, getEnvironment, type EnvContext } from '@/environments/EnvironmentLibrary';
+import { envParam, getEnvironment, placeVegetation, type EnvContext } from '@/environments/EnvironmentLibrary';
+import { decodeGrid, sampleGrid, type SculptGrid } from '@/environments/TerrainEdit';
 import { getProp } from '@/engine/PropLibrary';
 import { LUX_PER_UNIT } from '@/camera/Optics';
 import { hexColor, rng, type Kit } from './Kit';
@@ -59,6 +60,13 @@ export class EnvironmentManager {
   sky: DynamicSkyEffect;
   colliders: Collider[] = [];
   heightAt: (x: number, z: number) => number = () => 0;
+  /** Height without the sculpt layer (flatten brush targets absolute heights). */
+  baseHeightAt: (x: number, z: number) => number = () => 0;
+  /** True when the current location has natural terrain that the sculpt brush can shape. */
+  sculptable = false;
+  sculptGrid: SculptGrid | null = null;
+  private builtEdit: EnvironmentSettings['terrainEdit'] = null;
+  private builtVeg: EnvironmentSettings['vegetation'] | null = null;
   practicals: PracticalLight[] = [];
   private glowMats: Array<{ m: StandardMaterial; base: number }> = [];
   private buildKey = '';
@@ -114,8 +122,11 @@ export class EnvironmentManager {
     this.envSettings = env;
     const key = `${env.presetId}|${env.seed}|${JSON.stringify(env.params)}|${env.groundColor}`;
     let rebuilt = false;
-    if (key !== this.buildKey) {
+    // sculpt / vegetation edits: immer keeps the same object while unchanged
+    if (key !== this.buildKey || (env.terrainEdit ?? null) !== this.builtEdit || (env.vegetation ?? null) !== this.builtVeg) {
       this.buildKey = key;
+      this.builtEdit = env.terrainEdit ?? null;
+      this.builtVeg = env.vegetation ?? null;
       this.rebuild(env);
       rebuilt = true;
     }
@@ -133,6 +144,9 @@ export class EnvironmentManager {
     const merger = new MeshMerger();
     const r = rng(env.seed * 9973 + 17);
     let heightFn = (_x: number, _z: number) => 0;
+    const grid = decodeGrid(env.terrainEdit);
+    this.sculptGrid = grid;
+    this.sculptable = false;
     const propRoot = new Entity('env-props');
     this.root.addChild(propRoot);
     const ctx: EnvContext = {
@@ -182,12 +196,19 @@ export class EnvironmentManager {
       setHeightFn: (fn) => {
         heightFn = fn;
       },
-      heightAt: (x, z) => heightFn(x, z)
+      heightAt: (x, z) => heightFn(x, z),
+      terrainDelta: (x, z) => sampleGrid(grid, x, z),
+      sculpted: !!grid,
+      markTerrain: () => {
+        this.sculptable = true;
+      }
     };
     preset.build(ctx);
+    for (const v of env.vegetation ?? []) placeVegetation(ctx, v);
     this.colliders.push(...merger.colliders);
     if (!merger.empty) merger.build(this.app.graphicsDevice, this.root, 'env-geometry', true);
     this.heightAt = heightFn;
+    this.baseHeightAt = this.sculptable ? (x, z) => heightFn(x, z) - sampleGrid(grid, x, z) : heightFn;
   }
 
   private applySky(env: EnvironmentSettings, q: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean }) {

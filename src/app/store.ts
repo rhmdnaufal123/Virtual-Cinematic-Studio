@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { enableMapSet, type Draft } from 'immer';
-import type { AssetMeta, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform } from '@/project/types';
+import type { AssetMeta, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform, VegetationKind } from '@/project/types';
 import { createId, newProject, newScene, uniqueName } from '@/project/defaults';
 
 enableMapSet();
@@ -44,6 +44,17 @@ export interface Overlays {
   zebras: boolean;
   stats: boolean;
   letterbox: boolean;
+}
+
+export interface TerrainBrush {
+  mode: 'raise' | 'lower' | 'flatten' | 'smooth' | 'plant' | 'erase';
+  /** metres */
+  radius: number;
+  /** raise / lower: metres per dab at the centre; flatten / smooth: blend 0–1 */
+  strength: number;
+  plant: VegetationKind;
+  /** plants per dab */
+  density: number;
 }
 
 export type SpeedPreset = 'very-slow' | 'slow' | 'normal' | 'fast' | 'very-fast' | 'custom';
@@ -91,6 +102,8 @@ export interface EditorState {
   overlays: Overlays;
   multiView: boolean;
   pip: boolean;
+  /** Active terrain / vegetation brush (Environment → Terrain & vegetation); null = normal editing. */
+  terrainBrush: TerrainBrush | null;
   /** Viewport shading (editor only; renders and exports are always lit). */
   shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
@@ -222,6 +235,7 @@ export const useEditor = create<EditorState>()(
     },
     multiView: false,
     pip: true,
+    terrainBrush: null,
     shading: 'lit',
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },

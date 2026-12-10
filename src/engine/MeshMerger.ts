@@ -124,9 +124,10 @@ export class MeshMerger {
   addRaw(mat: StandardMaterial, positions: number[], normals: number[], uvs: number[], indices: number[]) {
     const b = this.bucket(mat);
     const base = b.p.length / 3;
-    b.p.push(...positions);
-    b.n.push(...normals);
-    b.uv.push(...uvs);
+    // plain loops: spreading large terrain arrays into push() overflows the call stack
+    for (const v of positions) b.p.push(v);
+    for (const v of normals) b.n.push(v);
+    for (const v of uvs) b.uv.push(v);
     for (const i of indices) b.idx.push(base + i);
   }
 

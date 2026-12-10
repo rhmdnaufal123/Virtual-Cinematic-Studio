@@ -37,6 +37,12 @@ export interface EnvContext {
   /** Height of the ground at x,z (terrain generators override). */
   setHeightFn: (fn: (x: number, z: number) => number) => void;
   heightAt: (x: number, z: number) => number;
+  /** Sculpted offset (metres) added to natural terrain; 0 where nothing was sculpted. */
+  terrainDelta: (x: number, z: number) => number;
+  /** True when the scene has sculpt data (terrain meshes then use a finer grid). */
+  sculpted: boolean;
+  /** Called by the terrain generator: this location has sculptable ground. */
+  markTerrain: () => void;
 }
 
 export interface EnvPreset {
@@ -49,6 +55,9 @@ export interface EnvPreset {
   sky: { elevation: number; azimuth: number; clouds: 'none' | 'flat' | 'volumetric'; coverage: number; mode?: 'dynamic' | 'color'; color?: string; fog?: number; turbidity?: number };
   build: (ctx: EnvContext) => void;
 }
+
+/** Locations built on a heightfield terrain, which the terrain brush can sculpt. */
+export const SCULPTABLE_ENVIRONMENTS = new Set(['open-terrain', 'village', 'medieval-village', 'forest', 'mountain', 'desert', 'farm', 'fantasy-world']);
 
 const P = (key: string, label: string, min: number, max: number, step: number, def: number): EnvParamDef => ({ key, label, min, max, step, default: def });
 
@@ -156,6 +165,23 @@ function rock(ctx: EnvContext, x: number, z: number, s: number) {
   ctx.merger.add('sphere', m, [x, y + 0.2 * s, z], [1.2 * s, 0.7 * s, 1.0 * s], ctx.r() * 360, 1.5, ctx.r() * 20, ctx.r() * 20);
 }
 
+/** Painted vegetation (Environment → Terrain & vegetation). Uses the item's own yaw, not the RNG. */
+export function placeVegetation(ctx: EnvContext, v: { k: string; x: number; z: number; s: number; r: number }) {
+  const y = ctx.heightAt(v.x, v.z);
+  if (v.k === 'round' || v.k === 'pine' || v.k === 'palm') tree(ctx, v.x, v.z, v.s, v.k);
+  else if (v.k === 'rock') {
+    const m = ctx.kit.mat({ color: '#7b766e', map: 'rock', roughness: 0.95 });
+    ctx.merger.add('sphere', m, [v.x, y + 0.2 * v.s, v.z], [1.2 * v.s, 0.7 * v.s, 1.0 * v.s], v.r, 1.5, (v.r * 7) % 20, (v.r * 13) % 20);
+  } else if (v.k === 'bush') {
+    const m = ctx.kit.mat({ color: '#3f6a2c', roughness: 0.95 });
+    ctx.merger.add('sphere', m, [v.x, y + 0.45 * v.s, v.z], [1.3 * v.s, 0.95 * v.s, 1.2 * v.s], v.r);
+    ctx.merger.add('sphere', m, [v.x + 0.35 * v.s, y + 0.35 * v.s, v.z + 0.2 * v.s], [0.8 * v.s, 0.65 * v.s, 0.8 * v.s], v.r + 40);
+  } else {
+    const m = ctx.kit.mat({ color: '#4d7a2e', roughness: 1 });
+    ctx.merger.add('cone', m, [v.x, y + 0.15 * v.s, v.z], [0.25 * v.s, 0.35 * v.s, 0.25 * v.s], v.r);
+  }
+}
+
 function grassTufts(ctx: EnvContext, count: number, area: number, color = '#4d7a2e') {
   const m = ctx.kit.mat({ color, roughness: 1 });
   for (let i = 0; i < count; i++) {
@@ -180,9 +206,12 @@ function terrain(ctx: EnvContext, size: number, res: number, amp: number, freq: 
   };
   const height = (x: number, z: number) => {
     const d = Math.hypot(x, z);
-    const k = Math.min(1, Math.max(0, (d - flatRadius) / (flatRadius * 1.5)));
-    return Math.max(waterLevel - 0.5, noise(x, z) * amp * k * k);
+    const k = flatRadius > 0 ? Math.min(1, Math.max(0, (d - flatRadius) / (flatRadius * 1.5))) : 1;
+    return Math.max(waterLevel - 0.5, noise(x, z) * amp * k * k + ctx.terrainDelta(x, z));
   };
+  ctx.markTerrain();
+  // sculpted scenes get a finer mesh so brush detail shows (capped for performance)
+  if (ctx.sculpted) res = Math.min(Math.max(res, Math.round(size / 0.75)), 260);
   const pos: number[] = [];
   const nrm: number[] = [];
   const uv: number[] = [];
@@ -803,6 +832,10 @@ export const ENVIRONMENTS: EnvPreset[] = [
   { id: 'medieval-village', name: 'Medieval Village', category: 'special', description: 'Timber houses, well and cobbled square.', params: [P('houses', 'Houses', 4, 20, 1, 10)], sky: { ...daySky, elevation: 25 }, build: (ctx) => { ENVIRONMENTS.find((e) => e.id === 'village')!.build(ctx); ctx.merger.add('cylinder', ctx.kit.mat({ color: '#8a8478', map: 'rock' }), [0, 0.5, 0], [2, 1, 2], 0, 1); ctx.prop('treasure-chest', [3, 0, 2], 30); } },
   { id: 'historical-city', name: 'Historical City', category: 'special', description: 'Old-town street with stone facades and columns.', params: [P('len', 'Street length', 40, 160, 10, 80)], sky: { ...daySky, elevation: 30 }, build: (ctx) => { street(ctx, { len: ctx.p('len'), blocks: 8, minH: 9, maxH: 16, colors: ['#d4c3a3', '#c2ad8a', '#b69b7b', '#e0d2b6'], cars: 0, trees: false }); for (let z = -30; z <= 30; z += 10) for (const s of [-1, 1]) ctx.prop('pillar', [s * 6.6, 0.15, z], 0, '#e6dcc6'); } },
   { id: 'fantasy-world', name: 'Fantasy World', category: 'special', description: 'Alien flora, glowing crystals and floating rocks.', params: [P('crystals', 'Crystals', 0, 40, 1, 14)], sky: { elevation: 12, azimuth: 300, clouds: 'flat', coverage: 0.5, turbidity: 3 }, build: (ctx) => { terrain(ctx, 200, 70, 4, 0.03, ctx.kit.mat({ color: '#4a6a8a', map: 'grass' }), 12); for (let i = 0; i < 50; i++) tree(ctx, (ctx.r() - 0.5) * 160, (ctx.r() - 0.5) * 160, 0.6 + ctx.r(), 'round'); for (let i = 0; i < ctx.p('crystals'); i++) { const x = (ctx.r() - 0.5) * 60; const z = (ctx.r() - 0.5) * 60; ctx.prop('crystal', [x, ctx.heightAt(x, z), z], ctx.r() * 360, ['#9b6bff', '#20d4ff', '#ff4fd8'][i % 3]); } for (let i = 0; i < 8; i++) ctx.merger.add('sphere', ctx.kit.mat({ color: '#6e6a80', map: 'rock' }), [(ctx.r() - 0.5) * 80, 15 + ctx.r() * 20, (ctx.r() - 0.5) * 80], [4 + ctx.r() * 6, 2 + ctx.r() * 3, 4 + ctx.r() * 6], ctx.r() * 360, 3); } },
+  {
+    id: 'open-terrain', name: 'Open Terrain (sculptable)', category: 'exterior', description: 'Open meadow to shape yourself: sculpt hills and paint trees, bushes and rocks (Environment → Terrain & vegetation).', params: [P('hills', 'Natural hills', 0, 6, 0.25, 0.4)], sky: daySky,
+    build: (ctx) => terrain(ctx, 200, 100, ctx.p('hills'), 0.03, ctx.kit.mat({ color: '#64803c', map: 'grass', roughness: 0.95, tiling: 1 }), 15)
+  },
   { id: 'empty', name: 'Empty Grid', category: 'special', description: 'Just a ground plane.', params: [], sky: daySky, build: (ctx) => groundPlane(ctx, 200, 'concrete', '#6d6d6d', 4) }
 ];
 

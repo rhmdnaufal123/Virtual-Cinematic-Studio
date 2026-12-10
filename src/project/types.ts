@@ -233,6 +233,27 @@ export interface GiSettings {
 
 export const DEFAULT_GI: GiSettings = { enabled: true, quality: 'medium', bounces: 2, intensity: 1 };
 
+/** Sculpted height offsets over the location's own terrain (metres, Int16 millimetres in base64). */
+export interface TerrainEdit {
+  /** Side of the square edit area centred on the origin, metres. */
+  size: number;
+  /** Samples per side. */
+  res: number;
+  /** base64 of an Int16Array (res × res, row-major in z then x) of millimetre offsets. */
+  heights: string;
+}
+
+export type VegetationKind = 'round' | 'pine' | 'palm' | 'bush' | 'grass' | 'rock';
+
+/** One painted plant / rock: position on the ground plane, uniform scale, yaw in degrees. */
+export interface VegetationItem {
+  k: VegetationKind;
+  x: number;
+  z: number;
+  s: number;
+  r: number;
+}
+
 export interface EnvironmentSettings {
   presetId: string;
   seed: number;
@@ -245,6 +266,10 @@ export interface EnvironmentSettings {
   ambientVolume: number;
   /** Global illumination; missing in projects saved before it existed (→ DEFAULT_GI). */
   gi?: GiSettings;
+  /** Terrain sculpting (locations with natural terrain). */
+  terrainEdit?: TerrainEdit | null;
+  /** Painted vegetation and rocks (any location). */
+  vegetation?: VegetationItem[];
 }
 
 export type Interpolation = 'linear' | 'smooth' | 'bezier' | 'step';

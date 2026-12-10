@@ -52,6 +52,8 @@ import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
 import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { blobUrl } from '@/project/Storage';
+import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVegetation, type SculptGrid } from '@/environments/TerrainEdit';
+import type { VegetationItem } from '@/project/types';
 
 export type Backend = 'webgpu' | 'webgl2';
 
@@ -193,6 +195,11 @@ export class Engine {
   private fpsAccum = 0;
   private texCount = -1;
   private envColliders: Collider[] = [];
+  /** Terrain brush: ground point under the cursor, and the stroke in progress. */
+  private brushHit: Vec3 | null = null;
+  /** Milliseconds the last live stroke preview took (rebuilding the location), to pace the next one. */
+  private previewCost = 0;
+  private stroke: { grid: SculptGrid | null; veg: VegetationItem[] | null; target: number; last: Vec3 | null; dirty: boolean; lastPreview: number } | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1260,6 +1267,26 @@ export class Engine {
         }
       }
     }
+    // terrain brush cursor
+    const brush = s.terrainBrush;
+    if (brush && this.brushHit) {
+      const bc = brush.mode === 'erase' ? new Color(1, 0.35, 0.3) : brush.mode === 'plant' ? new Color(0.4, 1, 0.45) : new Color(0.35, 0.85, 1);
+      const ring = (rad: number, c: Color) => {
+        let prev: Vec3 | null = null;
+        for (let i = 0; i <= 48; i++) {
+          const t = (i / 48) * Math.PI * 2;
+          const x = this.brushHit!.x + Math.cos(t) * rad;
+          const z = this.brushHit!.z + Math.sin(t) * rad;
+          const pt = new Vec3(x, this.env.heightAt(x, z) + 0.05, z);
+          if (prev) line(prev, pt, c);
+          prev = pt;
+        }
+      };
+      ring(brush.radius, bc);
+      ring(brush.radius * 0.5, new Color(bc.r * 0.6, bc.g * 0.6, bc.b * 0.6));
+      const h = this.brushHit;
+      line(new Vec3(h.x, h.y + 0.02, h.z), new Vec3(h.x, h.y + Math.max(0.5, brush.radius * 0.3), h.z), bc);
+    }
     // world axes
     if (ov.axes && !this.nav.ortho) {
       line(new Vec3(0, 0.001, 0), new Vec3(1, 0.001, 0), new Color(1, 0.25, 0.25));
@@ -1279,11 +1306,18 @@ export class Engine {
     let pinchAngle = 0;
     let pinchMid = { x: 0, y: 0 };
 
+    const brushActive = () => {
+      const s = useEditor.getState();
+      return s.terrainBrush && s.viewMode !== 'camera' ? s.terrainBrush : null;
+    };
     const onDown = (e: PointerEvent) => {
       c.focus({ preventScroll: true });
       if (e.defaultPrevented) return; // gizmo handled it
       c.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, type: e.pointerType, startX: e.clientX, startY: e.clientY, moved: false, t: performance.now() });
+      if (pointers.size === 1 && e.button === 0 && !e.altKey && brushActive()) {
+        this.beginStroke(e.clientX, e.clientY);
+      } else if (this.stroke) this.cancelStroke(); // a second finger turns the gesture into navigation
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
@@ -1293,8 +1327,19 @@ export class Engine {
       if (e.button === 2 || e.button === 1) e.preventDefault();
     };
     const onMove = (e: PointerEvent) => {
+      if (brushActive()) {
+        const rect = c.getBoundingClientRect();
+        this.brushHit = this.terrainRay(e.clientX - rect.left, e.clientY - rect.top);
+      } else this.brushHit = null;
       const p = pointers.get(e.pointerId);
       if (!p) return;
+      if (this.stroke) {
+        p.x = e.clientX;
+        p.y = e.clientY;
+        p.moved = true;
+        this.continueStroke();
+        return;
+      }
       const dx = e.clientX - p.x;
       const dy = e.clientY - p.y;
       p.x = e.clientX;
@@ -1339,6 +1384,12 @@ export class Engine {
       pointers.delete(e.pointerId);
       if (pointers.size < 2) pinchDist = 0;
       if (!p) return;
+      if (this.stroke) {
+        if (e.type === 'pointercancel') this.cancelStroke();
+        else this.endStroke();
+        return;
+      }
+      if (brushActive() && p.button === 0) return; // no picking while a brush is armed
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging) {
         const rect = c.getBoundingClientRect();
         void this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
@@ -1372,6 +1423,10 @@ export class Engine {
     const onKeyUp = (e: KeyboardEvent) => this.nav.keyUp(e.code);
     const onBlur = () => this.nav.clearKeys();
     const onContext = (e: Event) => e.preventDefault();
+    const onLeave = () => {
+      if (!this.stroke) this.brushHit = null;
+    };
+    c.addEventListener('pointerleave', onLeave);
     c.addEventListener('pointerdown', onDown);
     c.addEventListener('pointermove', onMove);
     c.addEventListener('pointerup', onUp);
@@ -1382,6 +1437,7 @@ export class Engine {
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     this.disposers.push(() => {
+      c.removeEventListener('pointerleave', onLeave);
       c.removeEventListener('pointerdown', onDown);
       c.removeEventListener('pointermove', onMove);
       c.removeEventListener('pointerup', onUp);
@@ -1392,6 +1448,115 @@ export class Engine {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     });
+  }
+
+  // ─────────────────────────── terrain brush ───────────────────────────
+  /** Ground hit under a canvas CSS-pixel position, marching the view ray against the terrain. */
+  private terrainRay(x: number, y: number): Vec3 | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const { from, dir } = this.view.screenRay(x / rect.width, y / rect.height, rect.width, rect.height);
+    const h = this.env.heightAt;
+    const above = (t: number) => from.y + dir.y * t - h(from.x + dir.x * t, from.z + dir.z * t);
+    if (above(0) < 0) return null;
+    let t0 = 0;
+    let step = 0.25;
+    for (let t = step; t < 600; t += step) {
+      if (above(t) <= 0) {
+        let a = t0;
+        let b = t;
+        for (let i = 0; i < 24; i++) {
+          const m = (a + b) / 2;
+          if (above(m) > 0) a = m;
+          else b = m;
+        }
+        const px = from.x + dir.x * b;
+        const pz = from.z + dir.z * b;
+        return new Vec3(px, h(px, pz), pz);
+      }
+      t0 = t;
+      step = Math.min(2, step * 1.05);
+    }
+    return null;
+  }
+
+  private beginStroke(cx: number, cy: number) {
+    const s = useEditor.getState();
+    const b = s.terrainBrush!;
+    const env = s.scene().environment;
+    const rect = this.canvas.getBoundingClientRect();
+    const hit = this.terrainRay(cx - rect.left, cy - rect.top);
+    this.brushHit = hit;
+    if (!hit) return;
+    const sculpt = b.mode !== 'plant' && b.mode !== 'erase';
+    if (sculpt && !this.env.sculptable) {
+      s.toast('This location has no sculptable terrain. Choose "Open Terrain (sculptable)" or another landscape.', 'warning');
+      return;
+    }
+    this.stroke = {
+      grid: sculpt ? decodeGrid(env.terrainEdit) ?? emptyGrid() : null,
+      veg: sculpt ? null : [...(env.vegetation ?? [])],
+      target: hit.y,
+      last: null,
+      dirty: false,
+      lastPreview: 0
+    };
+    this.dab(hit);
+  }
+
+  private continueStroke() {
+    const st = this.stroke;
+    const b = useEditor.getState().terrainBrush;
+    if (!st || !b || !this.brushHit) return;
+    const spacing = b.radius * (st.grid ? 0.25 : 0.6);
+    if (st.last && Math.hypot(this.brushHit.x - st.last.x, this.brushHit.z - st.last.z) < spacing) return;
+    this.dab(this.brushHit);
+  }
+
+  private dab(p: Vec3) {
+    const st = this.stroke!;
+    const b = useEditor.getState().terrainBrush!;
+    if (st.grid) applyBrush(st.grid, b.mode as 'raise', p.x, p.z, b.radius, b.strength, this.env.baseHeightAt, st.target);
+    else if (b.mode === 'plant') st.veg = paintVegetation(st.veg!, b.plant, p.x, p.z, b.radius, b.density);
+    else st.veg = eraseVegetation(st.veg!, p.x, p.z, b.radius);
+    st.last = p.clone();
+    st.dirty = true;
+    // live preview, throttled: rebuilding the location costs a few milliseconds to tens of them
+    const now = performance.now();
+    if (now - st.lastPreview > Math.max(120, this.previewCost * 4)) {
+      this.previewStroke();
+      st.lastPreview = performance.now();
+      this.previewCost = st.lastPreview - now;
+    }
+  }
+
+  private previewStroke() {
+    const st = this.stroke;
+    if (!st?.dirty) return;
+    const env = useEditor.getState().scene().environment;
+    this.env.sync(st.grid ? { ...env, terrainEdit: encodeGrid(st.grid) } : { ...env, vegetation: st.veg! }, this.quality);
+    this.envColliders = this.env.colliders;
+    this.nav.groundHeight = this.env.heightAt;
+    st.dirty = false;
+  }
+
+  private endStroke() {
+    const st = this.stroke;
+    this.stroke = null;
+    if (!st || !st.last) return;
+    const s = useEditor.getState();
+    s.mutateScene(
+      (sc) => {
+        if (st.grid) sc.environment.terrainEdit = encodeGrid(st.grid);
+        else sc.environment.vegetation = st.veg!;
+      } // no key: every stroke is its own undo step
+    );
+  }
+
+  private cancelStroke() {
+    this.stroke = null;
+    this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+    this.envColliders = this.env.colliders;
+    this.nav.groundHeight = this.env.heightAt;
   }
 
   /** Pick the object under a canvas CSS-pixel position. */
