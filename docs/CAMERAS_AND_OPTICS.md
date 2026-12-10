@@ -82,6 +82,17 @@ compensation for a normal exposure. The same routine runs for every camera when 
 loads, so starter scenes come out exposed; it never changes the creative settings (aperture,
 shutter, focal length).
 
+### Monitoring aids (View → overlays, camera view only, never in renders)
+
+* **Focus peaking (approximation)** paints edges red where the picture is in focus. Real
+  monitors find edges in the already-defocused picture; here the compose pass reads the scene
+  before the depth-of-field blur, so a Sobel edge detector on luminance is masked by the scene
+  depth: only edges between the near and far limits of acceptable sharpness (the same thin-lens
+  numbers shown as *DOF 2.32 m–2.44 m*) are painted. With depth of field off everything is
+  sharp, so every edge peaks. (`FocusPeakingEffect`, GLSL + WGSL.)
+* **Zebras 95 %**: diagonal stripes where the displayed (tone-mapped, before gamma) level of any
+  channel reaches 95 % — a clipping warning. (`ZebraEffect`.)
+
 ## 3D camera bodies and rigs (`CameraRig.ts`)
 
 Each camera object shows a body proportioned from the database (sensor format and weight

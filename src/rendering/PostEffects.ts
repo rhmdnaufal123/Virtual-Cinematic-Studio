@@ -1,4 +1,4 @@
-import { CameraFrameEffect, FILTER_LINEAR, PIXELFORMAT_RGBA8, Texture, type GraphicsDevice } from 'playcanvas';
+import { CameraFrameEffect, FILTER_LINEAR, FRAMERESOURCE_DEPTH, PIXELFORMAT_RGBA8, Texture, type GraphicsDevice } from 'playcanvas';
 
 /**
  * Custom camera-frame effects that the engine does not ship, written as compose-slot shader
@@ -183,5 +183,129 @@ export class ExposureEffect extends CameraFrameEffect {
   }
   get cameraExposureScale() {
     return this.scale;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camera monitoring aids (viewfinder only, never in captures / exports)
+
+const peakingGlsl = /* glsl */ `
+  uniform vec4 peakingParams; // x threshold, y near limit (m), z far limit (m), w strength
+  uniform vec3 peakingColor;
+  float peakLuma(vec2 p) {
+    vec3 c = texture2DLod(sceneTexture, p, 0.0).rgb;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return l / (1.0 + l);
+  }
+  vec3 applyFocusPeaking(vec3 color, vec2 uv) {
+    vec2 t = sceneTextureSize.zw;
+    float tl = peakLuma(uv + vec2(-t.x, -t.y)), tc = peakLuma(uv + vec2(0.0, -t.y)), tr = peakLuma(uv + vec2(t.x, -t.y));
+    float ml = peakLuma(uv + vec2(-t.x, 0.0)), mr = peakLuma(uv + vec2(t.x, 0.0));
+    float bl = peakLuma(uv + vec2(-t.x, t.y)), bc = peakLuma(uv + vec2(0.0, t.y)), br = peakLuma(uv + vec2(t.x, t.y));
+    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
+    float edge = smoothstep(peakingParams.x, peakingParams.x * 1.6, sqrt(gx * gx + gy * gy));
+    // inside the depth of field = what the lens renders sharp
+    float d = getLinearScreenDepth(uv);
+    float near = peakingParams.y, far = peakingParams.z;
+    float inFocus = smoothstep(near * 0.97, near, d) * (1.0 - smoothstep(far, far * 1.03 + 0.01, d));
+    return mix(color, peakingColor, edge * inFocus * peakingParams.w);
+  }
+`;
+
+const peakingWgsl = /* wgsl */ `
+  uniform peakingParams: vec4f;
+  uniform peakingColor: vec3f;
+  fn peakLuma(p: vec2f) -> f32 {
+    let c = textureSampleLevel(sceneTexture, sceneTextureSampler, p, 0.0).rgb;
+    let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    return l / (1.0 + l);
+  }
+  fn applyFocusPeaking(color: vec3f, uv: vec2f) -> vec3f {
+    let t = uniform.sceneTextureSize.zw;
+    let tl = peakLuma(uv + vec2f(-t.x, -t.y));
+    let tc = peakLuma(uv + vec2f(0.0, -t.y));
+    let tr = peakLuma(uv + vec2f(t.x, -t.y));
+    let ml = peakLuma(uv + vec2f(-t.x, 0.0));
+    let mr = peakLuma(uv + vec2f(t.x, 0.0));
+    let bl = peakLuma(uv + vec2f(-t.x, t.y));
+    let bc = peakLuma(uv + vec2f(0.0, t.y));
+    let br = peakLuma(uv + vec2f(t.x, t.y));
+    let gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    let gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
+    let th = uniform.peakingParams.x;
+    let edge = smoothstep(th, th * 1.6, sqrt(gx * gx + gy * gy));
+    let d = getLinearScreenDepth(uv);
+    let near = uniform.peakingParams.y;
+    let far = uniform.peakingParams.z;
+    let inFocus = smoothstep(near * 0.97, near, d) * (1.0 - smoothstep(far, far * 1.03 + 0.01, d));
+    return mix(color, uniform.peakingColor, edge * inFocus * uniform.peakingParams.w);
+  }
+`;
+
+/**
+ * Focus peaking approximation. Real monitors highlight high-contrast edges in the (already
+ * defocused) picture. Here the scene colour is still sharp when the compose pass reads it, so the
+ * edge detector (Sobel on luminance) is masked by the thin-lens depth of field: only edges whose
+ * depth lies between the near and far limits of acceptable sharpness are painted.
+ */
+export class FocusPeakingEffect extends CameraFrameEffect {
+  on = false;
+  near = 0;
+  far = 1e6;
+  threshold = 0.1;
+  color: [number, number, number] = [1, 0.1, 0.1];
+  private params = new Float32Array(4);
+  private col = new Float32Array(3);
+  constructor(device: GraphicsDevice) {
+    super(device, 'focusPeaking', { slot: 'ldr', glsl: peakingGlsl, wgsl: peakingWgsl, requires: [FRAMERESOURCE_DEPTH] });
+  }
+  get active() {
+    return this.enabled && this.on;
+  }
+  update() {
+    this.params[0] = this.threshold;
+    this.params[1] = this.near;
+    this.params[2] = Number.isFinite(this.far) ? this.far : 1e6;
+    this.params[3] = 1;
+    this.col.set(this.color);
+    this.setUniform('peakingParams', this.params);
+    this.setUniform('peakingColor', this.col);
+  }
+}
+
+const zebraGlsl = /* glsl */ `
+  uniform vec4 zebraParams; // x threshold (display level 0..1), y stripe period px
+  vec3 applyZebras(vec3 color, vec2 uv) {
+    float level = max(color.r, max(color.g, color.b));
+    float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / zebraParams.y));
+    return level >= zebraParams.x ? mix(color, vec3(stripe), 0.85) : color;
+  }
+`;
+
+const zebraWgsl = /* wgsl */ `
+  uniform zebraParams: vec4f;
+  fn applyZebras(color: vec3f, uv: vec2f) -> vec3f {
+    let level = max(color.r, max(color.g, color.b));
+    let px = uv * uniform.sceneTextureSize.xy;
+    let stripe = step(0.5, fract((px.x + px.y) / uniform.zebraParams.y));
+    return select(color, mix(color, vec3f(stripe), 0.85), level >= uniform.zebraParams.x);
+  }
+`;
+
+/** Exposure zebras: diagonal stripes where the displayed (tone-mapped) level reaches the threshold. */
+export class ZebraEffect extends CameraFrameEffect {
+  threshold = 0;
+  private params = new Float32Array(4);
+  constructor(device: GraphicsDevice) {
+    super(device, 'zebras', { slot: 'ldr', glsl: zebraGlsl, wgsl: zebraWgsl });
+  }
+  get active() {
+    return this.enabled && this.threshold > 0;
+  }
+  update() {
+    this.params[0] = this.threshold;
+    this.params[1] = 8;
+    this.setUniform('zebraParams', this.params);
   }
 }

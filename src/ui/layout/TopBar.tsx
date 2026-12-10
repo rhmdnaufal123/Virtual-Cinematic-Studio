@@ -23,6 +23,8 @@ const OVERLAY_LABELS: Array<[keyof Overlays, string]> = [
   ['lightHelpers', 'Light helpers'],
   ['cameraPath', 'Motion paths'],
   ['focusPlane', 'Focus plane / DOF'],
+  ['focusPeaking', 'Focus peaking (camera view)'],
+  ['zebras', 'Zebras 95% (camera view)'],
   ['stats', 'Performance stats']
 ];
 

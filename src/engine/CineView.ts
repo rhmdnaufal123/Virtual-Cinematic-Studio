@@ -21,7 +21,7 @@ import {
   type Texture
 } from 'playcanvas';
 import type { CameraData, PostFxSettings } from '@/project/types';
-import { ExposureEffect, GrainEffect, LensDistortionEffect } from '@/rendering/PostEffects';
+import { ExposureEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
 import { DEFAULT_POST } from '@/rendering/Looks';
 import type { ResolvedOptics } from '@/camera/CameraOptics';
 import { hexColor } from './Kit';
@@ -86,6 +86,8 @@ export class CineView {
   readonly grain: GrainEffect;
   readonly distortion: LensDistortionEffect;
   readonly flares: LensFlareEffect;
+  readonly peaking: FocusPeakingEffect;
+  readonly zebras: ZebraEffect;
   private sunFlare: LensFlare | null = null;
   private anamorphicFlare: LensFlare | null = null;
 
@@ -121,6 +123,10 @@ export class CineView {
     this.frame.addEffect(this.distortion);
     this.frame.addEffect(this.flares);
     this.frame.addEffect(this.grain);
+    this.peaking = new FocusPeakingEffect(device);
+    this.zebras = new ZebraEffect(device);
+    this.frame.addEffect(this.zebras);
+    this.frame.addEffect(this.peaking);
     this.frame.dof.enabled = false;
     this.frame.update();
   }
@@ -182,7 +188,7 @@ export class CineView {
   }
 
   /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
-  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; lut?: Texture | null }) {
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
     const f = this.frame;
     const post = data?.post ?? DEFAULT_POST;
     const optics = data?.optics;
@@ -240,6 +246,11 @@ export class CineView {
     this.exposure.scale = editor.manualExposure;
     this.autoExposure.enabled = editor.autoExposure;
     this.flares.intensity = q.lensFlares && optics?.lensFlare && editor.dof ? 1 : 0;
+    // monitoring aids: peaking follows the lens's depth of field (everything is sharp without DOF)
+    this.peaking.on = !!editor.peaking;
+    this.peaking.near = dofOn && opt ? opt.dof.nearM : 0;
+    this.peaking.far = dofOn && opt ? opt.dof.farM : Infinity;
+    this.zebras.threshold = editor.zebras ? Math.pow(0.95, 2.2) : 0; // 95 % display level, linear
 
     f.update();
   }

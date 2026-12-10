@@ -38,6 +38,10 @@ export interface Overlays {
   lightHelpers: boolean;
   cameraPath: boolean;
   focusPlane: boolean;
+  /** Camera view only: edges inside the depth of field highlighted. */
+  focusPeaking: boolean;
+  /** Camera view only: stripes where the displayed level reaches 95 %. */
+  zebras: boolean;
   stats: boolean;
   letterbox: boolean;
 }
@@ -211,6 +215,8 @@ export const useEditor = create<EditorState>()(
       lightHelpers: true,
       cameraPath: true,
       focusPlane: false,
+      focusPeaking: false,
+      zebras: false,
       stats: false,
       letterbox: true
     },

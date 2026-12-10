@@ -918,7 +918,7 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), lut: this.lutTexture(camData.post.lutAssetId) });
+      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;
