@@ -26,6 +26,24 @@ Blender), **EXR** (decoder not in this build → convert to .hdr), **BVH** (reta
 built-in mannequins not implemented → retarget in Blender, export animated GLB), **Blend, DAE,
 3DS, ABC, MAX, C4D** (export glTF from the authoring tool).
 
+### Model preview before placing
+
+Importing a 3D model (file browser, drag onto the Assets panel, or an online download) opens
+the **Model preview** instead of dropping it straight into the scene. It renders the model on a
+private layer of the main engine (no second WebGL/WebGPU context) and lists what was actually
+loaded: dimensions in metres, triangle count, meshes, materials, textures (with the largest
+size), animation clips, file size, bounding box and the licence. Drag the picture to orbit.
+Actions:
+
+* **Import** — keep it in the project library only.
+* **Import and place** — add it in front of the camera.
+* **Replace selected** — swap the selected object: a model keeps its object and only changes
+  asset; any other object is replaced by the new model at the same position, rotation, scale and
+  parent.
+
+The preview also stores a thumbnail (shown in the asset list) and the measured statistics on
+the asset. Assets already in the library have a **Preview** button.
+
 ### Compressed assets
 
 `src/engine/Decoders.ts` configures three decoders before the PlayCanvas application is created:

@@ -10,6 +10,7 @@ import { Inspector } from '@/ui/inspector/Inspector';
 import { Timeline } from '@/ui/timeline/Timeline';
 import { Storyboard } from '@/ui/storyboard/Storyboard';
 import { Dialogs } from '@/ui/dialogs/Dialogs';
+import { ModelPreviewDialog } from '@/ui/dialogs/ModelPreview';
 import { Joysticks } from '@/ui/mobile/Joysticks';
 import { Icon } from '@/ui/components/Icon';
 import { IconButton, Select, cx } from '@/ui/components/ui';
@@ -228,6 +229,7 @@ export function App() {
       )}
       {phone && <PhoneShell />}
       <Dialogs />
+      <ModelPreviewDialog />
       <Toasts />
       <SaveCard />
     </div>

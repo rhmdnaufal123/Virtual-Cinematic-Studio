@@ -126,18 +126,42 @@ ambient (status *unsupported*).
 
 ### Quality presets (Graphics dialog)
 
-| Preset | Render scale | MSAA | SSAO | Bloom / DOF / flares | Shadows | Clouds | Sky lighting | Adaptive |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Ultra | 1.0 (TAA) | – | yes | yes | 4096 | volumetric | yes | no |
-| High | 1.0 | 4× | yes | yes | 2048 | volumetric | yes | no |
-| Medium | 1.0 | 2× | no | yes | 2048 | flat | yes | yes |
-| Low | 0.75 | – | no | no | 1024 | flat | yes | yes |
-| Mobile | 0.6 | – | no | no | 1024 | none | flat ambient | yes |
+| Preset | Render scale | MSAA | SSAO | Bloom / DOF / flares | Shadows | Clouds | Sky lighting | Anisotropy | FPS cap | Adaptive |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ultra Cinematic | 1.25 (supersampled, TAA) | – | yes | yes | 4096 | volumetric | yes | 16× | off | no |
+| Ultra | 1.0 (TAA) | – | yes | yes | 4096 | volumetric | yes | 16× | off | no |
+| High | 1.0 | 4× | yes | yes | 2048 | volumetric | yes | 8× | off | no |
+| Medium | 1.0 | 2× | no | yes | 2048 | flat | yes | 4× | off | yes |
+| Low | 0.75 | – | no | no | 1024 | flat | yes | 2× | off | yes |
+| Mobile Performance | 0.6 | – | no | no | 1024 | none | flat ambient | 1× | 30 fps | yes |
 
-Phones and small touch tablets start on **Mobile**. *Adaptive* lowers the render scale (down to
-half the preset's) when the frame rate drops below the target and raises it again when there
-is headroom. *Restore default* returns to the device's default preset. Captures and exports
-always render at the requested output resolution.
+Changing any individual setting switches the dialog to **Custom**.
+
+* **Render resolution** (25 %–125 %, with 25/50/75/100/125 % chips). Below 100 % the camera
+  frame renders into a smaller target and is upscaled. Above 100 % the canvas back buffer itself
+  is enlarged (`RESOLUTION_FIXED`, e.g. 611 CSS px → 764 px at 125 %) and the browser scales it
+  down — real supersampling, at roughly 1.56× the pixel cost.
+* **Frame-rate limit** (off / 24 / 30 / 60): the engine stops rendering automatically
+  (`app.autoRender = false`) and requests a frame only when the interval has elapsed, which
+  saves battery on iPad / phones. Off renders at the display rate.
+* **Anisotropic filtering** (1×–16×, clamped to the GPU's maximum) is applied to every
+  mipmapped texture, including ones loaded later.
+* **Recommended preset**: the dialog marks the preset suggested for this device. Phones →
+  Mobile Performance; tablets (iPad included, detected through touch points) → Medium, or High
+  with ≥ 6 GB reported memory; desktops → Ultra with ≥ 12 threads and ≥ 8 GB, otherwise High.
+  The browser only exposes coarse hints (`hardwareConcurrency`, `deviceMemory`), so this is a
+  starting point, not a benchmark. *Restore default* returns to it.
+* *Adaptive* lowers the render scale (down to half the preset's) when the frame rate drops below
+  the target and raises it again when there is headroom. Captures and exports always render at
+  the requested output resolution.
+
+### Performance overlay (Graphics → Performance overlay)
+
+Shows FPS, frame time and the active FPS cap; CPU time split into update and render; GPU frame
+time from timer queries when the device supports them (otherwise *n/a* — never an estimate);
+draw calls, primitives and mesh instances; scene objects and lights; texture memory and total
+VRAM (textures + vertex + index buffers) as tracked by the engine; the backend and the effective
+render scale.
 
 ## Known limits (stated, not hidden)
 

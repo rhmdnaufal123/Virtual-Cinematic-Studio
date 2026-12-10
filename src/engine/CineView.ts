@@ -43,16 +43,22 @@ export interface QualitySettings {
   maxPixelRatio: number;
   adaptive: boolean;
   targetFps: number;
+  /** Frame-rate cap for the editor viewport; 0 = display refresh rate. Captures ignore it. */
+  fpsLimit: number;
+  /** Anisotropic texture filtering (1 = off), clamped to what the GPU supports. */
+  anisotropy: number;
 }
 
-export type QualityPreset = 'ultra' | 'high' | 'medium' | 'low' | 'mobile' | 'custom';
+export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'mobile' | 'custom';
 
 export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<QualitySettings, 'preset'>> = {
-  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30 },
-  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30 },
-  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30 },
-  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30 },
-  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30 }
+  // render scale above 1 supersamples: the canvas is rendered larger than the screen and scaled down
+  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16 },
+  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16 },
+  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8 },
+  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4 },
+  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2 },
+  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1 }
 };
 
 const TONEMAPS: Record<PostFxSettings['toneMapping'], number> = {
@@ -182,7 +188,7 @@ export class CineView {
     const optics = data?.optics;
     const usePost = editor.post;
     f.rendering.samples = q.msaa;
-    f.rendering.renderTargetScale = q.renderScale;
+    f.rendering.renderTargetScale = Math.min(1, q.renderScale); // > 1 is done by the canvas size (Engine.resize)
     f.rendering.toneMapping = TONEMAPS[usePost ? post.toneMapping : 'aces2'];
     f.rendering.sharpness = usePost ? post.sharpen : 0;
     f.taa.enabled = q.taa;

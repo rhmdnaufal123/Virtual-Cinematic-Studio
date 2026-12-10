@@ -126,13 +126,19 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
       {overlays.stats && stats && (
         <div className="absolute bottom-2 right-2 rounded bg-black/55 px-2 py-1 font-mono text-[10px] leading-4 text-white/85">
           <div>
-            {stats.fps.toFixed(0)} fps · {stats.frameMs.toFixed(1)} ms
+            {stats.fps.toFixed(0)} fps · {stats.frameMs.toFixed(1)} ms frame{stats.fpsLimit ? ` · cap ${stats.fpsLimit}` : ''}
           </div>
           <div>
-            {stats.drawCalls} draws · {(stats.triangles / 1000).toFixed(0)}k prims
+            CPU {stats.cpuUpdateMs.toFixed(1)} update + {stats.cpuRenderMs.toFixed(1)} render ms · GPU {stats.gpuMs != null ? `${stats.gpuMs.toFixed(1)} ms` : 'n/a'}
+          </div>
+          <div>
+            {stats.drawCalls} draws · {(stats.triangles / 1000).toFixed(0)}k prims · {stats.meshes} meshes
           </div>
           <div>
             {stats.objects} objects · {stats.lights} lights
+          </div>
+          <div>
+            VRAM ~{stats.vramMB.toFixed(0)} MB (textures {stats.textureMB.toFixed(0)} MB)
           </div>
           <div>
             {stats.backend.toUpperCase()} · scale {(stats.renderScale * 100).toFixed(0)}%

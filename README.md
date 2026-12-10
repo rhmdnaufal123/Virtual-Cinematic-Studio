@@ -33,7 +33,7 @@ Production as one process: `npm run build && STATIC_DIR=dist npm run server`. Se
 | **Export** | PNG / JPEG stills, MP4 / WebM video (WebCodecs, frame-accurate offline render, timeline audio mixed in) with real-time MediaRecorder fallback, PNG sequences (ZIP), project JSON / ZIP. |
 | **Assets** | Import GLB / glTF (multi-file packed; Draco, meshopt and KTX2/Basis decoded), OBJ+MTL, STL, PLY (mesh or Gaussian splat), SOG splats, HDR, images, audio, ZIP, .cube LUTs, project JSON. Online: Poly Haven (HDRIs, textures, models), ambientCG (CC0 materials), Sketchfab (downloadable models with licence / animated / poly filters; connect your own Sketchfab account with its API token to download in-app). |
 | **Projects** | IndexedDB autosave with version history, multi-scene, undo / redo, 11 starter templates, optional cloud sync through the backend. |
-| **UI** | Desktop layout (hierarchy, viewport with view modes / overlays / gizmos / snapping, inspector, timeline), tablet overlays, phone bottom sheets with tab bar and on-screen joysticks, PIP camera preview, multi-view, composition guides, graphics presets with adaptive resolution. |
+| **UI** | Desktop layout (hierarchy, viewport with view modes / overlays / gizmos / snapping, inspector, timeline), tablet overlays, phone bottom sheets with tab bar and on-screen joysticks, PIP camera preview, multi-view, composition guides, graphics presets (Ultra Cinematic → Mobile Performance, 25–125 % render resolution with supersampling, FPS cap, anisotropy, per-device recommendation) with adaptive resolution and a CPU/GPU/VRAM performance overlay; model preview (polygons, materials, textures, size, licence) with Replace selected. |
 
 ## Honesty rules this project follows
 

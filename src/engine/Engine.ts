@@ -47,6 +47,7 @@ import { GlobalIllumination } from './gi/GlobalIllumination';
 import { DEFAULT_GI } from '@/project/types';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
+import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
 import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
@@ -64,6 +65,14 @@ export interface EngineStats {
   backend: Backend;
   renderScale: number;
   gpu: string;
+  meshes: number;
+  cpuUpdateMs: number;
+  cpuRenderMs: number;
+  /** GPU frame time from timer queries, when the device supports them. */
+  gpuMs: number | null;
+  textureMB: number;
+  vramMB: number;
+  fpsLimit: number;
 }
 
 /** Normalized gate rectangle of the active camera inside the viewport (top-left origin). */
@@ -84,14 +93,35 @@ export interface EngineEvents {
 const BACKEND_KEY = 'vcs.backend';
 const QUALITY_KEY = 'vcs.quality';
 
-export function loadQuality(isMobile: boolean): QualitySettings {
+export type DeviceClass = 'phone' | 'tablet' | 'desktop';
+
+/** Phone, tablet (iPad included: iPadOS reports a Mac with touch) or desktop. */
+export function deviceClass(): DeviceClass {
+  const touch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  if (!touch) return 'desktop';
+  return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
+}
+
+/**
+ * Recommended graphics preset: phones get Mobile Performance, tablets Medium (High with ≥ 6 GB
+ * memory where the browser reports it), desktops High, high-end desktops (≥ 12 threads, ≥ 8 GB) Ultra.
+ */
+export function recommendedPreset(): Exclude<QualitySettings['preset'], 'custom'> {
+  const cls = deviceClass();
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  if (cls === 'phone') return 'mobile';
+  if (cls === 'tablet') return mem && mem >= 6 ? 'high' : 'medium';
+  return (navigator.hardwareConcurrency ?? 4) >= 12 && (mem ?? 8) >= 8 ? 'ultra' : 'high';
+}
+
+export function loadQuality(): QualitySettings {
   try {
     const raw = localStorage.getItem(QUALITY_KEY);
     if (raw) return { ...QUALITY_PRESETS.medium, preset: 'medium', ...JSON.parse(raw) };
   } catch {
     /* ignore */
   }
-  const preset = isMobile ? 'mobile' : 'high';
+  const preset = recommendedPreset();
   return { preset, ...QUALITY_PRESETS[preset] };
 }
 
@@ -151,6 +181,8 @@ export class Engine {
   private capturing = false;
   /** Probe global illumination (engine/gi). */
   gi!: GlobalIllumination;
+  /** Off-screen model previews for the import previewer and asset thumbnails. */
+  preview!: AssetPreview;
   private giForce = false;
   private giObjects: unknown = null;
   private giEnvKey = '';
@@ -158,14 +190,15 @@ export class Engine {
   private frameEndCallbacks: Array<() => void> = [];
   currentOptics: ResolvedOptics | null = null;
   private renderCameraId: string | null = null;
+  private fpsAccum = 0;
+  private texCount = -1;
   private envColliders: Collider[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
     private events: EngineEvents = {}
   ) {
-    const isMobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
-    this.quality = loadQuality(isMobile);
+    this.quality = loadQuality();
   }
 
   // ─────────────────────────── bootstrap ───────────────────────────
@@ -208,6 +241,8 @@ export class Engine {
     // camera bodies: opaque layer right after World, excluded from the PIP camera
     this.bodyLayer = new Layer({ name: 'CameraBodies' });
     layers.insert(this.bodyLayer, layers.getOpaqueIndex(world) + 1);
+
+    this.preview = new AssetPreview(app, () => this.waitFrameEnd());
 
     // global illumination: installs its shader chunks before any material compiles
     this.gi = new GlobalIllumination(app, world, () => this.giFocus());
@@ -394,8 +429,40 @@ export class Engine {
     const h = Math.max(1, parent.clientHeight);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
+    // render scale above 100 % supersamples: a fixed drawing buffer larger than the canvas on
+    // screen, scaled down by the browser (the engine's auto resolution cannot exceed the device
+    // pixel ratio); otherwise the engine sizes the buffer from the CSS size and pixel ratio
+    const ss = Math.min(2, this.quality.renderScale);
+    if (ss > 1.001) {
+      const max = this.device.maxTextureSize || 8192;
+      const ratio = Math.min(this.device.maxPixelRatio, window.devicePixelRatio || 1) * ss;
+      this.app.setCanvasResolution(RESOLUTION_FIXED, Math.min(max, Math.round(w * ratio)), Math.min(max, Math.round(h * ratio)));
+    } else this.app.setCanvasResolution(RESOLUTION_AUTO);
     this.app.resizeCanvas(w, h);
     this.lastGate = '';
+  }
+
+  /** Editor frame-rate cap: skip rendering until the frame interval has passed (captures always render). */
+  private limitFrameRate(dt: number) {
+    const limit = this.quality.fpsLimit;
+    if (!limit || this.capturing) {
+      this.app.autoRender = true;
+      return;
+    }
+    this.app.autoRender = false;
+    this.fpsAccum += dt;
+    if (this.fpsAccum >= 1 / limit - 0.004) {
+      this.fpsAccum = Math.min(this.fpsAccum - 1 / limit, 1 / limit);
+      this.app.renderNextFrame = true;
+    }
+  }
+
+  /** Anisotropic filtering for every mip-mapped texture (imported and generated alike). */
+  private applyAnisotropy() {
+    const want = Math.max(1, Math.min(this.quality.anisotropy || 1, this.device.maxAnisotropy || 1));
+    for (const t of (this.device as unknown as { textures: Iterable<{ mipmaps: boolean; anisotropy: number; volume?: boolean }> }).textures) {
+      if (t.mipmaps && !t.volume && t.anisotropy !== want) t.anisotropy = want;
+    }
   }
 
   destroy() {
@@ -405,6 +472,7 @@ export class Engine {
     for (const v of this.views.values()) v.destroy();
     this.views.clear();
     this.gi?.destroy();
+    this.preview?.destroy();
     this.app?.destroy();
   }
 
@@ -763,11 +831,21 @@ export class Engine {
     this.drawHelpers(s, scene);
     this.env.followViewer(this.view.entity.getPosition());
 
+    this.limitFrameRate(dt);
+    // new textures (imports, environment maps) pick up the anisotropy setting right away
+    const texCount = (this.device as unknown as { textures: { size: number } }).textures.size;
+    if (texCount !== this.texCount) {
+      this.texCount = texCount;
+      this.applyAnisotropy();
+    }
+
     // stats + adaptive quality
     this.statsTimer += dt;
     if (this.statsTimer > 0.5) {
       this.statsTimer = 0;
       const st = this.app.stats;
+      const prof = (this.device as unknown as { gpuProfiler?: { enabled: boolean } }).gpuProfiler;
+      if (prof) prof.enabled = !!s.overlays.stats;
       this.events.onStats?.({
         fps: st.frame.fps,
         frameMs: st.frame.ms,
@@ -777,7 +855,14 @@ export class Engine {
         lights: [...this.views.values()].filter((v) => v instanceof LightView).length + this.env.practicals.length,
         backend: this.backend,
         renderScale: this.quality.renderScale * this.adaptiveScale,
-        gpu: (this.device as unknown as { unmaskedRenderer?: string }).unmaskedRenderer ?? ''
+        gpu: (this.device as unknown as { unmaskedRenderer?: string }).unmaskedRenderer ?? '',
+        meshes: this.app.root.findComponents('render').reduce((n, rc) => n + ((rc as unknown as { meshInstances: unknown[] }).meshInstances?.length ?? 0), 0),
+        cpuUpdateMs: st.frame.updateTime ?? 0,
+        cpuRenderMs: st.frame.renderTime ?? 0,
+        gpuMs: st.gpuFrameTime ?? null,
+        textureMB: (st.vram?.tex ?? 0) / 1048576,
+        vramMB: ((st.vram?.tex ?? 0) + (st.vram?.vb ?? 0) + (st.vram?.ib ?? 0)) / 1048576,
+        fpsLimit: this.quality.fpsLimit
       });
       if (this.quality.adaptive && !this.capturing) this.adapt(st.frame.fps);
     }
@@ -1421,6 +1506,7 @@ export class Engine {
     this.device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, q.maxPixelRatio);
     this.adaptiveScale = 1;
     this.resize();
+    this.applyAnisotropy();
     const scene = useEditor.getState().scene();
     this.env.sync({ ...scene.environment }, q);
   }
@@ -1476,7 +1562,7 @@ export class Engine {
       this.capturing = false;
       this.capturingHideHelpers = false;
       this.renderCameraId = null;
-      this.app.setCanvasResolution(RESOLUTION_AUTO);
+      this.app.setCanvasResolution(RESOLUTION_AUTO); // resize() below re-applies supersampling
       useEditor.getState().setViewMode(prevMode);
       useEditor.getState().setFrame(prevFrame);
       useEditor.getState().select(prevSel);

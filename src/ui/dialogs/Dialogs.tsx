@@ -7,7 +7,7 @@ import { PROJECT_TEMPLATES } from '@/project/Templates';
 import { Storage, type ProjectSummary, type VersionEntry } from '@/project/Storage';
 import { exportProjectJson, exportProjectZip, importProjectFile, openProject, saveProject, validateProject } from '@/project/ProjectIO';
 import { QUALITY_PRESETS, type QualityPreset, type QualitySettings } from '@/engine/CineView';
-import { preferredBackend, setPreferredBackend } from '@/engine/Engine';
+import { preferredBackend, recommendedPreset, setPreferredBackend } from '@/engine/Engine';
 import { RESOLUTION_PRESETS, renderImageSequence, renderStill, renderVideo, sizeForCamera, videoSupport } from '@/export/Exporters';
 import { Button, Modal, NumberField, Select, Slider, Tabs, Toggle, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -104,7 +104,7 @@ export function TemplatesDialog() {
   );
 }
 
-const QUALITY_LABELS: Record<Exclude<QualityPreset, 'custom'>, string> = { ultra: 'Ultra', high: 'High', medium: 'Medium', low: 'Low', mobile: 'Mobile' };
+const QUALITY_LABELS: Record<Exclude<QualityPreset, 'custom'>, string> = { cinematic: 'Ultra Cinematic', ultra: 'Ultra', high: 'High', medium: 'Medium', low: 'Low', mobile: 'Mobile Performance' };
 
 export function GraphicsDialog() {
   const e = engine();
@@ -117,7 +117,7 @@ export function GraphicsDialog() {
     e.setQuality(nq);
   };
   const preset = (p: Exclude<QualityPreset, 'custom'>) => apply({ preset: p, ...QUALITY_PRESETS[p] }, false);
-  const defaultPreset = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900 ? 'mobile' : 'high';
+  const defaultPreset = recommendedPreset();
   return (
     <Modal
       title="Graphics settings"
@@ -132,18 +132,36 @@ export function GraphicsDialog() {
       }
     >
       <div className="space-y-3 text-[12px]">
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
           {(Object.keys(QUALITY_LABELS) as Array<Exclude<QualityPreset, 'custom'>>).map((p) => (
-            <button key={p} type="button" onClick={() => preset(p)} className={cx('rounded-md px-2 py-1.5 font-medium', q.preset === p ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
+            <button key={p} type="button" onClick={() => preset(p)} className={cx('rounded-md px-2 py-1.5 font-medium leading-tight', q.preset === p ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700', p === defaultPreset && q.preset !== p && 'ring-1 ring-accent/50')} title={p === defaultPreset ? 'Recommended for this device' : undefined}>
               {QUALITY_LABELS[p]}
             </button>
           ))}
+          <span className={cx('flex items-center justify-center rounded-md px-2 py-1.5 font-medium', q.preset === 'custom' ? 'bg-accent text-ink-950' : 'bg-ink-900 text-ink-500')} title="Any change below switches to Custom">
+            Custom
+          </span>
         </div>
-        {q.preset === 'custom' && <div className="text-[11px] text-ink-400">Custom settings</div>}
+        <div className="text-[11px] text-ink-400">Recommended for this device: {QUALITY_LABELS[defaultPreset]}</div>
         <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
           <label className="block">
-            Render scale
-            <Slider value={q.renderScale} min={0.4} max={1.5} step={0.05} onChange={(v) => apply({ renderScale: v })} />
+            Render resolution ({Math.round(q.renderScale * 100)} %)
+            <Slider value={q.renderScale} min={0.25} max={1.5} step={0.05} onChange={(v) => apply({ renderScale: v })} />
+            <span className="mt-1 flex gap-1">
+              {[0.25, 0.5, 0.75, 1, 1.25].map((v) => (
+                <button key={v} type="button" onClick={() => apply({ renderScale: v })} className={cx('flex-1 rounded px-1 py-0.5 text-[10px]', Math.abs(q.renderScale - v) < 0.01 ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
+                  {v * 100}%
+                </button>
+              ))}
+            </span>
+          </label>
+          <label className="block">
+            Frame-rate limit
+            <Select value={q.fpsLimit ?? 0} onChange={(v) => apply({ fpsLimit: Number(v) })} options={[0, 24, 30, 60].map((n) => ({ value: n, label: n ? `${n} fps` : 'Off (display rate)' }))} />
+          </label>
+          <label className="block">
+            Anisotropic filtering
+            <Select value={q.anisotropy ?? 1} onChange={(v) => apply({ anisotropy: Number(v) })} options={[1, 2, 4, 8, 16].map((n) => ({ value: n, label: n === 1 ? 'Off' : `${n}×` }))} />
           </label>
           <label className="block">
             Max pixel ratio

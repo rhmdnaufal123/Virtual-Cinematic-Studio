@@ -9,6 +9,7 @@ import { Badge, Button, Chips, cx, Empty, SearchField, Select } from '../compone
 import { Icon } from '../components/Icon';
 import { LicenseInfo } from '../inspector/Inspector';
 import { SketchfabConnect } from './SketchfabConnect';
+import { usePreviewQueue } from '../dialogs/ModelPreview';
 
 const TYPE_ICON: Record<AssetType, string> = { model: 'box', texture: 'image', hdri: 'sun', audio: 'audio', splat: 'sparkles', lut: 'film', animation: 'play', scene: 'folder' };
 
@@ -19,8 +20,11 @@ export function useImport() {
     if (!files.length) return;
     setBusy(true);
     try {
-      const r = await importFiles(files);
+      const r = await importFiles(files, { previewModels: true });
       setResults(r);
+      // models wait in the previewer: Import / Import and place / Replace selected / Cancel
+      const models = r.filter((x) => x.ok && x.assetId && useEditor.getState().project.assets.find((a) => a.id === x.assetId)?.type === 'model');
+      if (models.length) usePreviewQueue.getState().push(models.map((x) => ({ assetId: x.assetId!, scale: x.scale, fresh: true })));
       const ok = r.filter((x) => x.ok).length;
       useEditor.getState().toast(`Imported ${ok}/${r.length} file(s)`, ok === r.length ? 'success' : ok ? 'warning' : 'error');
     } catch (e) {
@@ -120,6 +124,11 @@ export function AssetsPanel() {
               <button type="button" title="Favourite" className={a.favorite ? 'text-accent' : 'text-ink-500 hover:text-ink-200'} onClick={() => useEditor.getState().updateAsset(a.id, (x) => void (x.favorite = !x.favorite))}>
                 ★
               </button>
+              {a.type === 'model' && (
+                <Button size="sm" variant="ghost" onClick={() => usePreviewQueue.getState().push([{ assetId: a.id, fresh: false }])} title="3D preview, dimensions and statistics">
+                  Preview
+                </Button>
+              )}
               {(a.type === 'model' || a.type === 'splat' || a.type === 'hdri' || a.type === 'audio') && (
                 <Button size="sm" onClick={() => placeAsset(a)} title={a.type === 'hdri' ? 'Use as environment' : a.type === 'audio' ? 'Add to timeline at playhead' : 'Place in scene'}>
                   {a.type === 'hdri' ? 'Use' : a.type === 'audio' ? 'Add' : 'Place'}
