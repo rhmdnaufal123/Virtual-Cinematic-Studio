@@ -2,7 +2,11 @@ import {
   Asset,
   BoundingBox,
   Color,
+  CULLFACE_NONE,
   Entity,
+  Mesh,
+  MeshInstance,
+  PRIMITIVE_TRIANGLES,
   LIGHTFALLOFF_INVERSESQUARED,
   LIGHTFALLOFF_LINEAR,
   SHADOW_PCF3_32F,
@@ -11,7 +15,6 @@ import {
   Vec3,
   type AppBase,
   type RenderComponent,
-  type MeshInstance,
   type Texture
 } from 'playcanvas';
 import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData, PropData, SceneObject, SplatData, Transform } from '@/project/types';
@@ -21,9 +24,12 @@ import { Mannequin } from '@/characters/Mannequin';
 import { AnimationStateMachine, gaitPose } from '@/characters/CharacterAnimator';
 import { ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
 import { buildFixture, buildLightStand } from '@/lighting/LightRig';
+import { getFixture } from '@/lighting/Fixtures';
+import { fxAnimated, fxSpatial, sampleFx, srgbToLinear } from '@/lighting/LedFx';
+import { ledPath, lightStations, pathAt, stripGeometry, type StripGeometry } from '@/lighting/LedStrip';
 import { buildCameraBody, buildRig, poseCraneRig } from '@/camera/CameraRig';
 import { cranePivot, rigState, settleArm, trackAxis, type RigState } from '@/camera/RigConstraints';
-import { candelaToIntensity, kelvinToRgb, luxToIntensity } from '@/camera/Optics';
+import { LUX_PER_UNIT, candelaToIntensity, kelvinToRgb, luxToIntensity } from '@/camera/Optics';
 
 export interface ViewContext {
   app: AppBase;
@@ -230,20 +236,49 @@ export class PropView extends ObjectView {
 
 // ───────────────────── light ─────────────────────
 export class LightView extends ObjectView {
+  /** Primary light component (station 0 of a strip; the only one for compact fixtures). */
   readonly emitter: Entity;
+  /** Further light components spread along a strip (no shadows). */
+  private extras: Entity[] = [];
+  /** Strip positions (u) of the emitters, primary first. */
+  private stations: number[] = [0.5];
   private fixture: Entity | null = null;
   private stand: Entity | null = null;
   private standHeight = -1;
   private fixtureKey = '';
+  /** This light's own emissive material for the fixture's glowing face (animated). */
+  private glow: StandardMaterial;
+  private strip: { entity: Entity; mesh: Mesh; geom: StripGeometry; colors: Uint8ClampedArray; mat: StandardMaterial } | null = null;
+  private stripKey = '';
+  /** Real lights the engine's LED light budget allows this light (≤ led.lights). */
+  lightBudget = Number.POSITIVE_INFINITY;
   /** Animated overrides from the timeline. */
   animOutput: number | null = null;
   animKelvin: number | null = null;
+  /** Effect clock (s) and music level of the current frame. */
+  private fxTime = 0;
+  private music = 0;
+  /** Level of the effect at the centre in the last update (readouts, tests). */
+  fxLevel = 1;
+  /** Exposure of the main view: caps the glow so lit faces keep their colour (see glowLimit). */
+  private displayExposure = 1;
   constructor(ctx: ViewContext, obj: SceneObject) {
     super(ctx, obj);
-    this.emitter = new Entity('emitter');
-    this.emitter.setLocalEulerAngles(90, 0, 0); // light −Y → object −Z
-    this.emitter.addComponent('light', { type: 'spot', castShadows: true, shadowType: SHADOW_PCF3_32F, falloffMode: LIGHTFALLOFF_INVERSESQUARED });
-    this.root.addChild(this.emitter);
+    this.emitter = this.makeEmitter('emitter', true);
+    this.glow = new StandardMaterial();
+    this.glow.name = 'light-glow';
+    this.glow.useMetalness = true;
+    this.glow.diffuse = new Color(1, 1, 1);
+    this.glow.gloss = 0.7;
+    this.glow.emissive = new Color(1, 1, 1);
+    this.glow.update();
+  }
+  private makeEmitter(name: string, shadows: boolean) {
+    const e = new Entity(name);
+    e.setLocalEulerAngles(90, 0, 0); // light −Y → object −Z
+    e.addComponent('light', { type: 'spot', castShadows: shadows, shadowType: SHADOW_PCF3_32F, falloffMode: LIGHTFALLOFF_INVERSESQUARED });
+    this.root.addChild(e);
+    return e;
   }
   get data() {
     return this.obj.data as LightData;
@@ -255,10 +290,18 @@ export class LightView extends ObjectView {
     }
     return hexColor(d.color);
   }
-  protected updateData() {
-    this.applyLight();
+  /** Real light components in use. */
+  get lightCount() {
+    return 1 + this.extras.length;
+  }
+  /** Real lights this light asks for (strips: its `lights` setting). */
+  get lightsWanted() {
     const d = this.data;
-    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.useKelvin ? d.kelvin : d.color}|${Math.round(d.dimmer * 10)}`;
+    return d.led && d.type !== 'directional' ? Math.max(1, Math.min(8, Math.round(d.led.lights))) : 1;
+  }
+  protected updateData() {
+    const d = this.data;
+    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.led ? JSON.stringify(d.led) : ''}`;
     if (key !== this.fixtureKey) {
       this.fixtureKey = key;
       this.fixture?.destroy();
@@ -266,12 +309,104 @@ export class LightView extends ObjectView {
       this.fixture = null;
       this.stand = null;
       if (d.showFixture) {
-        const c = this.colorOf(d);
-        const hex = `#${[c.r, c.g, c.b].map((v) => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('')}`;
-        this.fixture = buildFixture(this.ctx.kit, this.root, d, hex);
+        this.fixture = buildFixture(this.ctx.kit, this.root, d, this.glow);
         this.standHeight = -1; // (re)built by updateStand with the ground under the light
       }
     }
+    this.syncStrip();
+    this.syncEmitters();
+    this.applyLight();
+  }
+  /** Swept strip mesh with one vertex-colour range per addressable pixel. */
+  private syncStrip() {
+    const d = this.data;
+    const key = d.led && d.showFixture ? JSON.stringify(d.led) : '';
+    if (key === this.stripKey) return;
+    this.stripKey = key;
+    if (this.strip) {
+      this.strip.entity.destroy();
+      this.strip.mat.destroy();
+      this.strip = null;
+    }
+    if (!d.led || !d.showFixture) return;
+    const geom = stripGeometry(d.led);
+    const device = this.ctx.kit.device;
+    const mesh = new Mesh(device);
+    mesh.clear(true, false);
+    const n = geom.positions.length / 3;
+    const colors = new Uint8ClampedArray(n * 4).fill(255);
+    mesh.setPositions(geom.positions);
+    mesh.setNormals(geom.normals);
+    mesh.setColors32(colors);
+    mesh.setIndices(geom.indices);
+    mesh.update(PRIMITIVE_TRIANGLES);
+    const mat = new StandardMaterial();
+    mat.name = 'led-strip';
+    mat.useMetalness = true;
+    const diffuser = d.led.profile === 'neon' || d.led.profile === 'tube' || d.led.profile === 'bar';
+    mat.diffuse = diffuser ? new Color(0.85, 0.85, 0.85) : new Color(0.12, 0.12, 0.12);
+    mat.gloss = diffuser ? 0.35 : 0.6;
+    mat.emissive = new Color(1, 1, 1);
+    mat.emissiveVertexColor = true;
+    mat.cull = CULLFACE_NONE;
+    mat.update();
+    const entity = new Entity('led-strip');
+    entity.addComponent('render', { meshInstances: [new MeshInstance(mesh, mat)], castShadows: false, receiveShadows: false });
+    this.root.addChild(entity);
+    this.strip = { entity, mesh, geom, colors, mat };
+  }
+  /** Primary + extra light components at their stations along the strip. */
+  private syncEmitters() {
+    const d = this.data;
+    const count = d.led && d.type !== 'directional' ? Math.max(1, Math.min(this.lightsWanted, Math.floor(this.lightBudget))) : 1;
+    const stations = d.led ? lightStations(count) : [0.5];
+    const path = d.led ? ledPath(d.led) : null;
+    while (this.extras.length > count - 1) this.extras.pop()!.destroy();
+    while (this.extras.length < count - 1) this.extras.push(this.makeEmitter(`emitter-${this.extras.length + 1}`, false));
+    this.stations = stations;
+    const all = [this.emitter, ...this.extras];
+    all.forEach((e, i) => {
+      if (!path) return void e.setLocalPosition(0, 0, 0);
+      const p = pathAt(path, stations[i]).pos;
+      e.setLocalPosition(p[0], p[1], -0.02);
+    });
+  }
+  /**
+   * The main view's current exposure (engine scale). Emissive faces are capped to a few stops
+   * over it: physically an LED or neon surface is thousands of times brighter than a night
+   * room, and the tone mapper turns it white; real sensors clip per channel and keep the hue.
+   */
+  setDisplayExposure(e: number) {
+    if (!(e > 0) || Math.abs(Math.log2(e / this.displayExposure)) < 0.1) return;
+    this.displayExposure = e;
+    this.applyOutput();
+  }
+  /** Surface luminance of the emitter in engine units (cd ÷ emitting area), and the display cap. */
+  private glowLevel(d: LightData): number {
+    const area = d.led ? Math.max(1e-4, ledPath(d.led).length * d.led.width) : Math.max(1e-3, d.sizeM * d.sizeM * 0.5);
+    const nits = ((this.animOutput ?? d.output) * d.dimmer) / area;
+    const physical = (nits * Math.PI) / LUX_PER_UNIT;
+    return Math.min(physical, GLOW_DISPLAY_MAX / this.displayExposure);
+  }
+  /** Called by the engine when the LED light budget share changes. */
+  setLightBudget(n: number) {
+    if (n === this.lightBudget) return;
+    this.lightBudget = n;
+    if (this.data.led) {
+      this.syncEmitters();
+      this.applyLight();
+    }
+  }
+  /**
+   * Advances animated effects (called every frame by the engine). `t` is the effect clock in
+   * seconds, `music` the soundtrack level 0..1.
+   */
+  tickFx(t: number, music: number) {
+    const fx = this.data.fx;
+    if (!fxAnimated(fx) && !(fx?.mode === 'music')) return;
+    this.fxTime = t;
+    this.music = music;
+    this.applyOutput();
   }
   /**
    * Keeps the light stand upright under the lamp whatever the lamp's aim, reaching down to the
@@ -279,7 +414,7 @@ export class LightView extends ObjectView {
    */
   updateStand(groundBelow: (x: number, y: number, z: number) => number) {
     const d = this.data;
-    const want = d.showFixture && d.type !== 'directional' && this.obj.parentId === null && this.root.enabled;
+    const want = d.showFixture && d.type !== 'directional' && getFixture(d.fixtureId).stand && this.obj.parentId === null && this.root.enabled;
     if (!want) {
       if (this.stand) {
         this.stand.destroy();
@@ -303,49 +438,109 @@ export class LightView extends ObjectView {
   }
   applyLight() {
     const d = this.data;
-    const l = this.emitter.light!;
     const type = d.type === 'area' ? 'spot' : d.type === 'point' ? 'omni' : d.type;
-    if (l.type !== type) l.type = type;
-    const out = (this.animOutput ?? d.output) * d.dimmer;
-    l.intensity = d.type === 'directional' ? luxToIntensity(out) : candelaToIntensity(out);
-    l.color = this.colorOf(d, this.animKelvin ?? d.kelvin);
-    l.range = d.range;
-    l.falloffMode = d.falloff === 'linear' ? LIGHTFALLOFF_LINEAR : LIGHTFALLOFF_INVERSESQUARED;
-    l.innerConeAngle = Math.min(d.innerCone, d.outerCone - 0.5) / 2;
-    l.outerConeAngle = d.outerCone / 2;
-    l.castShadows = d.castShadows;
-    l.shadowResolution = d.shadowResolution;
-    l.shadowBias = d.shadowBias;
-    l.normalOffsetBias = 0.04;
     const soft = d.softness > 0.55 && d.type !== 'directional';
-    l.shadowType = soft ? SHADOW_PCSS_32F : SHADOW_PCF3_32F;
-    if (soft) l.penumbraSize = 2 + d.sizeM * d.softness * 20;
-    if (d.type === 'directional') {
-      l.shadowDistance = 60;
-      l.numCascades = 2;
+    [this.emitter, ...this.extras].forEach((e, i) => {
+      const l = e.light!;
+      if (l.type !== type) l.type = type;
+      l.range = d.range;
+      l.falloffMode = d.falloff === 'linear' ? LIGHTFALLOFF_LINEAR : LIGHTFALLOFF_INVERSESQUARED;
+      l.innerConeAngle = Math.min(d.innerCone, d.outerCone - 0.5) / 2;
+      l.outerConeAngle = d.outerCone / 2;
+      // only the primary emitter of a strip casts shadows (one shadow map per strip)
+      l.castShadows = d.castShadows && i === 0;
+      if (i > 0) return;
+      l.shadowResolution = d.shadowResolution;
+      l.shadowBias = d.shadowBias;
+      l.normalOffsetBias = 0.04;
+      l.shadowType = soft ? SHADOW_PCSS_32F : SHADOW_PCF3_32F;
+      if (soft) l.penumbraSize = 2 + d.sizeM * d.softness * 20;
+      if (d.type === 'directional') {
+        l.shadowDistance = 60;
+        l.numCascades = 2;
+      }
+    });
+    this.applyOutput();
+  }
+  /** Colour and intensity of every emitter, the fixture glow and the strip pixels (with effects). */
+  private applyOutput() {
+    const d = this.data;
+    const c = this.colorOf(d, this.animKelvin ?? d.kelvin);
+    const base: [number, number, number] = [c.r, c.g, c.b];
+    const out = (this.animOutput ?? d.output) * d.dimmer;
+    const all = [this.emitter, ...this.extras];
+    const share = out / all.length;
+    const fx = d.fx;
+    all.forEach((e, i) => {
+      const smp = sampleFx(fx, base, this.fxTime, this.stations[i] ?? 0.5, this.music);
+      const l = e.light!;
+      tmpLightColor.set(smp.rgb[0], smp.rgb[1], smp.rgb[2]);
+      l.color = tmpLightColor;
+      const v = share * smp.level;
+      l.intensity = d.type === 'directional' ? luxToIntensity(v) : candelaToIntensity(v);
+    });
+    const mid = sampleFx(fx, base, this.fxTime, 0.5, this.music);
+    this.fxLevel = mid.level;
+    // fixture face: keep the colour non-black so the shader variant never changes
+    this.glow.emissive = tmpLightColor.set(Math.max(1 / 255, mid.rgb[0]), Math.max(1 / 255, mid.rgb[1]), Math.max(1 / 255, mid.rgb[2]));
+    this.glow.emissiveIntensity = this.glowLevel(d) * mid.level;
+    this.glow.update();
+    const st = this.strip;
+    if (st) {
+      const spatial = fxSpatial(fx) && (d.led?.pixels ?? 1) > 1;
+      st.geom.pixelRanges.forEach(([first, count], px) => {
+        const smp = spatial ? sampleFx(fx, base, this.fxTime, st.geom.pixelU[px], this.music) : mid;
+        const r = srgbToLinear(smp.rgb[0]) * smp.level * 255;
+        const g = srgbToLinear(smp.rgb[1]) * smp.level * 255;
+        const b = srgbToLinear(smp.rgb[2]) * smp.level * 255;
+        for (let v = first; v < first + count; v++) {
+          st.colors[v * 4] = r;
+          st.colors[v * 4 + 1] = g;
+          st.colors[v * 4 + 2] = b;
+        }
+      });
+      st.mesh.setColors32(st.colors);
+      st.mesh.update(PRIMITIVE_TRIANGLES, false);
+      st.mat.emissiveIntensity = this.glowLevel(d);
+      st.mat.update();
     }
   }
-  /** Incident illuminance (lux) at a point from this light (meter). */
+  /** Incident illuminance (lux) at a point from this light (meter), summed over its emitters. */
   illuminanceAt(p: Vec3): number {
     const d = this.data;
     if (!this.root.enabled) return 0;
-    const pos = this.emitter.getPosition();
-    const dir = this.emitter.up.clone().mulScalar(-1);
-    if (d.type === 'directional') return (this.animOutput ?? d.output) * d.dimmer;
-    const to = new Vec3().sub2(p, pos);
-    const dist = Math.max(0.1, to.length());
-    to.mulScalar(1 / dist);
-    let cone = 1;
-    if (d.type !== 'point') {
-      const ang = (Math.acos(Math.max(-1, Math.min(1, to.dot(dir)))) * 180) / Math.PI;
-      const inner = d.innerCone / 2;
-      const outer = d.outerCone / 2;
-      cone = ang <= inner ? 1 : ang >= outer ? 0 : 1 - (ang - inner) / (outer - inner);
+    const total = (this.animOutput ?? d.output) * d.dimmer * this.fxLevel;
+    if (d.type === 'directional') return total;
+    const all = [this.emitter, ...this.extras];
+    let lux = 0;
+    for (const e of all) {
+      const pos = e.getPosition();
+      const dir = e.up.clone().mulScalar(-1);
+      const to = new Vec3().sub2(p, pos);
+      const dist = Math.max(0.1, to.length());
+      to.mulScalar(1 / dist);
+      let cone = 1;
+      if (d.type !== 'point') {
+        const ang = (Math.acos(Math.max(-1, Math.min(1, to.dot(dir)))) * 180) / Math.PI;
+        const inner = d.innerCone / 2;
+        const outer = d.outerCone / 2;
+        cone = ang <= inner ? 1 : ang >= outer ? 0 : 1 - (ang - inner) / (outer - inner);
+      }
+      const range = d.range > 0 ? Math.max(0, 1 - Math.pow(dist / d.range, 4)) ** 2 : 1;
+      lux += ((total / all.length) / (dist * dist)) * cone * range;
     }
-    const range = d.range > 0 ? Math.max(0, 1 - Math.pow(dist / d.range, 4)) ** 2 : 1;
-    return (((this.animOutput ?? d.output) * d.dimmer) / (dist * dist)) * cone * range;
+    return lux;
+  }
+  destroy() {
+    super.destroy();
+    this.glow.destroy();
+    this.strip?.mat.destroy();
   }
 }
+
+const tmpLightColor = new Color();
+/** Brightest a glowing fixture face is shown, in display units after exposure (≈ +2 stops over white). */
+const GLOW_DISPLAY_MAX = 4;
 
 // ───────────────────── camera ─────────────────────
 export class CameraView extends ObjectView {

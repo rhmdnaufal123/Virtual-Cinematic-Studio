@@ -14,9 +14,10 @@ import { RIG_LABELS } from '@/camera/CameraRig';
 import { RIG_SPECS, rigState } from '@/camera/RigConstraints';
 import { LOOK_PRESETS, applyLook, DEFAULT_POST } from '@/rendering/Looks';
 import { ANIMATION_CLIPS, CHARACTER_PRESETS, JOINTS, JOINT_LABELS, getCharacterPreset } from '@/characters/CharacterLibrary';
-import { FIXTURES, getFixture } from '@/lighting/Fixtures';
+import { FIXTURES, FIXTURE_CATEGORIES, getFixture } from '@/lighting/Fixtures';
+import { LedColourControls, LedEffectSection, LedStripSection } from './LedSection';
 import { characterData } from '@/project/Builders';
-import { SKIN_TONES } from '@/project/defaults';
+import { SKIN_TONES, defaultLightData } from '@/project/defaults';
 import { applyBody, applyLens, focusOnObject, keyProperty, keySelection, lookThrough } from '@/app/actions';
 import { Badge, Button, ColorField, Empty, KeyButton, NumberField, Row, Section, Select, Slider, TextField, Toggle, Vec3Field, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -520,18 +521,30 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
             value={d.fixtureId}
             onChange={(v) => {
               const nf = getFixture(v);
+              const def = defaultLightData(v);
               set((x) => {
                 x.fixtureId = v;
                 x.type = nf.lightType;
                 x.output = nf.classOutputCd;
-                x.outerCone = nf.beamAngle;
-                x.innerCone = nf.innerAngle;
+                x.outerCone = def.outerCone;
+                x.innerCone = def.innerCone;
                 x.kelvin = nf.defaultKelvin;
                 x.sizeM = nf.sizeM;
                 x.softness = nf.softness;
+                // shape and effect come with the fixture; a colour-only fixture starts in RGB
+                x.led = def.led ?? null;
+                if (nf.fx) x.fx = def.fx;
+                else if (x.fx && !nf.rgb && ['rainbow', 'cycle', 'flash', 'gradient'].includes(x.fx.mode)) x.fx = null;
+                if (nf.color) {
+                  x.useKelvin = false;
+                  x.color = nf.color;
+                } else if (!nf.rgb) x.useKelvin = true;
               });
             }}
-            options={FIXTURES.map((x) => ({ value: x.id, label: x.name, group: x.manufacturer ?? 'Generic' }))}
+            options={FIXTURES.map((x) => {
+              const cat = FIXTURE_CATEGORIES.find((c) => c.id === x.category)!.label;
+              return { value: x.id, label: x.name, group: x.category === 'studio' ? `${cat} · ${x.manufacturer ?? 'Generic'}` : `LED & RGB · ${cat}` };
+            })}
           />
         </Row>
         {f.productUrl && (
@@ -559,7 +572,7 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
             <KeyButton active={kOut.onFrame} onClick={() => keyProperty(obj.id, 'lightOutput', d.output * d.dimmer)} />
           </div>
         </Row>
-        <Row label="Dimmer">
+        <Row label="Dimmer" hint="Intensity / brightness of the light (I in HSI)">
           <Slider value={d.dimmer} min={0} max={1} unit="" onChange={(v) => set((x) => void (x.dimmer = v), `dim-${obj.id}`)} />
         </Row>
         {!directional && (
@@ -595,9 +608,7 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
             </div>
           </>
         ) : (
-          <Row label="Colour">
-            <ColorField value={d.color} onChange={(v) => set((x) => void (x.color = v), `lc-${obj.id}`)} />
-          </Row>
+          <LedColourControls obj={obj} set={set} />
         )}
         {(d.type === 'spot' || d.type === 'area') && (
           <>
@@ -615,6 +626,8 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
           </Row>
         )}
       </Section>
+      <LedStripSection obj={obj} set={set} />
+      {!directional && <LedEffectSection obj={obj} set={set} />}
       <AimSection obj={obj} />
       <Section title="Shadows & softness" defaultOpen={false}>
         <Toggle label="Cast shadows" checked={d.castShadows} onChange={(v) => set((x) => void (x.castShadows = v))} />

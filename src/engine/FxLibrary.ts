@@ -13,7 +13,7 @@ import {
   Vec3,
   type GraphicsDevice
 } from 'playcanvas';
-import { candelaToIntensity, kelvinToRgb } from '@/camera/Optics';
+import { LUX_PER_UNIT, kelvinToRgb, toEngineIntensity } from '@/camera/Optics';
 import type { Kit } from './Kit';
 
 /**
@@ -138,15 +138,16 @@ export function addFireLight(kit: Kit, parent: Entity, pos: [number, number, num
   parent.addChild(e);
   e.setLocalPosition(pos[0], pos[1], pos[2]);
   const [r, g, b] = kelvinToRgb(1900);
-  const base = candelaToIntensity(lumens / (4 * Math.PI));
-  e.addComponent('light', { type: 'omni', castShadows: false, falloffMode: LIGHTFALLOFF_INVERSESQUARED, range: 12, intensity: base });
+  // linear engine units; encoded for the engine after the flicker is applied
+  const base = (lumens / (4 * Math.PI)) / LUX_PER_UNIT;
+  e.addComponent('light', { type: 'omni', castShadows: false, falloffMode: LIGHTFALLOFF_INVERSESQUARED, range: 12, intensity: toEngineIntensity(base) });
   e.light!.color = new Color(r, g, b);
   let t = Math.random() * 10;
   const onUpdate = (dt: number) => {
     t += dt;
     // sum of incommensurate sines → organic flicker between ~70 % and 110 %
     const f = 0.9 + 0.12 * Math.sin(t * 9.1) + 0.07 * Math.sin(t * 23.7 + 1.3) + 0.05 * Math.sin(t * 4.3 + 0.4);
-    if (e.light) e.light.intensity = base * f;
+    if (e.light) e.light.intensity = toEngineIntensity(base * f);
   };
   kit.app.on('update', onUpdate);
   e.once('destroy', () => kit.app.off('update', onUpdate));

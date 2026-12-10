@@ -213,10 +213,30 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export function ColorField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  // the hex box keeps its own text while typing; only complete colours are sent
+  const [text, setText] = useState(value);
+  const [focused, setFocused] = useState(false);
+  const shown = focused ? text : value;
   return (
     <div className="flex items-center gap-1.5">
-      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 cursor-pointer rounded border border-ink-600 bg-ink-900 p-0.5" />
-      <input className="h-7 w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-1.5 font-mono text-[12px] outline-none focus:border-accent" value={value} onChange={(e) => /^#[0-9a-fA-F]{6}$/.test(e.target.value) && onChange(e.target.value)} />
+      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 shrink-0 cursor-pointer rounded border border-ink-600 bg-ink-900 p-0.5" />
+      <input
+        className="h-7 w-full min-w-0 rounded border border-ink-600 bg-ink-900 px-1.5 font-mono text-[12px] outline-none focus:border-accent"
+        value={shown}
+        spellCheck={false}
+        onFocus={() => {
+          setText(value);
+          setFocused(true);
+        }}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => {
+          let v = e.target.value.trim();
+          setText(v);
+          if (!v.startsWith('#')) v = `#${v}`;
+          if (/^#[0-9a-fA-F]{3}$/.test(v)) v = `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+          if (/^#[0-9a-fA-F]{6}$/.test(v)) onChange(v.toLowerCase());
+        }}
+      />
     </div>
   );
 }

@@ -8,11 +8,18 @@ Source: `src/lighting/` (Fixtures, LightingTemplates, LightRig), `src/engine/Env
 
 | Quantity | Stored as | Engine mapping |
 | --- | --- | --- |
-| Spot / point light output | candela (cd), or lux at a distance in the inspector | `intensity = cd / 50 000` with inverse-square falloff |
-| Directional (sun / moon / key) | lux | `intensity = lux / 50 000` |
+| Spot / point light output | candela (cd), or lux at a distance in the inspector | `cd / 50 000` linear, encoded for the engine (below) with inverse-square falloff |
+| Directional (sun / moon / key) | lux | `lux / 50 000` linear, encoded for the engine |
 | Sky | sun lux (default 100 000 lx) + sky brightness | PlayCanvas dynamic sky luminance |
 | Colour | Kelvin (within the fixture's range, 1800–10 000 K for generic types; presets 1800 / 2700 / 3200 / 4300 / 5600 / 6500 / 7500) or RGB | blackbody → linear RGB |
 | Camera exposure | ISO, T-stop, shutter, ND, compensation | see [CAMERAS_AND_OPTICS.md](CAMERAS_AND_OPTICS.md) |
+
+**Engine encoding.** PlayCanvas reads a light `intensity` below 1 as gamma-encoded (it renders
+`colour × intensity^2.2`) and above 1 as linear. `toEngineIntensity()` in `src/camera/Optics.ts`
+encodes linear values below 1 with the inverse curve so every light renders its photometric
+value. (Until this was fixed, any light under 50 000 cd rendered too dark: a 300 cd LED strip
+about 460×, a 40 000 cd head about 25 %; the light meter already assumed linear values.)
+The location's practical lights keep their hand-tuned raw values; the meter decodes them.
 
 Because lights, sky and camera share these units, a scene lit like a real set exposes like
 one: a 5600 K key at f/2.8, 1/48 s, ISO 800 needs roughly the same light level as on set.
@@ -22,7 +29,9 @@ one: a 5600 K key at f/2.8, 1/48 s, ISO 800 needs roughly the same light level a
 `Fixtures.ts` lists 9 named products (ARRI SkyPanel S60-C, Orbiter, L10; Aputure LS 600d Pro,
 LS 600x Pro, LS 1200d Pro, STORM 1200x; Nanlite Forza 500B II; Kino Flo Select 30), each linked
 to its official product page, and 11 generic types (HMI par, tungsten Fresnel and open face, LED
-panel and tube, softbox, lantern, beauty dish, ring light, practical bulb, sun / moon).
+panel and tube, softbox, lantern, beauty dish, ring light, practical bulb, sun / moon), plus the 26
+generic fixtures of the LED & RGB category below. New lights get the fixture's full beam angle
+(they used to start at half of it).
 
 **Photometric honesty:** a fixture's default output is a *class default* for its type
 (`classOutputCd`), labelled as such in the inspector. It is not the manufacturer's published
@@ -36,6 +45,53 @@ Light inspector: fixture, type (spot / point / directional / area — area is re
 dimmer, Kelvin or RGB, beam and field angles, range, shadows on / off, **softness** (above 0.55
 the light switches from PCF to PCSS soft shadows with a penumbra sized from the source size),
 shadow bias, falloff (inverse-square or linear).
+
+### LED & RGB Lighting (Library → Lighting → *LED & RGB Lighting*)
+
+26 generic LED fixtures in three groups (outputs and watts are typical class values, not
+product data):
+
+* **LED strips** — RGB, RGBIC (addressable), warm white 2700 K, cool white 6500 K, neon flex,
+  corner (L), ceiling cove, under-desk, wall wash.
+* **RGB fixtures** — RGB pixel tube, RGB panel, RGB bulb, neon sign (frame), RGB corner floor
+  lamp, RGB wall light (hex tile), TV backlight (loop), RGB accent uplight, gaming light bar.
+* **Decorative** — wall sconce, table lamp, floor lamp, pendant, flush ceiling lamp, smart bulb,
+  decorative neon ring, ambient light bar.
+
+New LED fixtures are placed at their mounting height (desk strip at desk height facing down,
+cove strip near the ceiling facing up, lamps on the floor — snap them onto a table with **J**),
+need no light stand, and start without shadow maps (switch shadows on per light).
+
+**Visible emitters.** Strips, tubes and neon are swept meshes along the strip path (`LedShape`
+on the light: straight / corner / rectangle loop / circle, length, height, vertical, profile tape
+/ neon / tube / bar, width). Each addressable pixel is its own vertex-colour range, so RGBIC
+effects run along the strip. Glowing faces use the emitter's surface luminance (cd ÷ emitting
+area), capped at about two stops over the current view exposure so a neon sign in a dark room
+keeps its colour instead of clipping to white.
+
+**Real light, budgeted.** A strip lights the scene with *Real lights* (1–8) light components
+spread along it, each carrying its share of the output and the colour of its stretch of the
+strip; only the first casts shadows. Settings → Quality → *LED strip lights* sets the scene
+budget (Ultra/Cinematic 48, High 32, Medium 24, Low 12, Mobile 8); when strips ask for more,
+each keeps at least one and the rest is shared out proportionally. The inspector shows the
+active count and the scene's use of the budget.
+
+**Colour.** Kelvin, or RGB with a colour picker, HEX, R/G/B values, hue, saturation and colour
+value; the dimmer is the intensity (HSI). Swatches for common gel colours.
+
+**Effects** (Inspector → Effect; any light, colour effects need an RGB fixture): static,
+breathing, pulse, rainbow, color cycle (palette crossfade), flash (palette cuts), strobe (with a
+photosensitivity warning above 3 Hz), gradient (palette along the strip, optional scroll) and
+music reactive. Speed in Hz, depth, palette (up to 8 colours) and spread along the strip.
+Effects play live in the editor; during playback and rendering they follow timeline time, so a
+render is reproducible. **Music reactive** follows the loudness envelope (RMS at 60 Hz, fast
+attack, ~120 ms release, normalised to the track) of the music clips on the timeline's audio
+track — or any audio clip when there is no music clip — read at the timeline time, so scrubbing
+shows it and renders match. Without audio on the timeline the inspector says so and the light
+stays at its low level; there is no microphone input.
+
+Everything is stored on the light (`led`, `fx`) and saved with the project, prefab and undo
+history like any other property.
 
 ### Aim at object (Inspector → Light → Aim)
 
@@ -125,7 +181,9 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
   sunset 17:00–18:59, night 19:00–23:59. The sun path is a simplified mid-latitude arc, not a
   geolocated ephemeris. Playing the clock saves the time a few times a second without filling
   the undo history; a time-of-day keyframe track still overrides it during timeline playback.
-* **Viewport exposure**: *Auto* (adapts, with EV compensation) or *Manual EV* (EV100), its own
+* **Viewport exposure**: *Auto* (adapts from the raw scene to middle grey, with EV
+  compensation; it runs from a base exposure of 1 — an extra base scale used to be applied on
+  top and blew night scenes out to white) or *Manual EV* (EV100), its own
   white balance (K) and an *Ambient* multiplier for the sky's environment lighting / flat
   ambient. Sky brightness and sun intensity (klx) sit beside them. Cine cameras keep their own
   exposure (Inspector → Camera); a camera on auto exposure now honours its compensation.
@@ -136,6 +194,12 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
   17:54, haze, −0.5 EV, warmer balance, less fill), *Studio Lighting* (dark backdrop, no sun, low
   ambient — the scene lights do the work), *Reset Environment* (sky, weather and exposure back to
   the location's own defaults). Each is one undo step.
+
+* **Night**: the dynamic sky's own night defaults (moon = 1 engine unit, night glow ≈ 1800 lx at
+  this project's scale) are replaced with physical values: full moon 0.3 lx, urban night sky
+  glow 2 lx. The sky illuminance used for metering fades through civil twilight (sun down to
+  −6°) instead of bottoming out at ~240 lx. Helper lines are drawn exposure-independent so they
+  keep their colours at night.
 
 ### Global illumination (`src/engine/gi/`)
 
@@ -249,3 +313,10 @@ render scale.
   renders over the camera's shutter — accurate in timing, but with few samples a fast object
   shows as several overlapping copies rather than a smooth streak.
 * Volumetric fog is not lit by the sky dome.
+* LED strips light the scene through a limited number of point / spot lights along their length,
+  not as true line or area emitters; close to a long strip the wash shows the individual
+  lights. Neon and strip glow is emissive (it shows in reflections and bloom, and in GI after a
+  bake) but only the real lights cast light in real time.
+* At very low sun (dawn / dusk) the dynamic sky sets the sun light's intensity itself, so the
+  engine's gamma rule for intensities below 1 still darkens the last minutes of direct sun
+  slightly.

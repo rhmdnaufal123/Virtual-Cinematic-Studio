@@ -47,18 +47,23 @@ export interface QualitySettings {
   fpsLimit: number;
   /** Anisotropic texture filtering (1 = off), clamped to what the GPU supports. */
   anisotropy: number;
+  /**
+   * Budget of real light components for LED strips / tubes / neon across the scene. Strips
+   * asking for more share it out (at least one each); their glow stays fully visible.
+   */
+  ledLights: number;
 }
 
 export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'mobile' | 'custom';
 
 export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<QualitySettings, 'preset'>> = {
   // render scale above 1 supersamples: the canvas is rendered larger than the screen and scaled down
-  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16 },
-  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16 },
-  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8 },
-  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4 },
-  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2 },
-  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1 }
+  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16, ledLights: 48 },
+  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16, ledLights: 48 },
+  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8, ledLights: 32 },
+  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4, ledLights: 24 },
+  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2, ledLights: 12 },
+  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1, ledLights: 8 }
 };
 
 const TONEMAPS: Record<PostFxSettings['toneMapping'], number> = {

@@ -17,6 +17,8 @@ class AudioManagerImpl {
   private stopAmbience: (() => void) | null = null;
   private buffers = new Map<string, Promise<AudioBuffer | null>>();
   private peaks = new Map<string, Float32Array>();
+  /** Loudness envelope (0..1 at ENVELOPE_RATE samples/s) per decoded audio asset. */
+  private envelopes = new Map<string, Float32Array>();
   private playing: Array<{ src: AudioBufferSourceNode; clip: AudioClip; panner: PannerNode | null }> = [];
   private timer = 0;
   muted = false;
@@ -91,11 +93,50 @@ class AudioManagerImpl {
         const data = await (await fetch(url)).arrayBuffer();
         const buf = await ctx.decodeAudioData(data);
         this.peaks.set(asset.id, computePeaks(buf, 2000));
+        this.envelopes.set(asset.id, computeEnvelope(buf, ENVELOPE_RATE));
         return buf;
       })().catch(() => null);
       this.buffers.set(asset.id, p);
     }
     return p;
+  }
+
+  /**
+   * Level 0..1 of the soundtrack at timeline time `t` (seconds): the loudest music clip playing
+   * at that moment (any clip when the timeline has no music clips), scaled by its volume. Read
+   * from a precomputed envelope, so it is the same while scrubbing, playing and rendering.
+   * Clips not decoded yet start decoding and read as silent until ready.
+   */
+  musicLevel(t: number): number {
+    const scene = getScene();
+    const clips = scene.timeline.audio;
+    if (!clips.length) return 0;
+    const music = clips.filter((c) => c.kind === 'music');
+    const use = music.length ? music : clips;
+    const fps = scene.timeline.fps;
+    let level = 0;
+    for (const clip of use) {
+      const env = this.envelopes.get(clip.assetId);
+      if (!env) {
+        if (!this.buffers.has(clip.assetId)) {
+          const asset = useEditor.getState().project.assets.find((a) => a.id === clip.assetId);
+          if (asset) void this.buffer(asset);
+        }
+        continue;
+      }
+      const local = t - clip.startFrame / fps;
+      const i = Math.floor(local * ENVELOPE_RATE);
+      if (i < 0 || i >= env.length) continue;
+      level = Math.max(level, env[i] * Math.min(1, clip.volume));
+    }
+    return level;
+  }
+
+  /** 'none' (no audio clip on the timeline), 'loading' or 'ready', for the music-reactive UI. */
+  musicStatus(): 'none' | 'loading' | 'ready' {
+    const clips = getScene().timeline.audio;
+    if (!clips.length) return 'none';
+    return clips.some((c) => this.envelopes.has(c.assetId)) ? 'ready' : 'loading';
   }
 
   /** Waveform peaks (0..1, 2000 buckets) once the asset is decoded. */
@@ -195,6 +236,39 @@ function computePeaks(buf: AudioBuffer, buckets: number): Float32Array {
     let m = 0;
     for (let i = b * step, end = Math.min(d.length, (b + 1) * step); i < end; i += 8) m = Math.max(m, Math.abs(d[i]));
     out[b] = m;
+  }
+  return out;
+}
+
+const ENVELOPE_RATE = 60;
+
+/**
+ * Loudness envelope: RMS per 1/rate s window (all channels), normalised to the loud end of the
+ * track (98th percentile), with a fast attack and a ~120 ms release so beats read as pulses.
+ */
+export function computeEnvelope(buf: { length: number; sampleRate: number; numberOfChannels: number; getChannelData(c: number): Float32Array }, rate: number): Float32Array {
+  const win = Math.max(1, Math.floor(buf.sampleRate / rate));
+  const n = Math.ceil(buf.length / win);
+  const rms = new Float32Array(n);
+  const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
+  for (let w = 0; w < n; w++) {
+    let sum = 0;
+    let cnt = 0;
+    for (const d of chans) for (let i = w * win, end = Math.min(d.length, (w + 1) * win); i < end; i += 2) {
+      sum += d[i] * d[i];
+      cnt++;
+    }
+    rms[w] = Math.sqrt(sum / Math.max(1, cnt));
+  }
+  const sorted = Array.from(rms).sort((a, b) => a - b);
+  const ref = sorted[Math.floor(sorted.length * 0.98)] || 1;
+  const out = new Float32Array(n);
+  const release = Math.exp(-1 / (0.12 * rate));
+  let env = 0;
+  for (let w = 0; w < n; w++) {
+    const v = Math.min(1, rms[w] / ref);
+    env = v > env ? v : env * release + v * (1 - release);
+    out[w] = env;
   }
   return out;
 }

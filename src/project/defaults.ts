@@ -73,25 +73,30 @@ export function defaultCameraData(bodyId = 'arri-alexa-mini-lf', lensId = 'zeiss
 
 export function defaultLightData(fixtureId = 'aputure-ls600d'): LightData {
   const f = getFixture(fixtureId);
+  // outerCone / innerCone are full angles (the inspector's "Beam angle" and the fixture's beam)
+  const outer = Math.min(170, f.beamAngle || 1);
   return {
     type: f.lightType,
     fixtureId,
     output: f.classOutputCd,
     dimmer: 1,
-    useKelvin: true,
+    useKelvin: !f.color,
     kelvin: f.defaultKelvin,
-    color: '#ffffff',
-    range: f.lightType === 'directional' ? 0 : 30,
-    innerCone: f.innerAngle / 2,
-    outerCone: f.beamAngle / 2,
-    castShadows: true,
+    color: f.color ?? '#ffffff',
+    range: f.lightType === 'directional' ? 0 : f.category === 'studio' ? 30 : 12,
+    innerCone: Math.min(f.innerAngle, outer),
+    outerCone: outer,
+    // practicals and LED strips: shadow maps are costly for many small lights; switch on per light
+    castShadows: f.category === 'studio',
     shadowResolution: 1024,
     shadowBias: 0.2,
     softness: f.softness,
     falloff: 'inverse-squared',
     sizeM: f.sizeM,
     diffusion: 0,
-    showFixture: true
+    showFixture: true,
+    ...(f.led ? { led: { ...f.led } } : {}),
+    ...(f.fx ? { fx: { ...f.fx, palette: [...f.fx.palette] } } : {})
   };
 }
 

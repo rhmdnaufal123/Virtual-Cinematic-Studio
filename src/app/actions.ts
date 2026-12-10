@@ -48,6 +48,17 @@ export function addLight(fixtureId: string, point?: Vec3T | null) {
   const nav = engine()?.nav;
   const dir = nav ? [nav.position.x - target[0], nav.position.z - target[2]] : [1, 1];
   const len = Math.hypot(dir[0], dir[1]) || 1;
+  if (f.mount) {
+    // LED strips, practicals and lamps: at their mounting height, facing the subject (or a fixed pitch)
+    const ground = point ? point[1] : 0;
+    const near = point ? 0 : 1.6;
+    const p: Vec3T = point ? [round(point[0]), round(ground + f.mount.y), round(point[2])] : [round(target[0] + (dir[0] / len) * near), round(ground + f.mount.y), round(target[2] + (dir[1] / len) * near)];
+    const yaw = (Math.atan2(-(target[0] - p[0]), -(target[2] - p[2])) * 180) / Math.PI;
+    const facing = Math.hypot(target[0] - p[0], target[2] - p[2]) > 0.05 ? yaw : (Math.atan2(dir[0], dir[1]) * 180) / Math.PI + 180;
+    const o = newLight(fixtureId, p, [target[0], 1.5, target[2]]);
+    o.transform.rotation = [f.mount.pitch ?? 0, round(facing), 0];
+    return finishAdd(o);
+  }
   const pos: Vec3T = [round(target[0] + (dir[0] / len) * 2.5 + 1.2), 2.3, round(target[2] + (dir[1] / len) * 2.5)];
   return finishAdd(newLight(fixtureId, pos, [target[0], 1.5, target[2]]));
 }

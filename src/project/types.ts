@@ -123,6 +123,47 @@ export interface LightData {
   aimFollow?: boolean;
   /** Rotation locked: the rotate tool leaves this light alone. */
   aimLock?: boolean;
+  /** Shaped emitter of LED strips, tubes, neon (null / absent for compact fixtures). */
+  led?: LedShape | null;
+  /** Animated effect (breathing, rainbow, strobe, music…); absent = static. */
+  fx?: LedFx | null;
+}
+
+export type LedShapeKind = 'line' | 'corner' | 'rect' | 'circle';
+
+/**
+ * Geometry of a strip / tube / neon emitter in the light's local frame. The strip lies in the
+ * local XY plane (a line runs along X, or along Y when `vertical`) and emits toward −Z, the
+ * light's beam axis.
+ */
+export interface LedShape {
+  shape: LedShapeKind;
+  /** Metres: line length, corner leg along X, rectangle width or circle diameter. */
+  length: number;
+  /** Metres: corner leg along Y or rectangle height. */
+  height: number;
+  vertical?: boolean;
+  /** Individually addressable segments (RGBIC); 1 = the whole strip shows one colour. */
+  pixels: number;
+  /** Real light components spread along the strip (the rest of the glow is emissive only). */
+  lights: number;
+  profile: 'tape' | 'neon' | 'tube' | 'bar';
+  /** Cross-section width in metres. */
+  width: number;
+}
+
+export type LedFxMode = 'static' | 'breathing' | 'pulse' | 'rainbow' | 'cycle' | 'flash' | 'strobe' | 'gradient' | 'music';
+
+export interface LedFx {
+  mode: LedFxMode;
+  /** Cycles per second. */
+  speed: number;
+  /** How far the level drops at the bottom of breathing / pulse / strobe / music (0..1). */
+  depth: number;
+  /** Colours for cycle, flash and gradient. */
+  palette: string[];
+  /** Repeats of rainbow / gradient along a strip (addressable pixels only). */
+  spread: number;
 }
 
 export interface OpticalFx {

@@ -41,7 +41,7 @@ import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
 import type { CameraData, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
-import { engineExposure, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
+import { engineExposure, fromEngineIntensity, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
 import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
 import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { createFlareShapes } from '@/rendering/PostEffects';
@@ -55,6 +55,7 @@ import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
 import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
+import { AudioManager } from '@/audio/AudioManager';
 import { blobUrl } from '@/project/Storage';
 import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVegetation, type SculptGrid } from '@/environments/TerrainEdit';
 import type { Keyframe, VegetationItem } from '@/project/types';
@@ -141,6 +142,13 @@ export function loadQuality(): QualitySettings {
 export function saveQuality(q: QualitySettings) {
   localStorage.setItem(QUALITY_KEY, JSON.stringify(q));
 }
+
+/**
+ * Base scale under auto exposure. The auto-exposure effect meters the raw scene and targets
+ * middle grey relative to the scene exposure (1); any camera scale on top of that is applied
+ * twice (a night base of ×1000 washed the viewport out to white), so auto runs from 1.
+ */
+const AUTO_BASE_EXPOSURE = 1;
 
 const tmpV = new Vec3();
 const tmpBox = new BoundingBox();
@@ -901,6 +909,7 @@ export class Engine {
     const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
     for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
     this.updateAim(dt);
+    this.updateLeds(s.playback.playing || this.capturing ? this.time : now);
     for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.groundBelow(x, y, z));
 
     // navigation / camera pilot
@@ -1010,7 +1019,7 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : engineExposure(10), compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
+      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;
@@ -1022,7 +1031,7 @@ export class Engine {
       // location and hour is readable, or a fixed EV; own white balance
       const ex = viewExposure(scene.environment);
       const auto = ex.mode === 'auto';
-      this.view.apply(q, camData, optics, { dof: false, post: false, autoExposure: auto, manualExposure: auto ? engineExposure(this.editorEv(scene)) : engineExposure(ex.ev, ex.compensation), compensation: auto ? ex.compensation : 0, wbGains: whiteBalanceGains(ex.whiteBalanceK, 0) });
+      this.view.apply(q, camData, optics, { dof: false, post: false, autoExposure: auto, manualExposure: auto ? AUTO_BASE_EXPOSURE : engineExposure(ex.ev, ex.compensation), compensation: auto ? ex.compensation : 0, wbGains: whiteBalanceGains(ex.whiteBalanceK, 0) });
       this.view.setSun(this.env.sun, false, 0);
       this.helperLayer.enabled = !this.capturingHideHelpers;
       this.gizmoLayer.enabled = !this.capturingHideHelpers;
@@ -1102,7 +1111,7 @@ export class Engine {
     const open = dirs.filter((d) => !this.occluded(point, d, 200)).length / dirs.length;
     let lux = this.env.skyLux * (0.08 + 0.92 * open);
     const sunDir = this.env.sun.up; // towards the sun
-    if (this.env.sun.enabled && !this.occluded(point, sunDir, 500)) lux += this.env.sun.light!.intensity * LUX_PER_UNIT * Math.max(0, normal.dot(sunDir));
+    if (this.env.sun.enabled && !this.occluded(point, sunDir, 500)) lux += fromEngineIntensity(this.env.sun.light!.intensity) * LUX_PER_UNIT * Math.max(0, normal.dot(sunDir));
     for (const v of this.views.values()) {
       if (!(v instanceof LightView)) continue;
       const lp = v.emitter.getPosition();
@@ -1116,7 +1125,7 @@ export class Engine {
       if (!p.entity.enabled) continue;
       const lp = p.entity.getPosition();
       const d2 = Math.max(0.25, lp.distance(point) ** 2);
-      lux += (p.entity.light!.intensity * LUX_PER_UNIT) / d2 * 0.5;
+      lux += (fromEngineIntensity(p.entity.light!.intensity) * LUX_PER_UNIT) / d2 * 0.5;
     }
     return lux;
   }
@@ -1227,9 +1236,13 @@ export class Engine {
     const ov = s.overlays;
     const pos: number[] = [];
     const col: number[] = [];
+    // helper lines render in the exposed HDR frame: undo the view's exposure so they keep their
+    // colour at night (×100 auto exposure would turn every helper white)
+    const vexp = this.view.autoExposure.enabled ? this.view.autoExposure.exposure : this.view.exposure.scale;
+    const k = 1 / Math.max(1e-6, vexp || 1);
     const line = (a: Vec3, b: Vec3, c: Color) => {
       pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      col.push(c.r, c.g, c.b, c.a, c.r, c.g, c.b, c.a);
+      col.push(c.r * k, c.g * k, c.b * k, c.a, c.r * k, c.g * k, c.b * k, c.a);
     };
     const sel = new Set(s.selection);
     const selColor = new Color(1, 0.62, 0.1);
@@ -1296,13 +1309,18 @@ export class Engine {
         const d = v.data;
         const c = sel.has(v.obj.id) ? selColor : new Color(1, 0.85, 0.4);
         const e = v.emitter;
-        const p = e.getPosition();
-        const dir = e.up.clone().mulScalar(-1);
+        // the pivot (a strip's emitters are spread along it); beam along the object's −Z
+        const p = v.root.getPosition();
+        const dir = v.root.forward;
         if (d.type === 'spot' || d.type === 'area') {
-          const len = Math.min(d.range, 2.5);
-          const rad = Math.tan(((d.outerCone / 2) * Math.PI) / 180) * len;
-          const a = e.right;
-          const b = e.forward;
+          // fixed slant length: wide LED beams (150°+) would otherwise draw cones metres across
+          const small = getFixture(d.fixtureId).category !== 'studio' && !sel.has(v.obj.id);
+          const slant = Math.min(d.range, small ? 0.6 : d.outerCone > 100 ? 1.2 : 2.5);
+          const half = ((d.outerCone / 2) * Math.PI) / 180;
+          const len = slant * Math.cos(half);
+          const rad = slant * Math.sin(half);
+          const a = v.root.right;
+          const b = v.root.up;
           const ring: Vec3[] = [];
           for (let i = 0; i < 16; i++) {
             const t = (i / 16) * Math.PI * 2;
@@ -1653,6 +1671,49 @@ export class Engine {
 
   private aimCommitT = 0;
   /** Keeps lights with "follow" pointed at their targets; saves the new aim now and then. */
+  /**
+   * LED / RGB lights: shares the quality profile's LED light budget out among strips (at least
+   * one real light each, the rest proportionally) and advances animated effects. `t` is the
+   * timeline time while playing or rendering (deterministic), the wall clock otherwise so
+   * effects stay live in the editor.
+   */
+  private updateLeds(t: number) {
+    const leds: LightView[] = [];
+    let wanted = 0;
+    let music: number | null = null;
+    const vexp = this.view.autoExposure.enabled ? this.view.autoExposure.exposure : this.view.exposure.scale;
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView)) continue;
+      v.setDisplayExposure(vexp);
+      if (v.data.led) {
+        leds.push(v);
+        wanted += v.lightsWanted;
+      }
+      if (v.data.fx && v.data.fx.mode !== 'static') {
+        if (v.data.fx.mode === 'music' && music === null) music = AudioManager.musicLevel(this.time);
+        v.tickFx(t, music ?? 0);
+      }
+    }
+    const budget = Math.max(1, this.quality.ledLights ?? 24);
+    const extra = Math.max(0, budget - leds.length);
+    const over = wanted > budget;
+    for (const v of leds) {
+      const want = v.lightsWanted;
+      v.setLightBudget(over ? 1 + Math.floor(((want - 1) * extra) / Math.max(1, wanted - leds.length)) : want);
+    }
+  }
+
+  /** Real light components of LED lights in use / asked for, for the inspector and stats. */
+  ledLightUse(): { used: number; wanted: number; budget: number } {
+    let used = 0;
+    let wanted = 0;
+    for (const v of this.views.values()) if (v instanceof LightView && v.data.led) {
+      used += v.lightCount;
+      wanted += v.lightsWanted;
+    }
+    return { used, wanted, budget: this.quality.ledLights ?? 24 };
+  }
+
   private updateAim(dt: number) {
     this.aimCommitT += dt;
     const pending: Array<[string, [number, number, number]]> = [];

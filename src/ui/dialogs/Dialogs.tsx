@@ -165,6 +165,10 @@ export function GraphicsDialog() {
             Anisotropic filtering
             <Select value={q.anisotropy ?? 1} onChange={(v) => apply({ anisotropy: Number(v) })} options={[1, 2, 4, 8, 16].map((n) => ({ value: n, label: n === 1 ? 'Off' : `${n}×` }))} />
           </label>
+          <label className="block" title="Real light components shared by LED strips, tubes and neon. Strips over budget keep their glow but light the scene with fewer lights.">
+            LED strip lights (budget)
+            <Select value={q.ledLights ?? 24} onChange={(v) => apply({ ledLights: Number(v) })} options={[4, 8, 12, 16, 24, 32, 48, 64].map((n) => ({ value: n, label: `${n} lights` }))} />
+          </label>
           <label className="block">
             Max pixel ratio
             <Slider value={q.maxPixelRatio} min={0.5} max={3} step={0.25} onChange={(v) => apply({ maxPixelRatio: v })} />

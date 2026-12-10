@@ -3,7 +3,8 @@ import { useEditor, useScene, useSelectedObject } from '@/app/store';
 import { CHARACTER_CATEGORY_LABELS, CHARACTER_PRESETS, ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
 import { PROPS, PROP_CATEGORY_LABELS } from '@/engine/PropLibrary';
 import { ENVIRONMENTS, getEnvironment } from '@/environments/EnvironmentLibrary';
-import { FIXTURES } from '@/lighting/Fixtures';
+import { FIXTURES, FIXTURE_CATEGORIES, type Fixture, type FixtureCategory } from '@/lighting/Fixtures';
+import { fxInfo } from '@/lighting/LedFx';
 import { LIGHTING_TEMPLATES } from '@/lighting/LightingTemplates';
 import { LOOK_PRESETS, applyLook } from '@/rendering/Looks';
 import { MATERIAL_PRESETS, presetMaterial } from '@/rendering/MaterialPresets';
@@ -124,9 +125,30 @@ export function EnvironmentsPanel() {
   );
 }
 
+/** Swatch for a fixture card: its colour, Kelvin tint or effect palette. */
+function fixtureSwatch(f: Fixture): string {
+  if (f.fx && (f.fx.mode === 'rainbow')) return 'linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f)';
+  if (f.fx && fxInfo(f.fx.mode).colour) return `linear-gradient(90deg,${f.fx.palette.join(',')})`;
+  if (f.color) return f.color;
+  const [r, g, b] = kelvinToRgb(f.defaultKelvin);
+  return `rgb(${r * 255},${g * 255},${b * 255})`;
+}
+
+function fixtureSubtitle(f: Fixture): string {
+  const parts: string[] = [f.lightType];
+  if (f.led) parts.push(f.led.shape === 'circle' ? `Ø ${f.led.length} m` : f.led.shape === 'line' ? `${f.led.length} m` : `${f.led.length}×${f.led.height} m`);
+  parts.push(f.kelvinRange ? (f.kelvinRange[0] === f.kelvinRange[1] ? `${f.kelvinRange[0]}K` : `${f.kelvinRange[0]}–${f.kelvinRange[1]}K`) : f.rgb ? 'colour' : `${f.defaultKelvin}K`);
+  if (f.rgb) parts.push(f.led && f.led.pixels > 1 ? 'RGBIC' : 'RGB');
+  if (f.fx && f.fx.mode !== 'static') parts.push(fxInfo(f.fx.mode).label.toLowerCase());
+  return parts.join(' · ');
+}
+
 export function LightingPanel() {
   const [q, setQ] = useState('');
-  const list = FIXTURES.filter((f) => !q || f.name.toLowerCase().includes(q.toLowerCase()));
+  const [cat, setCat] = useState<'all' | 'led' | FixtureCategory>('all');
+  const inCat = (f: Fixture) => cat === 'all' || (cat === 'led' ? f.category !== 'studio' : f.category === cat);
+  const list = FIXTURES.filter((f) => inCat(f) && (!q || f.name.toLowerCase().includes(q.toLowerCase())));
+  const groups = FIXTURE_CATEGORIES.map((c) => ({ ...c, items: list.filter((f) => f.category === c.id) })).filter((g) => g.items.length);
   return (
     <div>
       <Section title="Lighting setups">
@@ -142,20 +164,43 @@ export function LightingPanel() {
       </Section>
       <Section title="Fixtures">
         <SearchField value={q} onChange={setQ} placeholder="Search fixtures…" />
-        <div className="space-y-1.5">
-          {list.map((f) => {
-            const [r, g, b] = kelvinToRgb(f.defaultKelvin);
-            return (
-              <Card key={f.id} title={f.name} subtitle={`${f.lightType} · ${f.kelvinRange ? `${f.kelvinRange[0]}–${f.kelvinRange[1]}K` : `${f.defaultKelvin}K`}${f.rgb ? ' · RGB' : ''}`} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>
+        <Chips
+          value={cat === 'all' || cat === 'studio' ? cat : 'led'}
+          onChange={setCat}
+          items={[
+            { value: 'all', label: 'All' },
+            { value: 'studio', label: 'Film & studio' },
+            { value: 'led', label: 'LED & RGB Lighting' }
+          ]}
+        />
+        {cat !== 'all' && cat !== 'studio' && (
+          <Chips
+            value={cat}
+            onChange={setCat}
+            items={[
+              { value: 'led', label: 'All LED' },
+              { value: 'led-strip', label: 'Strips' },
+              { value: 'rgb', label: 'RGB' },
+              { value: 'decor', label: 'Decorative' }
+            ]}
+          />
+        )}
+        {groups.map((g) => (
+          <div key={g.id} className="space-y-1.5">
+            <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">{g.id === 'studio' ? g.label : `LED & RGB · ${g.label}`}</div>
+            {g.items.map((f) => (
+              <Card key={f.id} title={f.name} subtitle={fixtureSubtitle(f)} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>
                 <div className="mt-1 flex items-center gap-1">
-                  <span className="h-2 w-6 rounded" style={{ background: `rgb(${r * 255},${g * 255},${b * 255})` }} />
+                  <span className="h-2 w-8 rounded" style={{ background: fixtureSwatch(f) }} />
                   {f.manufacturer ? <Badge tone="info">{f.manufacturer}</Badge> : <Badge>Generic</Badge>}
+                  {f.watts !== null && <span className="text-[10px] text-ink-400">~{f.watts} W</span>}
                 </div>
               </Card>
-            );
-          })}
-        </div>
-        <p className="text-[10px] leading-4 text-ink-400">Output values are generic class defaults for previsualization, not manufacturer photometric data — check the linked product pages for official specifications.</p>
+            ))}
+          </div>
+        ))}
+        {!list.length && <div className="text-[11px] text-ink-400">No fixture matches.</div>}
+        <p className="text-[10px] leading-4 text-ink-400">Output and power are generic class values for previsualization, not manufacturer photometric data — check the linked product pages for official specifications.</p>
       </Section>
     </div>
   );

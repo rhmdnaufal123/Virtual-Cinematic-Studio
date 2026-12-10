@@ -26,7 +26,7 @@ import type { EnvironmentSettings } from '@/project/types';
 import { envParam, getEnvironment, placeVegetation, type EnvContext } from '@/environments/EnvironmentLibrary';
 import { decodeGrid, sampleGrid, type SculptGrid } from '@/environments/TerrainEdit';
 import { getProp } from '@/engine/PropLibrary';
-import { LUX_PER_UNIT } from '@/camera/Optics';
+import { LUX_PER_UNIT, toEngineIntensity } from '@/camera/Optics';
 import { hexColor, rng, type Kit } from './Kit';
 import { MeshMerger } from './MeshMerger';
 import { viewExposure } from '@/environments/TimeOfDay';
@@ -45,6 +45,21 @@ export function sunFromTime(hour: number): { elevation: number; azimuth: number 
   const elevation = 62 * Math.sin((Math.PI * (t - 6)) / 12);
   const azimuth = 90 + ((t - 6) / 12) * 180;
   return { elevation, azimuth };
+}
+
+/** Full-moon illuminance (lux) and the night sky's ambient (urban sky glow), lux. */
+export const MOON_LUX = 0.3;
+export const NIGHT_SKY_LUX = 2;
+
+/**
+ * Sky illuminance (lux) on a horizontal surface from the sky dome, sun excluded: daylight
+ * scales with the sun height and fades through civil twilight (sun down to −6°) to the
+ * night glow.
+ */
+export function skyIlluminance(sunLux: number, skyBrightness: number, elevation: number): number {
+  const sunUp = Math.max(0, Math.sin((elevation * Math.PI) / 180));
+  const twilight = Math.min(1, Math.max(0, (elevation + 6) / 10));
+  return sunLux * 0.12 * skyBrightness * Math.max(sunUp, 0.02 * twilight * twilight) + NIGHT_SKY_LUX;
 }
 
 /** 0 at day … 1 at full night, from the sun elevation. */
@@ -120,6 +135,11 @@ export class EnvironmentManager {
     this.sky.haze = true;
     this.sky.hazeDensity = 0.0006;
     this.sky.lighting = true;
+    // The effect's night defaults are in its own units (moon = 1, night glow ≈ 0.05): at this
+    // project's photometric scale (1 unit = LUX_PER_UNIT lux) that is a moon at half the sun's
+    // strength and a ~1800 lux night sky, which washed out every night scene. Use real values.
+    this.sky.moonIntensity = toEngineIntensity(MOON_LUX / LUX_PER_UNIT);
+    this.sky.nightBrightness = 0.052 * (NIGHT_SKY_LUX / 1800);
     frame.addEffect(this.sky);
   }
 
@@ -254,7 +274,7 @@ export class EnvironmentManager {
       scene.fog.type = FOG_NONE;
       scene.skybox = null;
       this.sunLux = (s.sunLux * Math.min(1, sunUp / 0.1)) * (1 - clouds * 0.6);
-      this.skyLux = (s.sunLux * 0.12 * s.skyBrightness * Math.max(0.02, sunUp) + 0.1) * ambient;
+      this.skyLux = skyIlluminance(s.sunLux, s.skyBrightness, sunPos.elevation) * ambient;
       // the sky's environment lighting (ambient + reflections) scales with the ambient setting
       scene.skyboxIntensity = ambient;
       // low-power presets skip sky-based environment lighting: approximate it with a flat
@@ -282,7 +302,7 @@ export class EnvironmentManager {
         this.skyLux = 50 * s.skyBrightness * ambient;
       } else {
         this.sun.enabled = true;
-        light.intensity = (s.sunLux / LUX_PER_UNIT) * Math.min(1, sunUp / 0.1);
+        light.intensity = toEngineIntensity((s.sunLux / LUX_PER_UNIT) * Math.min(1, sunUp / 0.1));
         light.color = new Color(1, 0.96, 0.9);
         scene.ambientLight = new Color(0, 0, 0);
         this.sunLux = s.sunLux * Math.min(1, sunUp / 0.1);

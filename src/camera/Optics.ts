@@ -152,14 +152,29 @@ export function lumensToCandela(lumens: number, beamAngleDeg: number): number {
 }
 
 /** Candela → engine intensity for punctual lights (inverse-square falloff). */
+/**
+ * Engine light intensity for a linear value in engine units. PlayCanvas treats an intensity
+ * below 1 as gamma-encoded (it renders colour × intensity^2.2), above 1 as linear; photometric
+ * values are linear, so values under 1 are encoded with the inverse curve. Without this every
+ * light under 50 000 cd rendered too dark (a 300 cd LED strip ~460×, 40 000 cd ~25 %).
+ */
+export function toEngineIntensity(linear: number): number {
+  const v = Math.max(0, linear);
+  return v >= 1 ? v : Math.pow(v, 1 / 2.2);
+}
+/** Linear engine units from an engine light intensity (inverse of toEngineIntensity). */
+export function fromEngineIntensity(intensity: number): number {
+  const v = Math.max(0, intensity);
+  return v >= 1 ? v : Math.pow(v, 2.2);
+}
 export function candelaToIntensity(cd: number): number {
-  return cd / LUX_PER_UNIT;
+  return toEngineIntensity(cd / LUX_PER_UNIT);
 }
 export function intensityToCandela(intensity: number): number {
-  return intensity * LUX_PER_UNIT;
+  return fromEngineIntensity(intensity) * LUX_PER_UNIT;
 }
 export function luxToIntensity(lux: number): number {
-  return lux / LUX_PER_UNIT;
+  return toEngineIntensity(lux / LUX_PER_UNIT);
 }
 
 /**
