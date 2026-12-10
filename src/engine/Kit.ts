@@ -125,7 +125,12 @@ export class Kit {
     const e = new Entity(o.name ?? shape);
     const castShadows = o.shadows ?? true;
     if (shape === 'rbox') {
-      if (!this.roundedBox) this.roundedBox = Mesh.fromGeometry(this.device, new RoundedBoxGeometry({ halfExtents: new Vec3(0.5, 0.5, 0.5), radius: 0.08, radiusSegments: 3 }));
+      if (!this.roundedBox) {
+        this.roundedBox = Mesh.fromGeometry(this.device, new RoundedBoxGeometry({ halfExtents: new Vec3(0.5, 0.5, 0.5), radius: 0.08, radiusSegments: 3 }));
+        // the kit owns this shared mesh: without its own reference, removing the last part that
+        // uses it destroys it (MeshInstance.destroy) and later parts draw a dead mesh
+        this.roundedBox.incRefCount();
+      }
       e.addComponent('render', { meshInstances: [], castShadows, receiveShadows: true });
       e.render!.meshInstances = [new MeshInstance(this.roundedBox, o.mat)];
     } else {
@@ -196,6 +201,7 @@ export class Kit {
   destroy() {
     this.materials.forEach((m) => m.destroy());
     this.textures.forEach((t) => t.destroy());
+    this.roundedBox?.decRefCount();
     this.roundedBox?.destroy();
     this.materials.clear();
     this.textures.clear();

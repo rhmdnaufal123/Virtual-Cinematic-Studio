@@ -8,7 +8,8 @@ import { Vec3, type Entity } from 'playcanvas';
  *           Shift faster, Ctrl slower, F focus selected.
  *  Touch:   1-finger drag look (fly) or orbit (orbit mode), pinch dolly, 2-finger pan,
  *           2-finger twist rolls the orbit around the pivot.
- *  Joysticks: left = move, right = look. Gamepad: same sticks, triggers up/down.
+ *  Joysticks: left = move, right = look. Gamepad: same sticks, triggers up/down, bumpers roll.
+ *  Z / X roll.
  */
 
 export interface NavInput {
@@ -17,6 +18,9 @@ export interface NavInput {
   joyLook: { x: number; y: number };
   up: number;
   down: number;
+  /** On-screen roll buttons −1..1 (right = +1) and zoom buttons (+1 = longer focal length). */
+  roll: number;
+  zoom: number;
   sprint: boolean;
   slow: boolean;
 }
@@ -53,7 +57,7 @@ export class NavigationController {
   private dollyDelta = 0;
   private smoothedYaw = this.yaw;
   private smoothedPitch = this.pitch;
-  input: NavInput = { joyMove: { x: 0, y: 0 }, joyLook: { x: 0, y: 0 }, up: 0, down: 0, sprint: false, slow: false };
+  input: NavInput = { joyMove: { x: 0, y: 0 }, joyLook: { x: 0, y: 0 }, up: 0, down: 0, roll: 0, zoom: 0, sprint: false, slow: false };
   /** When set, WASD / left stick / gamepad move input goes to `intent` (character drive) instead of the camera. */
   captureMove = false;
   intent = { f: 0, r: 0, fast: false, slow: false };
@@ -93,6 +97,7 @@ export class NavigationController {
     this.pitch = Math.asin(Math.max(-1, Math.min(1, fwd.y))) * (180 / Math.PI);
     this.smoothedYaw = this.yaw;
     this.smoothedPitch = this.pitch;
+    this.roll = 0;
   }
 
   forward(out = new Vec3()) {
@@ -126,38 +131,75 @@ export class NavigationController {
     this.pitch = -12;
     this.smoothedYaw = this.yaw;
     this.smoothedPitch = this.pitch;
+    this.roll = 0;
     this.pivot.set(0, 1, 0);
     this.velocity.set(0, 0, 0);
   }
 
-  update(dt: number) {
+  /** Reads keyboard, joysticks and gamepad for one frame (look deltas in drag pixels). */
+  private gather(dt: number) {
     const k = this.keys;
     const inp = this.input;
     let speed = this.speed;
     if (k.has('ShiftLeft') || k.has('ShiftRight') || inp.sprint) speed *= 3;
     if (k.has('ControlLeft') || k.has('ControlRight') || inp.slow) speed *= 0.25;
-
-    // gamepad
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     let gpMove = { x: 0, y: 0 };
     let gpLook = { x: 0, y: 0 };
     let gpUp = 0;
+    let gpRoll = 0;
     for (const gp of pads) {
       if (!gp) continue;
       const dz = (v: number) => (Math.abs(v) < 0.15 ? 0 : v);
       gpMove = { x: dz(gp.axes[0] ?? 0), y: -dz(gp.axes[1] ?? 0) };
       gpLook = { x: dz(gp.axes[2] ?? 0), y: -dz(gp.axes[3] ?? 0) };
       gpUp = (gp.buttons[7]?.value ?? 0) - (gp.buttons[6]?.value ?? 0);
+      gpRoll = (gp.buttons[5]?.pressed ? 1 : 0) - (gp.buttons[4]?.pressed ? 1 : 0);
       if (gp.buttons[0]?.pressed) speed *= 3;
       break;
     }
-
-    // look
-    const lookRate = 160; // deg/s at full stick
+    const lookRate = 160; // deg/s at full stick (as drag pixels × 0.12)
     const lx = this.lookDelta.x + (inp.joyLook.x + gpLook.x) * lookRate * dt;
     const ly = this.lookDelta.y - (inp.joyLook.y + gpLook.y) * lookRate * dt * (this.invertY ? -1 : 1);
     this.lookDelta.x = 0;
     this.lookDelta.y = 0;
+    const roll = (k.has('KeyX') ? 1 : 0) - (k.has('KeyZ') ? 1 : 0) + inp.roll + gpRoll;
+    return { k, inp, speed, gpMove, gpUp, lx, ly, roll };
+  }
+
+  /**
+   * One frame of raw pilot input for a camera on a rig (the rig decides what may move):
+   * move −1..1, look / roll in degrees, zoom steps (+ = longer lens).
+   */
+  consume(dt: number) {
+    const { k, inp, speed, gpMove, gpUp, lx, ly, roll } = this.gather(dt);
+    const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) + inp.joyMove.y + gpMove.y;
+    const r = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0) + inp.joyMove.x + gpMove.x;
+    const up = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0) + inp.up - inp.down + gpUp;
+    const arrowYaw = (k.has('ArrowLeft') ? 90 : 0) - (k.has('ArrowRight') ? 90 : 0);
+    const zoom = this.dollyDelta * 5 + inp.zoom * 60 * dt;
+    this.dollyDelta = 0;
+    this.panDelta.x = 0;
+    this.panDelta.y = 0;
+    const c = (v: number) => Math.max(-1, Math.min(1, v));
+    const out = {
+      f: c(f),
+      r: c(r),
+      up: c(up),
+      yaw: -lx * 0.12 * this.sensitivityH + arrowYaw * dt,
+      pitch: -ly * 0.12 * this.sensitivityV,
+      roll: c(roll) * 40 * dt,
+      zoom,
+      speed
+    };
+    this.active = !!(out.f || out.r || out.up || out.yaw || out.pitch || out.roll || out.zoom);
+    return out;
+  }
+
+  update(dt: number) {
+    const { k, inp, speed, gpMove, gpUp, lx, ly, roll } = this.gather(dt);
+    if (!this.ortho && roll) this.roll = Math.max(-90, Math.min(90, this.roll + roll * 40 * dt));
+    if (inp.zoom) this.dollyDelta += inp.zoom * 3 * dt;
     let arrowYaw = 0;
     let arrowPitch = 0;
     if (!this.ortho) {
@@ -228,19 +270,20 @@ export class NavigationController {
     }
     // dolly
     if (this.dollyDelta) {
-      if (this.ortho) this.orthoHeight = Math.max(0.5, this.orthoHeight * Math.pow(1.0015, this.dollyDelta));
+      if (this.ortho) this.orthoHeight = Math.max(0.5, this.orthoHeight * Math.pow(1.08, -this.dollyDelta));
       else {
         const dist = Math.max(0.5, new Vec3().sub2(this.position, this.pivot).length());
-        const amt = -this.dollyDelta * 0.0015 * Math.max(dist, 2) * (this.mode === 'orbit' ? 1 : 1.5);
+        // + = in (wheel up / pinch spread / zoom +), toward what the camera looks at
+        const amt = this.dollyDelta * 0.06 * Math.max(dist, 2) * (this.mode === 'orbit' ? 1 : 1.5);
         const fwd = this.forward();
-        if (this.mode === 'orbit' && dist + -amt < 0.3) {
+        if (this.mode === 'orbit' && dist - amt < 0.3) {
           // don't pass through the pivot
         } else step.add(fwd.mulScalar(amt));
       }
       this.dollyDelta = 0;
     }
 
-    const moved = step.lengthSq() > 1e-10 || Math.abs(lx) + Math.abs(ly) > 0;
+    const moved = step.lengthSq() > 1e-10 || Math.abs(lx) + Math.abs(ly) > 0 || roll !== 0;
     this.active = moved;
     const next = new Vec3().add2(this.position, step);
     if (this.collision && !this.ortho) this.resolveCollision(next);

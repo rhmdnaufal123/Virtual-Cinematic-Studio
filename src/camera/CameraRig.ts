@@ -88,7 +88,7 @@ export function buildCameraBody(kit: Kit, parent: Entity, data: CameraData): Ent
  * Builds the support rig under the camera. `cameraHeight` is the camera's world height so legs,
  * columns and stands reach the ground.
  */
-export function buildRig(kit: Kit, parent: Entity, rig: RigType, cameraHeight: number): Entity {
+export function buildRig(kit: Kit, parent: Entity, rig: RigType, cameraHeight: number, trackLength = rig === 'dolly' ? 3.6 : 1.2): Entity {
   const k = kit;
   const root = new Entity('rig');
   parent.addChild(root);
@@ -114,31 +114,51 @@ export function buildRig(kit: Kit, parent: Entity, rig: RigType, cameraHeight: n
       head();
       k.part(root, 'cylinder', { pos: [0, (baseY - 0.16) / 2, 0.05], size: [0.09, Math.max(0.05, h - 0.38), 0.09], mat: metal });
       k.part(root, 'box', { pos: [0, baseY + 0.18, 0.05], size: [0.7, 0.12, 0.9], mat: k.mat({ color: '#3a3d42', metalness: 0.5, roughness: 0.4 }) });
-      for (const s of [-1, 1]) k.part(root, 'cylinder', { pos: [s * 0.31, baseY + 0.04, 0.05], rot: [90, 0, 0], size: [0.04, 3.6, 0.04], mat: metal });
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.part(root, 'cylinder', { pos: [sx * 0.31, baseY + 0.1, 0.05 + sz * 0.38], rot: [0, 0, 90], size: [0.1, 0.06, 0.1], mat: black });
+      // track rails + sleepers: stay on the floor while the dolly travels (moved by the engine)
+      const track = new Entity('track');
+      root.addChild(track);
+      for (const s of [-1, 1]) k.part(track, 'cylinder', { pos: [s * 0.31, baseY + 0.04, 0.05], rot: [90, 0, 0], size: [0.04, trackLength, 0.04], mat: metal });
+      const n = Math.max(2, Math.round(trackLength / 0.6));
+      for (let i = 0; i <= n; i++) k.part(track, 'box', { pos: [0, baseY + 0.012, 0.05 - trackLength / 2 + (i / n) * trackLength], size: [0.78, 0.024, 0.08], mat: black });
       break;
     }
     case 'slider': {
       head();
-      for (const s of [-1, 1]) k.part(root, 'cylinder', { pos: [s * 0.04, -0.19, 0.05], rot: [0, 90, 90], size: [0.025, 1.2, 0.025], mat: metal });
-      for (const sx of [-0.6, 0.6]) for (let i = 0; i < 3; i++) {
+      // rail + legs in a 'track' group: the engine slides it so the carriage stays under the camera
+      const track = new Entity('track');
+      root.addChild(track);
+      const half = trackLength / 2;
+      for (const s of [-1, 1]) k.part(track, 'cylinder', { pos: [0, -0.19, 0.05 + s * 0.04], rot: [0, 0, 90], size: [0.025, trackLength, 0.025], mat: metal });
+      for (const sx of [-half, half]) for (let i = 0; i < 3; i++) {
         const a = (i / 3) * Math.PI * 2;
-        k.strut(root, [sx, -0.2, 0.05], [sx + Math.sin(a) * 0.3, baseY, 0.05 + Math.cos(a) * 0.3], 0.02, black);
+        k.strut(track, [sx, -0.2, 0.05], [sx + Math.sin(a) * 0.3, baseY, 0.05 + Math.cos(a) * 0.3], 0.02, black);
       }
+      k.part(root, 'box', { pos: [0, -0.17, 0.05], size: [0.16, 0.03, 0.14], mat: black });
       break;
     }
     case 'jib':
     case 'crane': {
-      const arm = rig === 'crane' ? 5 : 2.2;
-      const pivotY = Math.max(baseY + 1.3, -arm * 0.35);
+      // arm / column / feet are posed every frame from the arm angles (see poseCraneRig)
+      const len = trackLength;
+      const armMat = k.mat({ color: rig === 'crane' ? '#e0e2e5' : '#3c3f44', metalness: 0.6, roughness: 0.35 });
       k.part(root, 'box', { pos: [0, -0.1, 0.05], size: [0.15, 0.1, 0.15], mat: black });
-      k.strut(root, [0, -0.08, 0.1], [0, pivotY, arm * 0.75], 0.09, k.mat({ color: rig === 'crane' ? '#e0e2e5' : '#3c3f44', metalness: 0.6, roughness: 0.35 }), 'box');
-      k.strut(root, [0, pivotY, arm * 0.75], [0, pivotY + 0.4, arm * 1.05], 0.12, metal, 'box');
-      k.part(root, 'box', { pos: [0, pivotY + 0.45, arm * 1.08], size: [0.4, 0.4, 0.4], mat: k.mat({ color: '#444', metalness: 0.5 }) });
-      k.part(root, 'cylinder', { pos: [0, (pivotY + baseY) / 2, arm * 0.75], size: [0.2, Math.max(0.05, pivotY - baseY), 0.2], mat: metal });
+      const arm = new Entity('arm');
+      root.addChild(arm);
+      k.strut(arm, [0, -0.08, 0], [0, -0.08, -len], rig === 'crane' ? 0.12 : 0.08, armMat, 'box');
+      k.strut(arm, [0, -0.08, -len], [0, -0.08, -len * 1.3], 0.1, metal, 'box');
+      k.part(arm, 'box', { pos: [0, -0.08, -len * 1.32], size: [0.4, 0.4, 0.4], mat: k.mat({ color: '#444', metalness: 0.5 }) });
+      const column = new Entity('column');
+      root.addChild(column);
+      k.part(column, 'box', { pos: [0, 0, 0], size: [0.26, 0.2, 0.26], mat: metal });
+      const pole = new Entity('pole');
+      column.addChild(pole);
+      k.part(pole, 'cylinder', { pos: [0, -0.5, 0], size: [0.2, 1, 0.2], mat: metal });
+      const feet = new Entity('feet');
+      root.addChild(feet);
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * Math.PI * 2;
-        k.strut(root, [0, baseY + 0.6, arm * 0.75], [Math.sin(a) * 0.8, baseY, arm * 0.75 + Math.cos(a) * 0.8], 0.04, black);
+        k.strut(feet, [0, 0.6, 0], [Math.sin(a) * 0.8, 0, Math.cos(a) * 0.8], 0.04, black);
       }
       break;
     }
@@ -182,4 +202,24 @@ export function buildRig(kit: Kit, parent: Entity, rig: RigType, cameraHeight: n
       break;
   }
   return root;
+}
+
+/**
+ * Poses a jib / crane built by buildRig: the arm reaches from the camera back to the pivot, the
+ * column stands upright under the pivot down to the ground. All positions are world space.
+ */
+export function poseCraneRig(rig: Entity, camera: { x: number; y: number; z: number }, pivot: [number, number, number], groundY: number) {
+  const arm = rig.findByName('arm') as Entity | null;
+  const column = rig.findByName('column') as Entity | null;
+  const pole = rig.findByName('pole') as Entity | null;
+  const feet = rig.findByName('feet') as Entity | null;
+  if (!arm || !column || !pole || !feet) return;
+  arm.setPosition(camera.x, camera.y, camera.z);
+  // arm local −Z points at the pivot
+  arm.lookAt(pivot[0], pivot[1], pivot[2]);
+  column.setPosition(pivot[0], pivot[1] - 0.1, pivot[2]);
+  column.setEulerAngles(0, 0, 0);
+  pole.setLocalScale(1, Math.max(0.05, pivot[1] - 0.1 - groundY), 1);
+  feet.setPosition(pivot[0], groundY, pivot[2]);
+  feet.setEulerAngles(0, 0, 0);
 }

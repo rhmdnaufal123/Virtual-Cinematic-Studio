@@ -23,25 +23,51 @@ shortcuts** (or **?**) shows the same table in the app.
 | Shift / Ctrl held | 3× faster / 4× slower |
 | MMB drag | Pan |
 | Alt + LMB drag | Orbit around the pivot |
-| Wheel | Dolly; in camera view the wheel zooms the focal length |
+| Wheel | Dolly (wheel up = in); in camera view the wheel zooms a zoom lens within its range (primes don't zoom) |
+| Z / X | Roll left / right |
 | F | Frame selection |
-| Gamepad | Left stick move, right stick look, triggers down / up, A = faster |
+| Gamepad | Left stick move, right stick look, triggers down / up, bumpers roll, A = faster |
 
 Toolbar → navigation popover: speed presets (very slow 0.5, slow 1.5, normal 4, fast 9, very
 fast 20 m/s, or custom), look sensitivity (horizontal / vertical), smoothing, invert Y,
-**collision** with environment walls, and **pilot camera** (fly the selected cine camera
-directly).
+**collision** with environment walls, and **pilot camera** (drive the active cine camera,
+see below).
+
+### Piloting a camera on its rig
+
+Inspector → Camera → Rig & body → *Pilot this camera* (or the navigation popover toggle in
+camera view) drives the active camera with the same keys, mouse, sticks and gamepad, limited to
+what its support can do. The camera's transform stays its head position; the rig's base is
+derived from it, so moving the camera with the gizmo moves the whole rig.
+
+| Support | Move / left stick | Up / down (Q / E, ▲ / ▼) | Look / right stick | Roll |
+| --- | --- | --- | --- | --- |
+| Tripod | locked (legs stay put) | centre column, 0.35–2.1 m | pan / tilt | locked by default |
+| Slider | carriage along the rail only, clamped to the rail length | — | pan / tilt | locked by default |
+| Dolly | along the track (clamped) + truck sideways ±1.5 m | pedestal 0.6–1.9 m | pan / tilt | locked by default |
+| Jib / crane | swings and booms the arm about its pivot (−35°…65°, head kept above the floor) | boom | remote head pan / tilt | locked by default |
+| Gimbal / steadicam | walks at operator height, stabilised | height | pan / tilt (limited) | held level by default |
+| Handheld / shoulder | walks at operator height, with the shake setting | height | pan / tilt | allowed (small) |
+| Drone | flies in 3D | climb / descend (kept 0.3 m above the floor) | yaw / gimbal pitch | allowed |
+| Vehicle | drives / steers on the ground at the mount height | — | pan / tilt | locked by default |
+
+Rig & body also sets the rail / track length, the arm length, the roll lock, *Re-lay* (lay the
+track again under the camera along its current heading) and *Reset head & rig* (level the head,
+roll 0, centre the carriage, level the arm). Moves are saved (one undo step per move, with the
+rig state: carriage travel, arm angles) once the camera settles. Track rails, slider legs and the
+crane column stay where the rig stands while the carriage or arm moves; legs, columns and stands
+reach the floor under the camera wherever it is moved.
 
 ## Touch (iPad / phone)
 
 | Gesture | Action |
 | --- | --- |
 | 1-finger drag | Look (fly) or orbit (orbit mode) |
-| Pinch | Dolly |
+| Pinch | Dolly (spread = in) |
 | 2-finger drag | Pan |
 | 2-finger twist | Orbit around the pivot |
 | Tap | Select |
-| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down. Toggle from the *Sticks* tab or View → On-screen joysticks. |
+| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), a speed slider and *Reset*. When piloting, the bar shows the rig and disabled buttons show what it can't do. Toggle from the *Sticks* tab or View → On-screen joysticks. |
 
 A pen (Apple Pencil, Wacom) acts as a precise pointer: tap to select, drag gizmo handles,
 scrub the timeline and drag keys.

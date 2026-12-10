@@ -21,7 +21,8 @@ import { Mannequin } from '@/characters/Mannequin';
 import { AnimationStateMachine, gaitPose } from '@/characters/CharacterAnimator';
 import { ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
 import { buildFixture, buildLightStand } from '@/lighting/LightRig';
-import { buildCameraBody, buildRig } from '@/camera/CameraRig';
+import { buildCameraBody, buildRig, poseCraneRig } from '@/camera/CameraRig';
+import { cranePivot, rigState, settleArm, trackAxis, type RigState } from '@/camera/RigConstraints';
 import { candelaToIntensity, kelvinToRgb, luxToIntensity } from '@/camera/Optics';
 
 export interface ViewContext {
@@ -34,6 +35,8 @@ export interface ViewContext {
   onError: (msg: string) => void;
   /** Layer for camera-body geometry: drawn in the editor view, never by the PIP camera (which sits inside it). */
   bodyLayerId: number;
+  /** Height of the location's floor / stage / terrain under a world point at or below y. */
+  groundBelow: (x: number, y: number, z: number) => number;
 }
 
 export interface TickInfo {
@@ -352,6 +355,11 @@ export class CameraView extends ObjectView {
   private rig: Entity | null = null;
   private rigFrame: Entity;
   private bodyKey = '';
+  /** Rig state while the camera is being piloted (ahead of the saved one). */
+  liveRig: RigState | null = null;
+  private groundBelow(x: number, y: number, z: number) {
+    return this.ctx.groundBelow(x, y, z);
+  }
   /** Render pose after shake and target tracking (world). */
   renderPosition = new Vec3();
   renderRotation = new Vec3();
@@ -367,28 +375,77 @@ export class CameraView extends ObjectView {
   }
   protected updateData() {
     const d = this.data;
-    const key = `${d.bodyId}|${d.lensId}|${d.settings.focalLengthMm}|${JSON.stringify(d.accessories)}|${d.showBody}|${d.rig}|${d.color}|${this.obj.transform.position[1].toFixed(2)}`;
+    const rs = rigState(d.rig, d.rigState);
+    const span = d.rig === 'jib' || d.rig === 'crane' ? rs.arm : rs.length;
+    const key = `${d.bodyId}|${d.lensId}|${d.settings.focalLengthMm}|${JSON.stringify(d.accessories)}|${d.showBody}|${d.color}`;
+    this.rigKey = d.showBody ? `${d.rig}|${span}|${d.color}` : '';
     if (key === this.bodyKey) return;
     this.bodyKey = key;
     this.body?.destroy();
-    this.rig?.destroy();
     this.body = null;
-    this.rig = null;
     if (!d.showBody) return;
     this.body = buildCameraBody(this.ctx.kit, this.head, d);
     for (const r of this.body.findComponents('render') as RenderComponent[]) r.layers = [this.ctx.bodyLayerId];
-    const worldY = this.root.getPosition().y || this.obj.transform.position[1];
-    this.rig = buildRig(this.ctx.kit, this.rigFrame, d.rig, worldY);
+    if (this.bodyHidden) this.body.enabled = false;
+  }
+  private rigKey = '';
+  private rigBuilt = '';
+  private rigHeight = -1;
+  private bodyHidden = false;
+  /**
+   * (Re)builds the support when its type / size changes or the head height above the floor
+   * changes (legs, columns and stands reach the ground wherever the camera is moved).
+   */
+  private syncRig(height: number) {
+    if (this.rigKey === this.rigBuilt && Math.abs(height - this.rigHeight) < 0.01) return;
+    this.rig?.destroy();
+    this.rig = null;
+    this.rigBuilt = this.rigKey;
+    this.rigHeight = height;
+    if (!this.rigKey) return;
+    const d = this.data;
+    const rs = rigState(d.rig, d.rigState);
+    this.rig = buildRig(this.ctx.kit, this.rigFrame, d.rig, height, d.rig === 'jib' || d.rig === 'crane' ? rs.arm : rs.length);
+    if (this.bodyHidden) this.rig.enabled = false;
   }
   setBodyVisible(v: boolean) {
+    this.bodyHidden = !v;
     if (this.body) this.body.enabled = v;
     if (this.rig) this.rig.enabled = v;
   }
-  tick(t: TickInfo) {
-    // rig follows yaw only so tripods/dollies stay upright
-    const r = this.root.getEulerAngles();
-    this.rigFrame.setEulerAngles(0, r.y, 0);
+  /** Places the support under the head: upright, its track / arm where the rig state puts them. */
+  private poseRig() {
     const d = this.data;
+    // heading from the forward vector (not euler readback): upright whatever the tilt
+    const f = this.root.forward;
+    const yaw = (Math.atan2(-f.x, -f.z) * 180) / Math.PI;
+    this.rigFrame.setPosition(this.root.getPosition());
+    const p0 = this.root.getPosition();
+    const g0 = this.groundBelow(p0.x, p0.y, p0.z);
+    this.syncRig(p0.y - g0);
+    const st = this.liveRig ?? settleArm(d.rig, rigState(d.rig, d.rigState), p0.y, g0, yaw);
+    if (d.rig === 'slider' || d.rig === 'dolly') {
+      const axis = trackAxis(d.rig, st, yaw);
+      this.rigFrame.setEulerAngles(0, d.rig === 'slider' ? axis + 90 : axis, 0);
+      const track = this.rig?.findByName('track') as Entity | null;
+      if (track) {
+        if (d.rig === 'slider') track.setLocalPosition(-st.travel, 0, 0);
+        else track.setLocalPosition(-st.truck, 0, st.travel);
+      }
+    } else if (d.rig === 'jib' || d.rig === 'crane') {
+      this.rigFrame.setEulerAngles(0, 0, 0);
+      if (this.rig) {
+        const p = this.root.getPosition();
+        const pivot = cranePivot([p.x, p.y, p.z], st, yaw);
+        poseCraneRig(this.rig, p, pivot, this.groundBelow(pivot[0], pivot[1], pivot[2]));
+      }
+    } else {
+      this.rigFrame.setEulerAngles(0, yaw, 0);
+    }
+  }
+  tick(t: TickInfo) {
+    const d = this.data;
+    this.poseRig();
     // target tracking
     this.head.setLocalEulerAngles(0, 0, 0);
     this.head.setLocalPosition(0, 0, 0);
@@ -413,6 +470,7 @@ export class CameraView extends ObjectView {
     this.renderRotation.copy(this.head.getEulerAngles());
   }
 }
+
 
 // ───────────────────── character ─────────────────────
 export class CharacterView extends ObjectView {

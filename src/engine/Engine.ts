@@ -1,4 +1,5 @@
 import {
+  math,
   ADDRESS_CLAMP_TO_EDGE,
   RENDERSTYLE_SOLID,
   RENDERSTYLE_WIREFRAME,
@@ -56,6 +57,8 @@ import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVe
 import type { Keyframe, VegetationItem } from '@/project/types';
 import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } from './CharacterController';
 import { thinKeys } from './Physics';
+import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, type RigPose, type RigState } from '@/camera/RigConstraints';
+import { getLens } from '@/camera/LensDatabase';
 import { solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
 
 import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
@@ -167,6 +170,8 @@ export class Engine {
   private gizmoDragging = false;
   private pilotDirty = false;
   private pilotIdle = 0;
+  /** Piloted camera: target pose + rig state (from input) and the shown (stabilised) pose. */
+  private pilot: { id: string; rig: CameraData['rig']; pose: RigPose; shown: RigPose; state: RigState; sync: string } | null = null;
   private statsTimer = 0;
   private lastGate = '';
   private overrides = new Map<string, Map<TrackProperty, number[]>>();
@@ -483,6 +488,7 @@ export class Engine {
       kit: this.kit,
       loadTexture: (id, srgb) => this.loadTexture(id, srgb),
       bodyLayerId: this.bodyLayer.id,
+      groundBelow: (x, y, z) => this.groundBelow(x, y, z),
       resolveAsset: (id) => this.resolveAsset(id),
       onAssetLoaded: (objectId, info) => {
         this.gi.markDirty();
@@ -894,22 +900,15 @@ export class Engine {
     const activeCam = this.activeCameraView();
     if (camMode && s.nav.pilotCamera && activeCam && !s.playback.playing) {
       this.nav.ortho = null;
-      this.nav.update(dt);
-      if (this.nav.active) {
-        this.nav.apply(activeCam.root);
-        this.pilotDirty = true;
-        this.pilotIdle = 0;
-      } else if (this.pilotDirty) {
-        this.pilotIdle += dt;
-        if (this.pilotIdle > 0.25) {
-          this.pilotDirty = false;
-          const p = activeCam.root.getLocalPosition();
-          const r = activeCam.root.getLocalEulerAngles();
-          s.setTransform(activeCam.obj.id, { position: [round(p.x), round(p.y), round(p.z)], rotation: [round(r.x, 2), round(r.y, 2), round(r.z, 2)], scale: activeCam.obj.transform.scale });
-        }
+      this.pilotCamera(activeCam, dt);
+    } else {
+      if (this.pilotDirty) {
+        // piloting stopped (playback, view or setting changed) before the move was saved
+        const pv = this.pilot ? this.views.get(this.pilot.id) : null;
+        if (pv instanceof CameraView) this.commitPilot(pv);
+        else this.pilotDirty = false;
       }
-    } else if (!camMode || this.drive) {
-      this.nav.update(dt); // in camera view this only feeds the drive input
+      if (!camMode || this.drive) this.nav.update(dt); // in camera view this only feeds the drive input
     }
 
     this.renderViews(s, scene, dt);
@@ -1501,21 +1500,14 @@ export class Engine {
       const s = useEditor.getState();
       if (s.viewMode === 'camera') {
         if (!s.nav.pilotCamera) {
-          // wheel in camera view = zoom (focal length) for zoom lenses
+          // wheel in camera view = zoom (focal length) within the lens's range; primes don't zoom
           const id = s.scene().activeCameraId;
-          const o = id ? s.scene().objects[id] : null;
-          if (o?.kind === 'camera') {
-            s.updateObject(o.id, (d) => {
-              if (d.kind !== 'camera') return;
-              const st = d.data.settings;
-              st.focalLengthMm = Math.max(1, Math.round(st.focalLengthMm * (e.deltaY > 0 ? 0.95 : 1.05)));
-            }, 'zoom-wheel');
-          }
+          if (id) this.zoomCamera(id, e.deltaY > 0 ? -5 : 5);
           return;
         }
       }
       const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      this.nav.dolly(-delta * 0.01);
+      this.nav.dolly(-delta * 0.01); // wheel up (negative deltaY) = in
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e) || ((e.ctrlKey || e.metaKey || e.altKey) && !/^(Control|Meta|Alt|Shift)/.test(e.code))) return;
@@ -1549,6 +1541,129 @@ export class Engine {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     });
+  }
+
+  // ─────────────────────────── camera pilot on its rig ───────────────────────────
+  private pilotStart(cv: CameraView) {
+    const o = cv.obj;
+    if (o.kind !== 'camera') return null;
+    const t = o.transform;
+    const sync = JSON.stringify([t.position, t.rotation, o.data.rig, o.data.rigState ?? null, o.parentId]);
+    const P = this.pilot;
+    if (P && P.id === o.id && P.rig === o.data.rig && (this.pilotDirty || P.sync === sync)) return P;
+    // world pose of the head (the camera may be parented)
+    const wp = cv.root.getPosition();
+    const pose: RigPose = o.parentId
+      ? (() => {
+          const f = cv.root.forward;
+          const up = cv.root.up;
+          const pitch = (Math.asin(Math.max(-1, Math.min(1, f.y))) * 180) / Math.PI;
+          const yaw = (Math.atan2(-f.x, -f.z) * 180) / Math.PI;
+          const roll = (Math.atan2(-cv.root.right.y, up.y) * 180) / Math.PI;
+          return { position: [wp.x, wp.y, wp.z], yaw, pitch, roll };
+        })()
+      : { position: [...t.position], pitch: t.rotation[0], yaw: t.rotation[1], roll: t.rotation[2] };
+    const state = settleArm(o.data.rig, rigState(o.data.rig, o.data.rigState), pose.position[1], this.groundBelow(pose.position[0], pose.position[1], pose.position[2]), pose.yaw);
+    this.pilot = { id: o.id, rig: o.data.rig, pose, shown: { ...pose, position: [...pose.position] }, state, sync };
+    return this.pilot;
+  }
+
+  /** Drives the active camera from navigation input, within what its support (rig) can move. */
+  private pilotCamera(cv: CameraView, dt: number) {
+    const P = this.pilotStart(cv);
+    if (!P) return;
+    const raw = this.nav.consume(dt);
+    const y = P.pose.position[1];
+    const ground = (x: number, z: number) => this.groundBelow(x, y, z);
+    const next = stepRig(P.rig, P.pose, P.state, { ...raw, dt }, ground);
+    P.pose = next.pose;
+    P.state = next.state;
+    cv.liveRig = P.state;
+    // stabilisation: the shown pose eases toward the target (gimbal / steadicam smoother)
+    const a = 1 - Math.exp(-dt / Math.max(0.01, RIG_SPECS[P.rig].smooth * (0.4 + useEditor.getState().nav.smoothing)));
+    const sh = P.shown;
+    for (let i = 0; i < 3; i++) sh.position[i] += (P.pose.position[i] - sh.position[i]) * a;
+    sh.yaw = math.lerpAngle(sh.yaw, P.pose.yaw, a);
+    sh.pitch += (P.pose.pitch - sh.pitch) * a;
+    sh.roll += (P.pose.roll - sh.roll) * a;
+    cv.root.setPosition(sh.position[0], sh.position[1], sh.position[2]);
+    cv.root.setEulerAngles(sh.pitch, sh.yaw, sh.roll);
+    if (raw.zoom) this.zoomCamera(cv.obj.id, raw.zoom);
+    const settled =
+      Math.abs(sh.position[0] - P.pose.position[0]) + Math.abs(sh.position[1] - P.pose.position[1]) + Math.abs(sh.position[2] - P.pose.position[2]) < 0.002 &&
+      Math.abs(((sh.yaw - P.pose.yaw + 540) % 360) - 180) + Math.abs(sh.pitch - P.pose.pitch) + Math.abs(sh.roll - P.pose.roll) < 0.05;
+    if (this.nav.active) {
+      this.pilotDirty = true;
+      this.pilotIdle = 0;
+    } else if (this.pilotDirty) {
+      this.pilotIdle += dt;
+      if (this.pilotIdle > 0.25 && settled) this.commitPilot(cv);
+    }
+  }
+
+  private commitPilot(cv: CameraView) {
+    const P = this.pilot;
+    if (!P) return;
+    this.pilotDirty = false;
+    cv.root.setPosition(P.pose.position[0], P.pose.position[1], P.pose.position[2]);
+    cv.root.setEulerAngles(P.pose.pitch, P.pose.yaw, P.pose.roll);
+    const o = cv.obj;
+    let position: [number, number, number] = [round(P.pose.position[0]), round(P.pose.position[1]), round(P.pose.position[2])];
+    let rotation: [number, number, number] = [round(P.pose.pitch, 2), round(P.pose.yaw, 2), round(P.pose.roll, 2)];
+    if (o.parentId) {
+      const lp = cv.root.getLocalPosition();
+      const lr = cv.root.getLocalEulerAngles();
+      position = [round(lp.x), round(lp.y), round(lp.z)];
+      rotation = [round(lr.x, 2), round(lr.y, 2), round(lr.z, 2)];
+    }
+    const st = P.state;
+    const rs = { ...st, travel: round(st.travel), truck: round(st.truck), boom: round(st.boom, 2), swing: st.swing == null ? null : round(st.swing, 2), axis: st.axis == null ? null : round(st.axis, 2) };
+    useEditor.getState().mutateScene(
+      (sc) => {
+        const ob = sc.objects[o.id];
+        if (!ob || ob.kind !== 'camera') return;
+        ob.transform = { position, rotation, scale: [...ob.transform.scale] };
+        ob.data.rigState = rs;
+      },
+      { key: `pilot:${o.id}` }
+    );
+    cv.liveRig = null;
+    const after = useEditor.getState().scene().objects[o.id];
+    if (after?.kind === 'camera') P.sync = JSON.stringify([after.transform.position, after.transform.rotation, after.data.rig, after.data.rigState ?? null, after.parentId]);
+  }
+
+  /** Zooms a camera's lens within its focal range (primes don't zoom). steps > 0 = longer. */
+  zoomCamera(id: string, steps: number) {
+    const s = useEditor.getState();
+    const o = s.scene().objects[id];
+    if (o?.kind !== 'camera') return;
+    const lens = getLens(o.data.lensId);
+    if (lens.focalMinMm === lens.focalMaxMm) return;
+    const f = o.data.settings.focalLengthMm;
+    const nf = Math.min(lens.focalMaxMm, Math.max(lens.focalMinMm, Math.round(f * Math.pow(1.01, steps) * 10) / 10));
+    if (nf === f) return;
+    s.updateObject(id, (d) => {
+      if (d.kind === 'camera') d.data.settings.focalLengthMm = nf;
+    }, `zoom-${id}`);
+  }
+
+  /** Returns the piloted (or active) camera's head and support to rest: level, centred on the track. */
+  resetActiveCameraRig() {
+    const cv = this.activeCameraView();
+    if (!cv || cv.obj.kind !== 'camera') return;
+    const P = this.pilotStart(cv);
+    if (!P) return;
+    const y = P.pose.position[1];
+    const r = resetRig(P.rig, P.pose, P.state, (x, z) => this.groundBelow(x, y, z));
+    P.pose = r.pose;
+    P.state = r.state;
+    P.shown = { ...r.pose, position: [...r.pose.position] };
+    this.commitPilot(cv);
+  }
+
+  /** Current pilot rig state for the UI (null when not piloting). */
+  pilotInfo(): { rig: CameraData['rig']; state: RigState } | null {
+    return this.pilot ? { rig: this.pilot.rig, state: this.pilot.state } : null;
   }
 
   // ─────────────────────────── snapping ───────────────────────────

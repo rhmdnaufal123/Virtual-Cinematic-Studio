@@ -1,5 +1,8 @@
-import { useRef, useState, type PointerEvent as RPE } from 'react';
+import { useRef, useState, type PointerEvent as RPE, type ReactNode } from 'react';
 import { engine } from '@/app/engineRef';
+import { useEditor, SPEED_VALUES } from '@/app/store';
+import { RIG_SPECS } from '@/camera/RigConstraints';
+import { RIG_LABELS } from '@/camera/CameraRig';
 
 /** One virtual thumb-stick writing a −1..1 vector into the navigation input. */
 function Stick({ side, label, onChange }: { side: 'left' | 'right'; label: string; onChange: (x: number, y: number) => void }) {
@@ -31,7 +34,7 @@ function Stick({ side, label, onChange }: { side: 'left' | 'right'; label: strin
   };
   return (
     <div
-      className={`pointer-events-auto absolute bottom-4 ${side === 'left' ? 'left-4' : 'right-4'} grid h-[120px] w-[120px] touch-none select-none place-items-center rounded-full border border-white/15 bg-black/25 backdrop-blur-sm`}
+      className={`pointer-events-auto absolute bottom-[max(1rem,env(safe-area-inset-bottom))] ${side === 'left' ? 'left-4' : 'right-4'} grid h-[120px] w-[120px] touch-none select-none place-items-center rounded-full border border-white/15 bg-black/25 backdrop-blur-sm`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         const r = e.currentTarget.getBoundingClientRect();
@@ -43,6 +46,7 @@ function Stick({ side, label, onChange }: { side: 'left' | 'right'; label: strin
       onPointerCancel={end}
       aria-label={label}
       role="slider"
+      data-testid={`stick-${side}`}
     >
       <span className="pointer-events-none absolute top-1.5 text-[9px] uppercase tracking-wider text-white/50">{label}</span>
       <div className="h-12 w-12 rounded-full border border-white/40 bg-white/20 shadow-lg" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
@@ -50,32 +54,90 @@ function Stick({ side, label, onChange }: { side: 'left' | 'right'; label: strin
   );
 }
 
-/** Dual on-screen joysticks + up/down buttons for touch devices. */
+/** A 44 px hold button that writes `v` into an input while pressed. */
+function Hold({ label, title, onHold, disabled }: { label: ReactNode; title: string; onHold: (v: number) => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      className="h-11 w-11 touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        onHold(1);
+      }}
+      onPointerUp={() => onHold(0)}
+      onPointerCancel={() => onHold(0)}
+      onLostPointerCapture={() => onHold(0)}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * On-screen camera controls for touch (and mouse): move / look sticks, up / down (pedestal or
+ * column), roll, zoom (focal length), speed and reset. In camera view with "pilot" on they drive
+ * the active camera within what its rig allows; otherwise they fly the editor camera.
+ */
 export function Joysticks() {
   const nav = () => engine()?.nav;
-  const hold = (key: 'up' | 'down', v: number) => {
+  const viewMode = useEditor((s) => s.viewMode);
+  const pilot = useEditor((s) => s.nav.pilotCamera);
+  const navSet = useEditor((s) => s.nav);
+  const setNav = useEditor((s) => s.setNav);
+  const cam = useEditor((s) => {
+    const id = s.scene().activeCameraId;
+    const o = id ? s.scene().objects[id] : null;
+    return o?.kind === 'camera' ? o : null;
+  });
+  const piloting = viewMode === 'camera' && pilot && !!cam;
+  const spec = piloting ? RIG_SPECS[cam.data.rig] : null;
+  const rollLocked = piloting && (cam.data.rigState?.rollLock ?? spec!.rollLockDefault);
+  const set = (k: 'up' | 'down' | 'roll' | 'zoom', v: number) => {
     const n = nav();
-    if (n) n.input[key] = v;
+    if (n) n.input[k] = v;
   };
+  const speed = navSet.speed === 'custom' ? navSet.customSpeed : SPEED_VALUES[navSet.speed];
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-40">
-      <Stick side="left" label="move" onChange={(x, y) => nav() && (nav()!.input.joyMove = { x, y })} />
-      <Stick side="right" label="look" onChange={(x, y) => nav() && (nav()!.input.joyLook = { x, y })} />
-      <div className="pointer-events-auto absolute bottom-6 left-[150px] flex flex-col gap-2">
-        {(['up', 'down'] as const).map((k) => (
-          <button
-            key={k}
-            type="button"
-            className="h-11 w-11 touch-none select-none rounded-full border border-white/20 bg-black/30 text-[11px] text-white/80 backdrop-blur-sm active:bg-accent/40"
-            onPointerDown={() => hold(k, 1)}
-            onPointerUp={() => hold(k, 0)}
-            onPointerCancel={() => hold(k, 0)}
-            onPointerLeave={() => hold(k, 0)}
-            aria-label={`Move ${k}`}
-          >
-            {k === 'up' ? '▲' : '▼'}
-          </button>
-        ))}
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-48" data-testid="joysticks">
+      <Stick side="left" label={spec?.move === 'locked' ? 'locked' : spec?.move === 'arm' ? 'arm' : 'move'} onChange={(x, y) => nav() && (nav()!.input.joyMove = { x, y })} />
+      <Stick side="right" label={piloting ? 'pan / tilt' : 'look'} onChange={(x, y) => nav() && (nav()!.input.joyLook = { x, y })} />
+      <div className="pointer-events-auto absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-[146px] flex flex-col gap-2">
+        <Hold label="▲" title={spec?.move === 'locked' ? 'Raise centre column' : spec?.move === 'arm' ? 'Boom up' : 'Move up (pedestal)'} onHold={(v) => set('up', v)} disabled={spec?.move === 'rail'} />
+        <Hold label="▼" title={spec?.move === 'locked' ? 'Lower centre column' : spec?.move === 'arm' ? 'Boom down' : 'Move down (pedestal)'} onHold={(v) => set('down', v)} disabled={spec?.move === 'rail'} />
+      </div>
+      <div className="pointer-events-auto absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[146px] flex flex-col gap-2">
+        <div className="flex gap-2">
+          <Hold label="⟲" title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll left'} onHold={(v) => set('roll', -v)} disabled={!!rollLocked} />
+          <Hold label="⟳" title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll right'} onHold={(v) => set('roll', v)} disabled={!!rollLocked} />
+        </div>
+        <div className="flex gap-2">
+          <Hold label="−" title={piloting ? 'Zoom out (zoom lenses)' : 'Dolly back'} onHold={(v) => set('zoom', -v)} />
+          <Hold label="+" title={piloting ? 'Zoom in (zoom lenses)' : 'Dolly in'} onHold={(v) => set('zoom', v)} />
+        </div>
+      </div>
+      <div className="pointer-events-auto absolute bottom-[max(10.25rem,calc(env(safe-area-inset-bottom)+9.25rem))] left-4 flex items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-[11px] text-white/80 backdrop-blur-sm" data-testid="joystick-bar">
+        {piloting && <span className="font-medium text-accent">{RIG_LABELS[cam.data.rig]}</span>}
+        <label className="flex items-center gap-1">
+          Speed
+          <input type="range" aria-label="Movement speed" min={0.1} max={12} step={0.1} value={speed} onChange={(e) => setNav({ speed: 'custom', customSpeed: Number(e.target.value) })} className="h-6 w-24 accent-[var(--color-accent,#f5a524)]" />
+          <span className="w-12 tabular-nums">{speed.toFixed(1)} m/s</span>
+        </label>
+        <button
+          type="button"
+          className="h-8 rounded-full border border-white/20 px-3 active:bg-accent/40"
+          onClick={() => {
+            const e = engine();
+            if (!e) return;
+            if (piloting) e.resetActiveCameraRig();
+            else e.nav.reset();
+          }}
+          title={piloting ? 'Level the head (pan kept), roll 0, centre the carriage / level the arm' : 'Reset the view camera'}
+        >
+          Reset
+        </button>
       </div>
     </div>
   );

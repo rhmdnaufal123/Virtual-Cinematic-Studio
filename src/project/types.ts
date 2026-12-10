@@ -148,6 +148,8 @@ export interface PostFxSettings {
   lutIntensity: number;
 }
 
+import type { RigState } from '@/camera/RigConstraints';
+
 export type RigType = 'tripod' | 'dolly' | 'slider' | 'jib' | 'crane' | 'steadicam' | 'gimbal' | 'drone' | 'vehicle' | 'shoulder' | 'handheld';
 
 export interface CameraData {
@@ -164,6 +166,8 @@ export interface CameraData {
   /** Procedural handheld / steadicam shake amount 0..1. */
   shake: number;
   color: string;
+  /** Support state for piloting on the rig (track travel, crane arm angles, roll lock); see RigConstraints. */
+  rigState?: Partial<RigState>;
 }
 
 export interface ModelData {

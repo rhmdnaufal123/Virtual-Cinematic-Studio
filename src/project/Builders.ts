@@ -41,7 +41,9 @@ export function newCharacter(presetId: string, pos: Vec3T, yaw = 0, over: Partia
 export function newCamera(pos: Vec3T, target: Vec3T, name = 'Camera A', over: Partial<CameraData> = {}, settings: Partial<CameraData['settings']> = {}): SceneObject {
   const base = defaultCameraData(over.bodyId, over.lensId);
   const lens = getLens(base.lensId);
-  const data: CameraData = { ...base, ...over, settings: { ...base.settings, ...settings } };
+  // an explicit `undefined` (e.g. addCamera({ lensId: opts.lensId })) must not wipe the defaults
+  const given = Object.fromEntries(Object.entries(over).filter(([, v]) => v !== undefined)) as Partial<CameraData>;
+  const data: CameraData = { ...base, ...given, settings: { ...base.settings, ...settings } };
   if (!settings.focusDistanceM) {
     const d = Math.hypot(target[0] - pos[0], target[1] - pos[1], target[2] - pos[2]);
     data.settings.focusDistanceM = Math.round(Math.max(lens.minFocusM ?? 0.3, d) * 100) / 100;

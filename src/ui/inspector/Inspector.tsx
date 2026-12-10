@@ -10,6 +10,7 @@ import { LENS_DATABASE, getLens, lensMaxAperture, lensMinAperture } from '@/came
 import { resolveOptics } from '@/camera/CameraOptics';
 import { ANAMORPHIC_SQUEEZES, ASPECT_PRESETS, FPS_PRESETS, ISO_VALUES, KELVIN_PRESETS, SHUTTER_ANGLES, T_STOPS, angleFromShutter, formatDistance, formatShutter, kelvinToRgb, shutterFromAngle } from '@/camera/Optics';
 import { RIG_LABELS } from '@/camera/CameraRig';
+import { RIG_SPECS, rigState } from '@/camera/RigConstraints';
 import { LOOK_PRESETS, applyLook, DEFAULT_POST } from '@/rendering/Looks';
 import { ANIMATION_CLIPS, CHARACTER_PRESETS, JOINTS, JOINT_LABELS, getCharacterPreset } from '@/characters/CharacterLibrary';
 import { FIXTURES, getFixture } from '@/lighting/Fixtures';
@@ -107,6 +108,73 @@ function Readout({ label, value, warn }: { label: string; value: string; warn?: 
     <div className="rounded bg-ink-900 px-1.5 py-1">
       <div className="text-[9px] uppercase tracking-wide text-ink-400">{label}</div>
       <div className={cx('text-[12px] tabular-nums', warn ? 'text-amber-300' : 'text-ink-100')}>{value}</div>
+    </div>
+  );
+}
+
+/** Rig constraint settings: what piloting may move, track / arm size, roll lock, pilot + reset. */
+function RigSettings({ obj, set }: { obj: ObjectOfKind<'camera'>; set: (recipe: (d: Draft<CameraData>) => void, key?: string) => void }) {
+  const d = obj.data;
+  const spec = RIG_SPECS[d.rig];
+  const rs = rigState(d.rig, d.rigState);
+  const piloting = useEditor((s) => s.viewMode === 'camera' && s.nav.pilotCamera && s.scene().activeCameraId === obj.id);
+  const setRs = (p: Partial<typeof rs>, key?: string) => set((x) => void (x.rigState = { ...rigState(x.rig, x.rigState), ...p }), key);
+  return (
+    <div className="space-y-1.5 rounded border border-ink-800 p-2" data-testid="rig-settings">
+      <p className="text-[10px] leading-4 text-ink-400">{spec.help}</p>
+      {(d.rig === 'slider' || d.rig === 'dolly') && (
+        <>
+          <Row label={d.rig === 'slider' ? 'Rail length' : 'Track length'}>
+            <NumberField value={rs.length} min={0.3} max={30} step={0.1} unit="m" onChange={(v) => setRs({ length: Math.max(0.3, v), travel: Math.max(-v / 2, Math.min(v / 2, rs.travel)) }, `rlen-${obj.id}`)} />
+          </Row>
+          <Row label="Carriage" hint="Position along the track (0 = centre)">
+            <span className="flex-1 text-[12px] tabular-nums">
+              {rs.travel.toFixed(2)} m{d.rig === 'dolly' ? ` · truck ${rs.truck.toFixed(2)} m` : ''}
+            </span>
+            <Button size="sm" variant="ghost" title="Lay the track again under the camera, along its current heading" onClick={() => setRs({ axis: null, travel: 0, truck: 0 })}>
+              Re-lay
+            </Button>
+          </Row>
+        </>
+      )}
+      {(d.rig === 'jib' || d.rig === 'crane') && (
+        <>
+          <Row label="Arm length" hint="Pivot to camera">
+            <NumberField value={rs.arm} min={0.8} max={15} step={0.1} unit="m" onChange={(v) => setRs({ arm: Math.max(0.8, v) }, `rarm-${obj.id}`)} />
+          </Row>
+          <Row label="Arm">
+            <span className="flex-1 text-[12px] tabular-nums">boom {rs.boom.toFixed(1)}°{rs.swing != null ? ` · swing ${rs.swing.toFixed(0)}°` : ''}</span>
+          </Row>
+        </>
+      )}
+      {spec.roll > 0 && <Toggle label="Lock roll (level horizon)" checked={rs.rollLock} onChange={(v) => setRs({ rollLock: v })} />}
+      <div className="flex flex-wrap gap-1">
+        <Button
+          size="sm"
+          variant={piloting ? 'primary' : 'default'}
+          title="Look through this camera and drive it with the joysticks, mouse, keyboard or a gamepad, limited to what its support can do"
+          onClick={() => {
+            const S = useEditor.getState();
+            if (piloting) return S.setNav({ pilotCamera: false });
+            S.setActiveCamera(obj.id);
+            S.setViewMode('camera');
+            S.setNav({ pilotCamera: true });
+          }}
+        >
+          {piloting ? 'Stop piloting' : 'Pilot this camera'}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Level the head (pan kept), roll 0, centre the carriage / level the arm"
+          onClick={() => {
+            useEditor.getState().setActiveCamera(obj.id);
+            requestAnimationFrame(() => engine()?.resetActiveCameraRig());
+          }}
+        >
+          Reset head & rig
+        </Button>
+      </div>
     </div>
   );
 }
@@ -402,8 +470,18 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
 
       <Section title="Rig & body" defaultOpen={false}>
         <Row label="Support">
-          <Select value={d.rig} onChange={(v) => set((x) => void (x.rig = v))} options={Object.entries(RIG_LABELS).map(([value, label]) => ({ value: value as CameraData['rig'], label }))} />
+          <Select
+            value={d.rig}
+            onChange={(v) =>
+              set((x) => {
+                x.rig = v;
+                x.rigState = undefined; // a new support starts centred / at its default arm angle
+              })
+            }
+            options={Object.entries(RIG_LABELS).map(([value, label]) => ({ value: value as CameraData['rig'], label }))}
+          />
         </Row>
+        <RigSettings obj={obj} set={set} />
         <Row label="Track target" hint="Camera keeps this object framed (operator follow)">
           <ObjectPicker value={d.targetId} exclude={obj.id} onChange={(v) => set((x) => void (x.targetId = v))} />
         </Row>
