@@ -1520,7 +1520,69 @@ export class Engine {
    * Renders the scene from the active cine camera at a fixed resolution with helpers hidden and
    * calls `grab` right after each rendered frame (the drawing buffer is still valid then).
    */
-  async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal }) {
+  /**
+   * Renders frames from a scene camera. `motionBlur` = sub-frame samples per frame (≥ 2 turns it
+   * on): each frame is the average of that many renders spread over the camera's exposure time
+   * (shutter angle / fps, or the shutter speed), centred on the frame. `quality: 'final'` renders
+   * with the Ultra Cinematic settings for the duration of the render, then restores the editor's.
+   */
+  async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal; motionBlur?: number; quality?: 'preview' | 'final' }) {
+    const samples = Math.max(1, Math.min(32, Math.round(opts.motionBlur ?? 1)));
+    const editorQuality = this.quality;
+    if (opts.quality === 'final') {
+      this.quality = { ...QUALITY_PRESETS.cinematic, preset: 'cinematic', renderScale: 1, adaptive: false, fpsLimit: 0 };
+      this.adaptiveScale = 1;
+      this.applyAnisotropy();
+      this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+    }
+    try {
+      if (samples <= 1) return await this.renderFrames(opts);
+      const acc = document.createElement('canvas');
+      acc.width = opts.width;
+      acc.height = opts.height;
+      const g = acc.getContext('2d')!;
+      const tlFps = useEditor.getState().scene().timeline.fps;
+      const sub: number[] = [];
+      for (const f of opts.frames) {
+        const open = this.shutterFrames(f, opts.cameraId ?? null, tlFps);
+        for (let k = 0; k < samples; k++) sub.push(Math.max(0, f + ((k + 0.5) / samples - 0.5) * open));
+      }
+      await this.renderFrames({
+        ...opts,
+        frames: sub,
+        onFrame: (canvas, i) => {
+          const k = i % samples;
+          // running average: after sample k the canvas holds the mean of samples 0..k
+          g.globalAlpha = 1 / (k + 1);
+          g.drawImage(canvas, 0, 0, opts.width, opts.height);
+          g.globalAlpha = 1;
+          if (k === samples - 1) {
+            const n = (i - k) / samples;
+            return opts.onFrame(acc, n, opts.frames[n]);
+          }
+        }
+      });
+    } finally {
+      if (opts.quality === 'final') {
+        this.quality = editorQuality;
+        this.applyAnisotropy();
+        this.env.sync({ ...useEditor.getState().scene().environment }, this.quality);
+      }
+    }
+  }
+
+  /** Exposure time of the camera that renders `frame`, in timeline frames. */
+  private shutterFrames(frame: number, cameraId: string | null, tlFps: number): number {
+    const scene = useEditor.getState().scene();
+    const id = cameraId ?? (scene.timeline.useCameraCuts ? cameraAtFrame(scene.timeline, frame) : null) ?? scene.activeCameraId;
+    const v = id ? this.views.get(id) : null;
+    if (!(v instanceof CameraView)) return 0.5;
+    const st = v.data.settings;
+    const seconds = st.shutterBySpeed ? st.shutterSpeed : st.shutterAngle / 360 / Math.max(1, st.fps);
+    return Math.min(1, seconds * tlFps);
+  }
+
+  private async renderFrames(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal }) {
     const s = useEditor.getState();
     const prevMode = s.viewMode;
     const prevFrame = s.playback.frame;
@@ -1571,7 +1633,7 @@ export class Engine {
   }
 
   /** Still frame from the active camera at the given size → PNG/JPEG blob. */
-  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null): Promise<Blob> {
+  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null, render: { motionBlur?: number; quality?: 'preview' | 'final' } = {}): Promise<Blob> {
     let out: Blob | null = null;
     await this.renderSequence({
       width,
@@ -1579,6 +1641,7 @@ export class Engine {
       frames: [useEditor.getState().playback.frame],
       cameraId,
       warmup: 4,
+      ...render,
       onFrame: (canvas) => {
         const copy = document.createElement('canvas');
         copy.width = canvas.width;

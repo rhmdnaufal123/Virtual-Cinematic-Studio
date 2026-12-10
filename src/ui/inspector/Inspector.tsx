@@ -380,7 +380,7 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
           </Row>
         )}
         <p className="text-[10px] leading-4 text-ink-400">
-          LUTs are applied after tone mapping, resampled to 16³: use display-referred (Rec.709 / sRGB in → out) LUTs. Log-to-display LUTs expect log footage and will look wrong here. Motion blur is not rendered in real time.
+          LUTs are applied after tone mapping, resampled to 16³: use display-referred (Rec.709 / sRGB in → out) LUTs. Log-to-display LUTs expect log footage and will look wrong here. Motion blur is not shown in real time; Render → Motion blur renders it from this camera's shutter.
         </p>
       </Section>
 

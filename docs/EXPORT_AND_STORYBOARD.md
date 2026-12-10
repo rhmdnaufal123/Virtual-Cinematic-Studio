@@ -20,6 +20,20 @@ camera's delivery aspect (e.g. 1920 × 1016 for 1.89:1 at 1080p width), with eve
 | **Video** | MP4 or WebM, 24 / 25 / 30 / 60 fps, frame range or a shot's range, quality *High* / *Very high*, timeline audio on / off. |
 | **PNG sequence** | Numbered PNGs in a ZIP, for editing or compositing elsewhere. |
 
+Every tab also has:
+
+* **Render quality** — *Final* (default) renders with the Ultra Cinematic settings (TAA, SSAO,
+  4096 shadow maps, 16× anisotropic filtering, volumetric clouds) for the duration of the render
+  and then restores the editor's graphics settings; *Preview* renders with the editor's
+  current settings, which is faster. Together with the Graphics dialog presets these are the
+  three modes of the brief: editor quality (Graphics dialog), preview and final render. Switching
+  never changes the scene.
+* **Motion blur** — off, or 4 / 8 / 16 samples per frame. Each output frame is the average of
+  that many renders spread over the rendering camera's exposure time, centred on the frame:
+  shutter angle ÷ camera fps (180° at 24 fps = 1/48 s), or the shutter speed when the camera is
+  set by speed. Everything that moves blurs — keyframed objects, characters, camera moves,
+  baked physics. Render time grows with the sample count.
+
 ### Video path
 
 1. **WebCodecs** (preferred) through *mediabunny*: the dialog lists the encodable codecs for the

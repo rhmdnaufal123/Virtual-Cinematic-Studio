@@ -249,6 +249,8 @@ export function RenderDialog() {
   const [container, setContainer] = useState<'mp4' | 'webm'>('mp4');
   const [quality, setQuality] = useState<'high' | 'very-high'>('high');
   const [audio, setAudio] = useState(true);
+  const [blur, setBlur] = useState(1);
+  const [rq, setRq] = useState<'preview' | 'final'>('final');
   const [progress, setProgress] = useState<{ p: number; label: string } | null>(null);
   const [support, setSupport] = useState<Awaited<ReturnType<typeof videoSupport>> | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -261,13 +263,13 @@ export function RenderDialog() {
     setProgress({ p: 0, label: 'Preparing…' });
     try {
       if (tab === 'still') {
-        await renderStill({ width: size.width, height: size.height, format: fmt, cameraId: camId || null });
+        await renderStill({ width: size.width, height: size.height, format: fmt, cameraId: camId || null, motionBlur: blur, renderQuality: rq });
         S().toast('Image saved', 'success');
       } else if (tab === 'video') {
-        const r = await renderVideo({ width: size.width, height: size.height, fps, startFrame: range[0], endFrame: range[1], cameraId: camId || null, container, includeAudio: audio, quality, signal: ac.signal, onProgress: (p, label) => setProgress({ p, label }) });
+        const r = await renderVideo({ width: size.width, height: size.height, fps, startFrame: range[0], endFrame: range[1], cameraId: camId || null, container, includeAudio: audio, quality, motionBlur: blur, renderQuality: rq, signal: ac.signal, onProgress: (p, label) => setProgress({ p, label }) });
         S().toast(`Video saved (${r.method}, ${(r.blob.size / 1048576).toFixed(1)} MB)`, 'success');
       } else {
-        await renderImageSequence({ width: size.width, height: size.height, fps, startFrame: range[0], endFrame: range[1], cameraId: camId || null, signal: ac.signal, onProgress: (p, label) => setProgress({ p, label }) });
+        await renderImageSequence({ width: size.width, height: size.height, fps, startFrame: range[0], endFrame: range[1], cameraId: camId || null, motionBlur: blur, renderQuality: rq, signal: ac.signal, onProgress: (p, label) => setProgress({ p, label }) });
         S().toast('Image sequence saved', 'success');
       }
     } catch (e) {
@@ -319,6 +321,36 @@ export function RenderDialog() {
         </div>
         <div className="text-ink-400">
           Output {size.width} × {size.height} px (camera delivery aspect {size.aspect.toFixed(2)}:1, no letterbox bars). Editor helpers, gizmos and overlays are never rendered.
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block">
+            Render quality
+            <Select
+              value={rq}
+              onChange={setRq}
+              options={[
+                { value: 'final', label: 'Final (Ultra Cinematic settings)' },
+                { value: 'preview', label: 'Preview (current editor settings)' }
+              ]}
+            />
+          </label>
+          <label className="block">
+            Motion blur
+            <Select
+              value={blur}
+              onChange={(v) => setBlur(Number(v))}
+              options={[
+                { value: 1, label: 'Off' },
+                { value: 4, label: '4 samples / frame' },
+                { value: 8, label: '8 samples / frame' },
+                { value: 16, label: '16 samples / frame' }
+              ]}
+            />
+          </label>
+        </div>
+        <div className="text-ink-400">
+          {rq === 'final' ? 'Final renders with TAA, SSAO, 4096 shadows and 16× filtering for this render only; your editor graphics settings are restored afterwards.' : 'Preview uses the graphics settings of the editor (faster).'}
+          {blur > 1 && ` Motion blur averages ${blur} renders spread over each camera's shutter (angle ÷ fps, e.g. 180° at 24 fps = 1/48 s), so rendering takes about ${blur}× longer.`}
         </div>
         {tab === 'still' ? (
           <label className="block w-40">

@@ -40,9 +40,9 @@ function requireCamera() {
   return e;
 }
 
-export async function renderStill(opts: { width: number; height: number; format: 'png' | 'jpeg'; quality?: number; cameraId?: string | null }) {
+export async function renderStill(opts: { width: number; height: number; format: 'png' | 'jpeg'; quality?: number; cameraId?: string | null } & RenderLook) {
   const e = requireCamera();
-  const blob = await e.screenshot(opts.width, opts.height, opts.format === 'png' ? 'image/png' : 'image/jpeg', opts.quality ?? 0.92, opts.cameraId);
+  const blob = await e.screenshot(opts.width, opts.height, opts.format === 'png' ? 'image/png' : 'image/jpeg', opts.quality ?? 0.92, opts.cameraId, { motionBlur: opts.motionBlur, quality: opts.renderQuality });
   downloadBlob(blob, `${safeFileName(useEditor.getState().project.name)}-${stamp()}.${opts.format === 'png' ? 'png' : 'jpg'}`);
   return blob;
 }
@@ -98,6 +98,14 @@ export interface VideoRenderOptions {
   quality: 'high' | 'very-high';
   onProgress?: (p: number, label: string) => void;
   signal?: AbortSignal;
+  motionBlur?: number;
+  renderQuality?: 'preview' | 'final';
+}
+
+/** Render look shared by every export: motion-blur samples (1 = off) and preview / final quality. */
+export interface RenderLook {
+  motionBlur?: number;
+  renderQuality?: 'preview' | 'final';
 }
 
 /** Which encoders this browser has. */
@@ -149,6 +157,8 @@ async function renderWebCodecs(o: VideoRenderOptions, codec: VideoCodec): Promis
       frames,
       cameraId: o.cameraId,
       signal: o.signal,
+      motionBlur: o.motionBlur,
+      quality: o.renderQuality,
       onFrame: async (canvas, i) => {
         g.drawImage(canvas, 0, 0, o.width, o.height);
         await video.add(i / o.fps, 1 / o.fps);
@@ -197,6 +207,8 @@ async function renderMediaRecorder(o: VideoRenderOptions): Promise<Blob> {
     frames,
     cameraId: o.cameraId,
     signal: o.signal,
+    motionBlur: o.motionBlur,
+    quality: o.renderQuality,
     onFrame: async (canvas, i) => {
       const due = t0 + (i * 1000) / o.fps;
       const wait = due - performance.now();
@@ -256,6 +268,8 @@ export async function renderImageSequence(o: Omit<VideoRenderOptions, 'container
     frames,
     cameraId: o.cameraId,
     signal: o.signal,
+    motionBlur: o.motionBlur,
+    quality: o.renderQuality,
     onFrame: async (canvas, i) => {
       g.drawImage(canvas, 0, 0);
       const b = await new Promise<Blob>((r) => c.toBlob((x) => r(x!), 'image/png'));

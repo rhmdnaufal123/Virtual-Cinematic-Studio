@@ -178,6 +178,8 @@ render scale.
   editing stops; walls thinner than the probe spacing can leak a little light.
 * Area lights are approximated with spot lights and soft shadows (PCSS); there are no true
   rect-area light integrals.
-* Depth of field, motion blur and lens effects are screen-space approximations. Motion blur is
-  not rendered.
+* Depth of field and lens effects are screen-space approximations. Motion blur is not shown in
+  the real-time viewport; renders can include it (Render → Motion blur), averaged from sub-frame
+  renders over the camera's shutter — accurate in timing, but with few samples a fast object
+  shows as several overlapping copies rather than a smooth streak.
 * Volumetric fog is not lit by the sky dome.
