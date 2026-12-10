@@ -115,6 +115,14 @@ export interface LightData {
   sizeM: number;
   diffusion: number;
   showFixture: boolean;
+  /** Aim: an object the light points at (a reference, not a parent) … */
+  aimTargetId?: string | null;
+  /** … or a fixed world point (picked on a surface). */
+  aimPoint?: Vec3T | null;
+  /** Keep pointing at the target while it or the light moves. */
+  aimFollow?: boolean;
+  /** Rotation locked: the rotate tool leaves this light alone. */
+  aimLock?: boolean;
 }
 
 export interface OpticalFx {

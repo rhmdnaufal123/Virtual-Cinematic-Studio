@@ -1,5 +1,6 @@
 import {
   math,
+  Quat,
   ADDRESS_CLAMP_TO_EDGE,
   RENDERSTYLE_SOLID,
   RENDERSTYLE_WIREFRAME,
@@ -37,7 +38,8 @@ import {
   type TransformGizmo
 } from 'playcanvas';
 import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
-import type { CameraData, SceneDoc, SceneObject, Transform, TrackProperty } from '@/project/types';
+import type { CameraData, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
+import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
 import { engineExposure, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
 import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
@@ -683,6 +685,7 @@ export class Engine {
     if (!this.gizmos) return;
     const ids = s.selection.filter((id) => {
       const o = s.scene().objects[id];
+      if (o?.kind === 'light' && s.gizmoMode === 'rotate' && (o.data.aimLock || (o.data.aimFollow && (o.data.aimTargetId || o.data.aimPoint)))) return false;
       return o && !o.locked;
     });
     const entities = ids.map((id) => this.views.get(id)?.root).filter((e): e is Entity => !!e);
@@ -897,6 +900,7 @@ export class Engine {
     const timelineDriven = s.playback.playing || this.capturing || tl.tracks.length > 0 || frame > 0;
     const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
     for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
+    this.updateAim(dt);
     for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.groundBelow(x, y, z));
 
     // navigation / camera pilot
@@ -1352,6 +1356,39 @@ export class Engine {
         }
       }
     }
+    // light aim: line to the target, target cross, beam footprint at the target
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView) || !v.root.enabled) continue;
+      const d = v.obj.data as LightData;
+      if (!sel.has(v.obj.id) && !(d.aimFollow && ov.lightHelpers)) continue;
+      const tp = this.aimPointOf(d, v.obj.id);
+      if (!tp) continue;
+      const from = v.root.getPosition();
+      const ac = sel.has(v.obj.id) ? new Color(1, 0.8, 0.2) : new Color(1, 0.8, 0.2, 0.45);
+      line(from, tp, ac);
+      const sz = 0.12;
+      line(tp.clone().add(new Vec3(-sz, 0, 0)), tp.clone().add(new Vec3(sz, 0, 0)), ac);
+      line(tp.clone().add(new Vec3(0, -sz, 0)), tp.clone().add(new Vec3(0, sz, 0)), ac);
+      line(tp.clone().add(new Vec3(0, 0, -sz)), tp.clone().add(new Vec3(0, 0, sz)), ac);
+      if (d.type === 'spot' && sel.has(v.obj.id)) {
+        // where the beam lands: outer cone circle on the plane through the target
+        const fwd = v.root.forward;
+        const dist = tp.clone().sub(from).dot(fwd);
+        if (dist > 0.1) {
+          const rad = dist * Math.tan(((d.outerCone / 2) * Math.PI) / 180);
+          const r = v.root.right;
+          const u = v.root.up;
+          const c0 = from.clone().add(fwd.clone().mulScalar(dist));
+          let prev: Vec3 | null = null;
+          for (let i = 0; i <= 40; i++) {
+            const t = (i / 40) * Math.PI * 2;
+            const q = c0.clone().add(r.clone().mulScalar(Math.cos(t) * rad)).add(u.clone().mulScalar(Math.sin(t) * rad));
+            if (prev) line(prev, q, ac);
+            prev = q;
+          }
+        }
+      }
+    }
     // snap feedback: contact outline + travel line
     if (this.snapMarks.length) {
       const now = performance.now();
@@ -1498,6 +1535,11 @@ export class Engine {
         return;
       }
       if (brushActive() && p.button === 0) return; // no picking while a brush is armed
+      if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging && useEditor.getState().aimPick) {
+        const rect = c.getBoundingClientRect();
+        void this.pickAimTarget(e.clientX - rect.left, e.clientY - rect.top);
+        return;
+      }
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging) {
         const rect = c.getBoundingClientRect();
         void this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
@@ -1549,6 +1591,149 @@ export class Engine {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     });
+  }
+
+  // ─────────────────────────── light aim ───────────────────────────
+  /** World point a light aims at: its target object's focus point or its picked point. */
+  aimPointOf(d: LightData, selfId?: string): Vec3 | null {
+    if (d.aimTargetId && d.aimTargetId !== selfId) {
+      const v = this.views.get(d.aimTargetId);
+      if (v) return v.focusPoint().clone();
+    }
+    if (d.aimPoint) return new Vec3(d.aimPoint[0], d.aimPoint[1], d.aimPoint[2]);
+    return null;
+  }
+
+  /** Rotation (in the light's own transform space) that points it at `p`, keeping its roll. */
+  private aimRotation(v: ObjectView, p: Vec3): [number, number, number] | null {
+    const from = v.root.getPosition();
+    const dx = p.x - from.x;
+    const dy = p.y - from.y;
+    const dz = p.z - from.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.05) return null;
+    const yaw = (Math.atan2(-dx, -dz) * 180) / Math.PI;
+    const pitch = (Math.asin(Math.max(-1, Math.min(1, dy / len))) * 180) / Math.PI;
+    const roll = v.obj.transform.rotation[2];
+    if (!v.obj.parentId || !v.root.parent) return [round(pitch, 2), round(yaw, 2), roll];
+    const world = new Quat().setFromEulerAngles(pitch, yaw, roll);
+    const local = v.root.parent.getRotation().clone().invert().mul(world);
+    const e = local.getEulerAngles();
+    return [round(e.x, 2), round(e.y, 2), round(e.z, 2)];
+  }
+
+  /** Whether a light has a beam to aim (omni bulbs / lanterns / practicals don't). */
+  static canAim(d: LightData) {
+    const model = getFixture(d.fixtureId).model;
+    return !(d.type === 'point' && (model === 'bulb' || model === 'lantern' || model === 'practical'));
+  }
+
+  /**
+   * Points a light at an object (a reference — the target is never its parent) or a world point,
+   * optionally keeping it aimed. One undo step.
+   */
+  aimLight(id: string, target: { id?: string | null; point?: Vec3T | null }, follow?: boolean) {
+    const v = this.views.get(id);
+    const s = useEditor.getState();
+    const o = s.scene().objects[id];
+    if (!(v instanceof LightView) || o?.kind !== 'light') return false;
+    const d: LightData = { ...o.data, aimTargetId: target.id ?? null, aimPoint: target.id ? null : (target.point ?? null), aimFollow: follow ?? o.data.aimFollow ?? !!target.id };
+    const p = this.aimPointOf(d, id);
+    const rot = p ? this.aimRotation(v, p) : null;
+    s.mutateScene((sc) => {
+      const ob = sc.objects[id];
+      if (ob?.kind !== 'light') return;
+      ob.data.aimTargetId = d.aimTargetId;
+      ob.data.aimPoint = d.aimPoint;
+      ob.data.aimFollow = d.aimFollow;
+      if (rot) ob.transform = { ...ob.transform, rotation: rot };
+    });
+    return !!rot;
+  }
+
+  private aimCommitT = 0;
+  /** Keeps lights with "follow" pointed at their targets; saves the new aim now and then. */
+  private updateAim(dt: number) {
+    this.aimCommitT += dt;
+    const pending: Array<[string, [number, number, number]]> = [];
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView)) continue;
+      const d = v.obj.data as LightData;
+      if (!d.aimFollow) continue;
+      const p = this.aimPointOf(d, v.obj.id);
+      if (!p) continue;
+      const rot = this.aimRotation(v, p);
+      if (!rot) continue;
+      if (v.obj.parentId) v.root.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+      else v.root.setEulerAngles(rot[0], rot[1], rot[2]);
+      const cur = v.obj.transform.rotation;
+      const diff = Math.abs(rot[0] - cur[0]) + Math.abs(((rot[1] - cur[1] + 540) % 360) - 180) + Math.abs(rot[2] - cur[2]);
+      if (diff > 0.3) pending.push([v.obj.id, rot]);
+    }
+    if (pending.length && this.aimCommitT > 0.4 && !this.gizmoDragging) {
+      this.aimCommitT = 0;
+      useEditor.getState().mutateScene((sc) => {
+        for (const [id, rot] of pending) {
+          const ob = sc.objects[id];
+          if (ob) ob.transform = { ...ob.transform, rotation: rot };
+        }
+      }, { record: false });
+    }
+  }
+
+  /** "Aim at object": the tapped object, or the tapped surface point. */
+  private async pickAimTarget(x: number, y: number) {
+    const s = useEditor.getState();
+    const lightId = s.aimPick;
+    useEditor.setState({ aimPick: null });
+    if (!lightId) return;
+    const dpr = this.app.graphicsDevice.width / Math.max(1, this.canvas.clientWidth);
+    const w = Math.max(1, Math.floor(this.app.graphicsDevice.width / 2));
+    const h = Math.max(1, Math.floor(this.app.graphicsDevice.height / 2));
+    this.picker.resize(w, h);
+    this.picker.prepare(this.view.camera, this.app.scene, [this.app.scene.layers.getLayerByName('World')!]);
+    const hits = await this.picker.getSelectionAsync(Math.floor((x * dpr) / 2) - 1, Math.floor((y * dpr) / 2) - 1, 3, 3);
+    let id: string | null = null;
+    for (const hit of hits) {
+      const node = (hit as { node?: Entity }).node ?? null;
+      const oid = objectIdOf(node);
+      if (oid && oid !== lightId) {
+        id = oid;
+        break;
+      }
+    }
+    const name = (oid: string) => s.scene().objects[oid]?.name ?? 'object';
+    if (id) {
+      this.aimLight(lightId, { id }, true);
+      s.toast(`Aimed at ${name(id)} (follows it)`, 'success', 1800);
+      return;
+    }
+    // a surface of the location: floor, wall, terrain
+    const cam = this.view.camera;
+    const from = cam.screenToWorld(x, y, cam.nearClip);
+    const dir = cam.screenToWorld(x, y, 200).sub(from).normalize();
+    const g = this.env.snapGrid?.raycast(from.x, from.y, from.z, dir.x, dir.y, dir.z, 300);
+    let t = g ? g.t : Infinity;
+    if (dir.y < -0.001) t = Math.min(t, (this.env.heightAt(from.x, from.z) - from.y) / dir.y);
+    if (!Number.isFinite(t) || t <= 0) {
+      s.toast('Nothing there to aim at — tap an object or a surface', 'warning', 2500);
+      return;
+    }
+    const pt: Vec3T = [round(from.x + dir.x * t, 3), round(from.y + dir.y * t, 3), round(from.z + dir.z * t, 3)];
+    this.aimLight(lightId, { point: pt }, false);
+    s.toast('Aimed at the picked point', 'success', 1500);
+  }
+
+  /** Live numbers for the inspector: distance, beam diameter and illuminance at the target. */
+  aimReadout(id: string): { distance: number; beam: number | null; lux: number } | null {
+    const v = this.views.get(id);
+    if (!(v instanceof LightView)) return null;
+    const d = v.obj.data as LightData;
+    const p = this.aimPointOf(d, id);
+    if (!p) return null;
+    const distance = v.root.getPosition().distance(p);
+    const beam = d.type === 'spot' ? 2 * distance * Math.tan(((d.outerCone / 2) * Math.PI) / 180) : null;
+    return { distance, beam, lux: v.illuminanceAt(p) };
   }
 
   // ─────────────────────────── time of day ───────────────────────────

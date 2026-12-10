@@ -37,6 +37,20 @@ dimmer, Kelvin or RGB, beam and field angles, range, shadows on / off, **softnes
 the light switches from PCF to PCSS soft shadows with a penumbra sized from the source size),
 shadow bias, falloff (inverse-square or linear).
 
+### Aim at object (Inspector → Light → Aim)
+
+*Aim at object…* then tap an object (the beam goes to its focus point) or any floor / wall point
+in the viewport (Esc or *Cancel* stops). *Aim at selection* (Shift+click the light and the
+target), *Aim at centre* (of the characters and props), *Aim at camera*, *Clear target*,
+*Reset direction* (target cleared, light levelled, heading kept). *Follow target* keeps the light
+pointed while the target or the light moves (a constraint: the target is a reference, never the
+light's parent, and the aim is saved with the project); *Lock rotation* keeps the rotate tool off
+the light. The viewport draws a line to the target, a cross on it and, for spots, the outer-cone
+circle where the beam lands; the inspector shows the distance, the beam diameter there and the
+illuminance (lux) at the target. Spot / Fresnel / COB / softbox: the beam centre goes to the
+target; panels turn their face to it; tubes keep their own roll. Omni bulbs, lanterns and
+practicals have no beam to aim. Deleting the target leaves the light pointing where it was.
+
 ### Lighting templates
 
 Three-Point, Rembrandt, Butterfly / Paramount, Split, Loop, High Key, Low Key, Film Noir,

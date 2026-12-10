@@ -8,6 +8,29 @@ import { formatDistance, formatShutter } from '@/camera/Optics';
 import { frameToTimecode } from '@/animation/Interpolation';
 
 /** Composition guides, safe areas, letterbox mattes, camera HUD and stats over the viewport. */
+/** Banner while a light waits for its aim target; Esc cancels. */
+function AimPickBanner() {
+  const lightId = useEditor((s) => s.aimPick);
+  const name = useEditor((s) => (s.aimPick ? s.scene().objects[s.aimPick]?.name : null));
+  useEffect(() => {
+    if (!lightId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') useEditor.setState({ aimPick: null });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightId]);
+  if (!lightId) return null;
+  return (
+    <div className="pointer-events-auto absolute left-1/2 top-14 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-accent/60 bg-ink-900/90 px-3 py-1.5 text-[12px] text-ink-100 shadow-lg" data-testid="aim-pick-banner">
+      <span>Tap the object or surface to aim <b>{name}</b> at</span>
+      <button type="button" className="min-h-[32px] rounded-full bg-ink-700 px-3 hover:bg-ink-600" onClick={() => useEditor.setState({ aimPick: null })}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; gate: GateRect | null }) {
   const overlays = useEditor((s) => s.overlays);
   const viewMode = useEditor((s) => s.viewMode);
@@ -33,6 +56,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none">
+      <AimPickBanner />
       {g && <Mattes gate={g} opaque={overlays.letterbox} />}
       {g && (
         <svg className="absolute" style={{ left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` }} viewBox="0 0 1000 1000" preserveAspectRatio="none">

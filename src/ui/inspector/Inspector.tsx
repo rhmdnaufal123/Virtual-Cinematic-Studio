@@ -5,6 +5,7 @@ import { engine } from '@/app/engineRef';
 import type { CameraData, CharacterData, LightData, ObjectOfKind, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, TrackProperty, Transform, Vec3T } from '@/project/types';
 import { DEFAULT_BODY } from '@/engine/Physics';
 import { SnapButtons } from '../viewport/ViewportToolbar';
+import { AimSection } from './AimSection';
 import { CAMERA_DATABASE, getCamera } from '@/camera/CameraDatabase';
 import { LENS_DATABASE, getLens, lensMaxAperture, lensMinAperture } from '@/camera/LensDatabase';
 import { resolveOptics } from '@/camera/CameraOptics';
@@ -614,6 +615,7 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
           </Row>
         )}
       </Section>
+      <AimSection obj={obj} />
       <Section title="Shadows & softness" defaultOpen={false}>
         <Toggle label="Cast shadows" checked={d.castShadows} onChange={(v) => set((x) => void (x.castShadows = v))} />
         <Row label="Resolution">

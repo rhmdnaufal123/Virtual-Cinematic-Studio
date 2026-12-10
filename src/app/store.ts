@@ -108,6 +108,8 @@ export interface EditorState {
   drive: { id: string; recording: boolean } | null;
   /** Time-of-day playback: running clock (speed in clock minutes per second) and an eased jump target. */
   tod: { playing: boolean; speed: number; target: number | null };
+  /** Light waiting for its aim target to be tapped in the viewport (null = not picking). */
+  aimPick: string | null;
   /** Viewport shading (editor only; renders and exports are always lit). */
   shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
@@ -242,6 +244,7 @@ export const useEditor = create<EditorState>()(
     terrainBrush: null,
     drive: null,
     tod: { playing: false, speed: 15, target: null },
+    aimPick: null,
     shading: 'lit',
     nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
     playback: { playing: false, frame: 0, speed: 1 },
@@ -348,6 +351,11 @@ export const useEditor = create<EditorState>()(
         for (const o of Object.values(s.objects)) {
           if (o.kind === 'camera' && o.data.targetId && all.has(o.data.targetId)) o.data.targetId = null;
           if (o.kind === 'character' && o.data.lookAtId && all.has(o.data.lookAtId)) o.data.lookAtId = null;
+          if (o.kind === 'light' && o.data.aimTargetId && all.has(o.data.aimTargetId)) {
+            // keep pointing where the deleted target was
+            o.data.aimTargetId = null;
+            o.data.aimFollow = false;
+          }
         }
       });
       set((st) => void (st.selection = st.selection.filter((id) => !all.has(id))));

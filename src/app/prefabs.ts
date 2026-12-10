@@ -5,7 +5,7 @@ import type { Prefab, ProjectDoc, SceneDoc, SceneObject, Vec3T } from '@/project
 import { createId, makeObject, transform, uniqueName } from '@/project/defaults';
 
 /** Fields that point at other objects; remapped inside a prefab, cleared when they leave it. */
-const REF_FIELDS = ['lookAtId', 'targetId', 'followId', 'attachToId'] as const;
+const REF_FIELDS = ['lookAtId', 'targetId', 'followId', 'attachToId', 'aimTargetId'] as const;
 
 function remapRefs(o: SceneObject, map: Map<string, string>) {
   const d = o.data as unknown as Record<string, unknown>;
