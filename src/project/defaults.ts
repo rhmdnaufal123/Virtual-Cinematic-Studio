@@ -48,7 +48,9 @@ export function defaultCapture(bodyId: string, lensId: string): CaptureSettings 
     focusDistanceM: 3,
     aspectRatio: aspect,
     sensorModeId: m.id,
-    anamorphicSqueeze: lens.anamorphicSqueeze
+    anamorphicSqueeze: lens.anamorphicSqueeze,
+    ndStops: 0,
+    exposureMode: 'manual'
   };
 }
 

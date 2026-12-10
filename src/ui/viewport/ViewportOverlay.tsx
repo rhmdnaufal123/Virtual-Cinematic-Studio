@@ -1,0 +1,187 @@
+import { useEffect, useState } from 'react';
+import type { EngineStats, GateRect } from '@/engine/Engine';
+import { useEditor, useScene } from '@/app/store';
+import { engine } from '@/app/engineRef';
+import type { ResolvedOptics } from '@/camera/CameraOptics';
+import { formatDistance, formatShutter } from '@/camera/Optics';
+import { frameToTimecode } from '@/animation/Interpolation';
+
+/** Composition guides, safe areas, letterbox mattes, camera HUD and stats over the viewport. */
+export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; gate: GateRect | null }) {
+  const overlays = useEditor((s) => s.overlays);
+  const viewMode = useEditor((s) => s.viewMode);
+  const frame = useEditor((s) => s.playback.frame);
+  const multiView = useEditor((s) => s.multiView);
+  const pip = useEditor((s) => s.pip);
+  const scene = useScene();
+  const playbackCam = useEditor((s) => s.playbackCameraId);
+  const [optics, setOptics] = useState<ResolvedOptics | null>(null);
+
+  useEffect(() => {
+    const id = setInterval(() => setOptics(engine()?.currentOptics ?? null), 250);
+    return () => clearInterval(id);
+  }, []);
+
+  const camMode = viewMode === 'camera';
+  const camId = playbackCam ?? scene.activeCameraId;
+  const camObj = camId ? scene.objects[camId] : null;
+  const cam = camObj?.kind === 'camera' ? camObj : null;
+  const g = camMode && gate ? gate : null;
+  const roll = cam?.transform.rotation[2] ?? 0;
+
+  return (
+    <div className="pointer-events-none absolute inset-0 select-none">
+      {g && <Mattes gate={g} opaque={overlays.letterbox} />}
+      {g && (
+        <svg className="absolute" style={{ left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` }} viewBox="0 0 1000 1000" preserveAspectRatio="none">
+          <g stroke="rgba(255,255,255,0.55)" strokeWidth="1.2" fill="none" vectorEffect="non-scaling-stroke">
+            {overlays.thirds && (
+              <>
+                <line x1="333.3" y1="0" x2="333.3" y2="1000" vectorEffect="non-scaling-stroke" />
+                <line x1="666.6" y1="0" x2="666.6" y2="1000" vectorEffect="non-scaling-stroke" />
+                <line x1="0" y1="333.3" x2="1000" y2="333.3" vectorEffect="non-scaling-stroke" />
+                <line x1="0" y1="666.6" x2="1000" y2="666.6" vectorEffect="non-scaling-stroke" />
+              </>
+            )}
+            {overlays.goldenRatio && (
+              <g stroke="rgba(245,165,36,0.7)">
+                {[381.97, 618.03].map((v) => (
+                  <g key={v}>
+                    <line x1={v} y1="0" x2={v} y2="1000" vectorEffect="non-scaling-stroke" />
+                    <line x1="0" y1={v} x2="1000" y2={v} vectorEffect="non-scaling-stroke" />
+                  </g>
+                ))}
+              </g>
+            )}
+            {overlays.symmetry && (
+              <g stroke="rgba(76,201,240,0.6)">
+                <line x1="500" y1="0" x2="500" y2="1000" vectorEffect="non-scaling-stroke" />
+                <line x1="0" y1="500" x2="1000" y2="500" vectorEffect="non-scaling-stroke" />
+                <line x1="0" y1="0" x2="1000" y2="1000" vectorEffect="non-scaling-stroke" />
+                <line x1="1000" y1="0" x2="0" y2="1000" vectorEffect="non-scaling-stroke" />
+              </g>
+            )}
+            {overlays.actionSafe && <rect x="35" y="35" width="930" height="930" stroke="rgba(120,255,140,0.6)" vectorEffect="non-scaling-stroke" />}
+            {overlays.titleSafe && <rect x="50" y="50" width="900" height="900" stroke="rgba(255,120,120,0.6)" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
+            {overlays.safeFrame && <rect x="1" y="1" width="998" height="998" stroke="rgba(245,165,36,0.9)" vectorEffect="non-scaling-stroke" />}
+            {overlays.crosshair && (
+              <g stroke="rgba(255,255,255,0.85)">
+                <line x1="485" y1="500" x2="515" y2="500" vectorEffect="non-scaling-stroke" />
+                <line x1="500" y1="485" x2="500" y2="515" vectorEffect="non-scaling-stroke" />
+              </g>
+            )}
+            {overlays.horizon && (
+              <g transform={`rotate(${-roll} 500 500)`} stroke="rgba(255,220,0,0.8)">
+                <line x1="300" y1="500" x2="460" y2="500" vectorEffect="non-scaling-stroke" />
+                <line x1="540" y1="500" x2="700" y2="500" vectorEffect="non-scaling-stroke" />
+              </g>
+            )}
+          </g>
+          {overlays.goldenSpiral && <GoldenSpiral />}
+        </svg>
+      )}
+
+      {/* HUD */}
+      {camMode && cam && optics && (
+        <div className="absolute left-0 right-0 top-0 flex flex-wrap justify-between gap-2 p-2 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+            <span className="font-semibold text-accent">{cam.name}</span>
+            <span>{optics.bodyName}</span>
+            <span>{optics.lensName}</span>
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+            <span>{optics.focalMm.toFixed(1)}mm</span>
+            <span>T{cam.data.settings.aperture}</span>
+            <span>ISO {cam.data.settings.iso}</span>
+            <span>{cam.data.settings.shutterBySpeed ? formatShutter(optics.shutterSeconds) : `${cam.data.settings.shutterAngle}°`}</span>
+            <span>{cam.data.settings.whiteBalanceK}K</span>
+            {cam.data.settings.ndStops > 0 && <span>ND {cam.data.settings.ndStops.toFixed(1)}</span>}
+            <span>{cam.data.settings.fps} fps</span>
+            <span>{cam.data.settings.aspectRatio}</span>
+            <span>⌀ {formatDistance(cam.data.settings.focusDistanceM)}</span>
+          </div>
+        </div>
+      )}
+      {camMode && cam && optics && (
+        <div className="absolute bottom-2 left-2 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
+          {frameToTimecode(frame, scene.timeline.fps)} · HFOV {optics.fov.horizontal.toFixed(1)}° · DOF {formatDistance(optics.dof.nearM)}–{Number.isFinite(optics.dof.farM) ? formatDistance(optics.dof.farM) : '∞'}
+          {optics.warnings.length > 0 && <div className="mt-0.5 text-amber-300">⚠ {optics.warnings[0]}</div>}
+        </div>
+      )}
+      {!camMode && (
+        <div className="absolute left-2 top-2 rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
+          {multiView ? 'Multi-view · Persp / Top / Front / Side' : viewMode}
+        </div>
+      )}
+      {!camMode && pip && cam && !multiView && (
+        <div className="absolute bottom-[3%] right-[1.2%] rounded-sm px-1 font-mono text-[10px] text-white/80 [text-shadow:0_1px_2px_#000]" style={{ transform: 'translateY(-4px)' }}>
+          PIP · {cam.name}
+        </div>
+      )}
+      {camMode && !cam && (
+        <div className="absolute inset-0 grid place-items-center text-ink-300">No camera in scene — add one from the Cameras panel.</div>
+      )}
+      {overlays.stats && stats && (
+        <div className="absolute bottom-2 right-2 rounded bg-black/55 px-2 py-1 font-mono text-[10px] leading-4 text-white/85">
+          <div>
+            {stats.fps.toFixed(0)} fps · {stats.frameMs.toFixed(1)} ms
+          </div>
+          <div>
+            {stats.drawCalls} draws · {(stats.triangles / 1000).toFixed(0)}k prims
+          </div>
+          <div>
+            {stats.objects} objects · {stats.lights} lights
+          </div>
+          <div>
+            {stats.backend.toUpperCase()} · scale {(stats.renderScale * 100).toFixed(0)}%
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Mattes({ gate, opaque }: { gate: GateRect; opaque: boolean }) {
+  const c = opaque ? 'rgba(0,0,0,1)' : 'rgba(0,0,0,0.72)';
+  return (
+    <>
+      <div className="absolute left-0 right-0 top-0" style={{ height: `${gate.y * 100}%`, background: c }} />
+      <div className="absolute bottom-0 left-0 right-0" style={{ height: `${(1 - gate.y - gate.h) * 100}%`, background: c }} />
+      <div className="absolute" style={{ left: 0, top: `${gate.y * 100}%`, width: `${gate.x * 100}%`, height: `${gate.h * 100}%`, background: c }} />
+      <div className="absolute" style={{ right: 0, top: `${gate.y * 100}%`, width: `${(1 - gate.x - gate.w) * 100}%`, height: `${gate.h * 100}%`, background: c }} />
+    </>
+  );
+}
+
+/** Golden spiral drawn as quarter arcs through successive golden rectangles (normalized frame). */
+function GoldenSpiral() {
+  const phi = 1.61803398875;
+  let x = 0;
+  let y = 0;
+  let w = 1000;
+  let h = 1000;
+  const arcs: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const dir = i % 4;
+    if (dir === 0) {
+      const s = w / phi;
+      arcs.push(`M ${x + s} ${y + h} A ${s} ${h} 0 0 1 ${x} ${y}`);
+      x += s;
+      w -= s;
+    } else if (dir === 1) {
+      const s = h / phi;
+      arcs.push(`M ${x} ${y} A ${w} ${s} 0 0 1 ${x + w} ${y + s}`);
+      y += s;
+      h -= s;
+    } else if (dir === 2) {
+      const s = w / phi;
+      arcs.push(`M ${x + w} ${y} A ${s} ${h} 0 0 1 ${x + w - s} ${y + h}`);
+      w -= s;
+    } else {
+      const s = h / phi;
+      arcs.push(`M ${x + w} ${y + h} A ${w} ${s} 0 0 1 ${x} ${y + h - s}`);
+      h -= s;
+    }
+  }
+  return <path d={arcs.join(' ')} stroke="rgba(245,165,36,0.75)" strokeWidth="1.2" fill="none" vectorEffect="non-scaling-stroke" />;
+}

@@ -170,3 +170,18 @@ export function createFlareShapes(device: GraphicsDevice): Record<string, Textur
     })
   };
 }
+
+/**
+ * Per-camera exposure. The scene exposure stays 1; each camera frame multiplies it by
+ * `scale` through the frame's exposure-scale mechanism, so every camera (main view, PIP,
+ * multi-view) renders with its own physical exposure.
+ */
+export class ExposureEffect extends CameraFrameEffect {
+  scale = 1;
+  constructor(device: GraphicsDevice) {
+    super(device, 'cameraExposure');
+  }
+  get cameraExposureScale() {
+    return this.scale;
+  }
+}

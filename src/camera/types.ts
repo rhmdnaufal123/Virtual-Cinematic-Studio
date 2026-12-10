@@ -129,4 +129,8 @@ export interface CaptureSettings {
   sensorModeId: string;
   /** Overrides the lens squeeze (1 = spherical). */
   anamorphicSqueeze: number;
+  /** Neutral density in stops (internal or front ND). */
+  ndStops: number;
+  /** Manual = physical exposure from ISO/shutter/aperture/ND; auto = metered histogram adaptation. */
+  exposureMode: 'manual' | 'auto';
 }
