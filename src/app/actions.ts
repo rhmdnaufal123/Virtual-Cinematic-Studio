@@ -215,6 +215,11 @@ export async function captureShot(): Promise<Shot | null> {
   const shotType = focal >= 85 ? 'CU' : focal >= 50 ? 'MCU' : focal >= 35 ? 'MS' : focal >= 24 ? 'WS' : 'EWS';
   const n = scene.shots.length + 1;
   const fps = scene.timeline.fps;
+  // Shot range: the camera-cut segment under the playhead, or the whole timeline without cuts.
+  const playhead = s.playback.frame;
+  const cuts = scene.timeline.markers.filter((m) => m.cameraId).map((m) => m.frame).sort((a, b) => a - b);
+  const startFrame = cuts.length ? Math.max(0, ...cuts.filter((f) => f <= playhead)) : 0;
+  const endFrame = cuts.find((f) => f > playhead) ?? scene.timeline.durationFrames;
   const shot: Shot = {
     id: createId('shot'),
     number: `${n}`,
@@ -231,10 +236,10 @@ export async function captureShot(): Promise<Shot | null> {
       .map((o) => o.name)
       .slice(0, 6)
       .join(', '),
-    durationSec: Math.round((scene.timeline.durationFrames / fps) * 10) / 10,
+    durationSec: Math.round(((endFrame - startFrame) / fps) * 10) / 10,
     fps,
-    startFrame: 0,
-    endFrame: scene.timeline.durationFrames,
+    startFrame,
+    endFrame,
     thumbnail: thumb,
     notes: ''
   };

@@ -41,7 +41,8 @@ exactly 2.0 s.
 * a **camera snapshot** (body, lens, every setting, transform),
 * a **blocking snapshot** (transform of every object),
 * shot number, type (EWS … ECU, OTS, POV, insert …), movement, duration, in / out frames,
-  description, lighting notes and general notes.
+  description, lighting notes and general notes. In / out default to the camera-cut segment
+  under the playhead (the whole timeline when there are no cut markers) and can be edited.
 
 In the storyboard: reorder, edit, recapture, delete, **compare** two shots side by side, and
 **continuity**: list every object that moved since the shot was captured, and *Restore
