@@ -131,6 +131,23 @@ export class MeshMerger {
     for (const i of indices) b.idx.push(base + i);
   }
 
+  /** All triangles (world space, 9 floats each) of opaque buckets, for CPU ray queries (snapping). Call before build(). */
+  triangles(): Float32Array {
+    let n = 0;
+    for (const [mat, b] of this.buckets) if (mat.opacity >= 0.5) n += b.idx.length;
+    const out = new Float32Array(n * 3);
+    let o = 0;
+    for (const [mat, b] of this.buckets) {
+      if (mat.opacity < 0.5) continue; // glass / water: not something to stand things on
+      for (const i of b.idx) {
+        out[o++] = b.p[i * 3];
+        out[o++] = b.p[i * 3 + 1];
+        out[o++] = b.p[i * 3 + 2];
+      }
+    }
+    return out;
+  }
+
   /** Builds meshes into an entity (one render component per material bucket). */
   build(device: GraphicsDevice, parent: Entity, name = 'merged', castShadows = true): Entity {
     const e = new Entity(name);

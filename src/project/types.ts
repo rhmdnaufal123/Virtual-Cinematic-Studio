@@ -188,6 +188,8 @@ export interface SceneObjectBase {
   visible: boolean;
   locked: boolean;
   tags: string[];
+  /** Snap reference: the object's real shape (bounds, default), its pivot, or the pivot with an offset (m). */
+  snap?: { ref: 'bounds' | 'pivot' | 'custom'; offset?: number };
 }
 
 export type SceneObject =

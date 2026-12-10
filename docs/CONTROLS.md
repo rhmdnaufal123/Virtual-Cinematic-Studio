@@ -52,7 +52,8 @@ scrub the timeline and drag keys.
 | --- | --- |
 | 1 / 2 / 3 / 4 | Select / move / rotate / scale tool |
 | L | World / local gizmo space |
-| Ctrl while dragging a gizmo | Snap (grid size, angle and scale steps in the magnet popover; surface snapping drops objects onto what is below) |
+| Ctrl while dragging a gizmo | Snap (grid size, angle and scale steps in the magnet popover) |
+| J / Shift+J | Snap selection to the floor / to the surface below |
 | Click / Shift+click / Ctrl+click | Select / add / toggle |
 | Del | Delete |
 | Ctrl+D | Duplicate |
@@ -62,6 +63,19 @@ scrub the timeline and drag keys.
 | Ctrl+S | Save |
 | Ctrl+I | Import files |
 | G | Grid |
+
+**Snapping by real shape** (magnet popover → Snap selection, or Inspector → Transform → Snap):
+objects snap by the world bounds of all their parts, not by their pivot, so a light stand stands
+on its feet with the lamp height unchanged, a tripod puts all three legs on the floor and a table
+rests on its legs. Modes: *Floor* (location floor or terrain), *Surface* (floor or the top of
+whatever is below: a desk, a stage), *Object* (top of another scene object), *Wall* (moved
+against the nearest wall within 8 m and turned to face away from it; lights and cameras face into
+the room), *Ceiling*, *Grid* (pivot X/Z onto the grid). Inspector → *Snap by* chooses the
+reference per object: shape (default), pivot, or pivot with a custom offset. A green contact
+outline and a travel line show where an object landed. *Auto-snap to surface after moving* (magnet
+popover) runs the surface snap after every move with the gizmo. Objects with a position track get
+a key at the current time. Light stands follow the floor below the lamp and stay upright when the
+lamp is tilted.
 
 Hierarchy: drag onto an item to parent, Alt-drop to reorder, drop on empty space to unparent,
 double-click to rename, eye / lock toggles, filter field.

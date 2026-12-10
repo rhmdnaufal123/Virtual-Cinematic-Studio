@@ -230,6 +230,7 @@ export class LightView extends ObjectView {
   readonly emitter: Entity;
   private fixture: Entity | null = null;
   private stand: Entity | null = null;
+  private standHeight = -1;
   private fixtureKey = '';
   /** Animated overrides from the timeline. */
   animOutput: number | null = null;
@@ -254,7 +255,7 @@ export class LightView extends ObjectView {
   protected updateData() {
     this.applyLight();
     const d = this.data;
-    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.useKelvin ? d.kelvin : d.color}|${Math.round(d.dimmer * 10)}|${this.obj.transform.position[1].toFixed(1)}`;
+    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.useKelvin ? d.kelvin : d.color}|${Math.round(d.dimmer * 10)}`;
     if (key !== this.fixtureKey) {
       this.fixtureKey = key;
       this.fixture?.destroy();
@@ -265,11 +266,37 @@ export class LightView extends ObjectView {
         const c = this.colorOf(d);
         const hex = `#${[c.r, c.g, c.b].map((v) => Math.round(Math.min(1, v) * 255).toString(16).padStart(2, '0')).join('')}`;
         this.fixture = buildFixture(this.ctx.kit, this.root, d, hex);
-        if (d.type !== 'directional' && this.obj.parentId === null) {
-          this.stand = buildLightStand(this.ctx.kit, this.root, this.obj.transform.position[1]);
-        }
+        this.standHeight = -1; // (re)built by updateStand with the ground under the light
       }
     }
+  }
+  /**
+   * Keeps the light stand upright under the lamp whatever the lamp's aim, reaching down to the
+   * surface below it (`groundBelow`: floor, stage, terrain). Called every frame by the engine.
+   */
+  updateStand(groundBelow: (x: number, y: number, z: number) => number) {
+    const d = this.data;
+    const want = d.showFixture && d.type !== 'directional' && this.obj.parentId === null && this.root.enabled;
+    if (!want) {
+      if (this.stand) {
+        this.stand.destroy();
+        this.stand = null;
+        this.standHeight = -1;
+      }
+      return;
+    }
+    const p = this.root.getPosition();
+    const h = Math.max(0, p.y - groundBelow(p.x, p.y, p.z));
+    if (!this.stand || Math.abs(h - this.standHeight) > 0.01) {
+      this.stand?.destroy();
+      this.stand = buildLightStand(this.ctx.kit, this.root, h);
+      this.standHeight = h;
+    }
+    // upright, turned only with the lamp's heading
+    const f = this.root.forward;
+    const yaw = Math.abs(f.x) + Math.abs(f.z) > 1e-4 ? (Math.atan2(-f.x, -f.z) * 180) / Math.PI : 0;
+    this.stand.setPosition(p);
+    this.stand.setEulerAngles(0, yaw, 0);
   }
   applyLight() {
     const d = this.data;

@@ -120,6 +120,16 @@ export function focusSelection() {
   engine()?.focusSelection();
 }
 
+export type SnapAction = 'floor' | 'surface' | 'object' | 'wall' | 'ceiling' | 'grid';
+
+/** Snap the selected objects by their real shape (Engine.snapObjects). */
+export function snapSelection(mode: SnapAction) {
+  const s = useEditor.getState();
+  if (!s.selection.length) return s.toast('Select objects to snap first.', 'info');
+  const n = engine()?.snapObjects(s.selection, mode) ?? 0;
+  if (n) s.toast(`Snapped ${n} object${n > 1 ? 's' : ''} to ${mode}.`, 'success', 1500);
+}
+
 /** Keyframe the transform of each selected object at the current frame. */
 export function keySelection() {
   const s = S();

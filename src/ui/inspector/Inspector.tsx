@@ -4,6 +4,7 @@ import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
 import type { CameraData, CharacterData, LightData, ObjectOfKind, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, TrackProperty, Transform, Vec3T } from '@/project/types';
 import { DEFAULT_BODY } from '@/engine/Physics';
+import { SnapButtons } from '../viewport/ViewportToolbar';
 import { CAMERA_DATABASE, getCamera } from '@/camera/CameraDatabase';
 import { LENS_DATABASE, getLens, lensMaxAperture, lensMinAperture } from '@/camera/LensDatabase';
 import { resolveOptics } from '@/camera/CameraOptics';
@@ -74,6 +75,21 @@ function CommonSection({ obj }: { obj: SceneObject }) {
         <Toggle label="Visible" checked={obj.visible} onChange={(v) => S().updateObject(obj.id, (o) => void (o.visible = v))} />
         <Toggle label="Locked" checked={obj.locked} onChange={(v) => S().updateObject(obj.id, (o) => void (o.locked = v))} />
       </div>
+      <Row label="Snap by" hint="What touches the surface when snapping: the object's real shape (default: feet, stand base, legs), its pivot, or the pivot raised by an offset">
+        <div className="flex gap-1">
+          <Select
+            value={obj.snap?.ref ?? 'bounds'}
+            onChange={(v) => S().updateObject(obj.id, (o) => void (o.snap = v === 'bounds' ? undefined : { ref: v, offset: o.snap?.offset ?? 0 }))}
+            options={[
+              { value: 'bounds', label: 'Shape (bounds)' },
+              { value: 'pivot', label: 'Pivot' },
+              { value: 'custom', label: 'Custom pivot offset' }
+            ]}
+          />
+          {obj.snap?.ref === 'custom' && <NumberField value={obj.snap.offset ?? 0} step={0.01} unit="m" onChange={(v) => S().updateObject(obj.id, (o) => void (o.snap = { ref: 'custom', offset: v }), `snapoff-${obj.id}`)} />}
+        </div>
+      </Row>
+      <SnapButtons />
       {k.tracked && <div className="text-[10px] text-accent">Transform is animated — edits at a keyed frame update that key when auto-key is on (key button).</div>}
     </Section>
   );

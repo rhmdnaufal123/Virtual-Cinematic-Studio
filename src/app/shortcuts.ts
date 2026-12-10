@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useEditor } from './store';
-import { addCamera, captureShot, deleteSelection, duplicateSelection, focusSelection, keySelection } from './actions';
+import { addCamera, captureShot, deleteSelection, duplicateSelection, focusSelection, keySelection, snapSelection } from './actions';
 import { saveProject } from '@/project/ProjectIO';
 import { quickScreenshot } from '@/export/Exporters';
 
@@ -74,6 +74,8 @@ export function useShortcuts() {
           return s.setGizmoMode('scale');
         case 'f':
           return focusSelection();
+        case 'j':
+          return snapSelection(e.shiftKey ? 'surface' : 'floor');
         case 'k':
           return keySelection();
         case 'c':

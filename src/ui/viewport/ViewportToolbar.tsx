@@ -1,8 +1,8 @@
 import { useEditor, SPEED_VALUES, type SpeedPreset, type ViewMode } from '@/app/store';
-import { addCamera, captureShot, focusSelection } from '@/app/actions';
+import { addCamera, captureShot, focusSelection, snapSelection, type SnapAction } from '@/app/actions';
 import { Menu } from '../components/Menu';
 import { Icon } from '../components/Icon';
-import { IconButton, NumberField, Slider, Toggle, cx } from '../components/ui';
+import { Button, IconButton, NumberField, Slider, Toggle, cx } from '../components/ui';
 import { overlayMenuItems } from '../layout/TopBar';
 
 const VIEW_LABELS: Record<ViewMode, string> = { perspective: 'Perspective', camera: 'Camera', top: 'Top', front: 'Front', side: 'Side' };
@@ -76,6 +76,31 @@ function Popover({ icon, title, children, active, align = 'left' }: { icon: stri
   );
 }
 
+/** One-shot snaps of the selection (also in the inspector; J = floor, Shift+J = surface). */
+export function SnapButtons() {
+  const has = useEditor((s) => s.selection.length > 0);
+  const items: Array<[SnapAction, string, string]> = [
+    ['floor', 'Floor', 'Rest the bottom of the object (feet, stand base, legs) on the floor or terrain — J'],
+    ['surface', 'Surface', 'Rest it on whatever is directly below: a table, a stage or the floor — Shift+J'],
+    ['object', 'Object', 'Rest it on top of the object below (not the floor)'],
+    ['wall', 'Wall', 'Push it against the nearest wall and turn it to face away from the wall'],
+    ['ceiling', 'Ceiling', 'Raise it until its top touches the ceiling'],
+    ['grid', 'Grid', 'Round the X / Z position to the move step']
+  ];
+  return (
+    <div>
+      <div className="mb-1 text-ink-300">Snap selection to</div>
+      <div className="grid grid-cols-3 gap-1" data-testid="snap-buttons">
+        {items.map(([m, label, title]) => (
+          <Button key={m} size="sm" disabled={!has} title={title} onClick={() => snapSelection(m)}>
+            {label}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SnapPopover() {
   const snap = useEditor((s) => s.snap);
   const setSnap = useEditor((s) => s.setSnap);
@@ -95,7 +120,8 @@ function SnapPopover() {
         <span className="text-ink-300">Scale step</span>
         <NumberField value={snap.scale} min={0.01} step={0.05} onChange={(v) => setSnap({ scale: Math.max(0.01, v) })} />
       </label>
-      <Toggle label="Snap to surface (drop onto floor / objects)" checked={snap.surface} onChange={(v) => setSnap({ surface: v })} />
+      <Toggle label="Auto-snap to surface after moving (rests the object's real shape on what is below)" checked={snap.surface} onChange={(v) => setSnap({ surface: v })} />
+      <SnapButtons />
     </Popover>
   );
 }

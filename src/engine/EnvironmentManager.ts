@@ -29,6 +29,7 @@ import { getProp } from '@/engine/PropLibrary';
 import { LUX_PER_UNIT } from '@/camera/Optics';
 import { hexColor, rng, type Kit } from './Kit';
 import { MeshMerger } from './MeshMerger';
+import { TriGrid } from './SnapWorld';
 import type { Collider } from './NavigationController';
 
 export interface PracticalLight {
@@ -65,6 +66,10 @@ export class EnvironmentManager {
   /** True when the current location has natural terrain that the sculpt brush can shape. */
   sculptable = false;
   sculptGrid: SculptGrid | null = null;
+  /** The location's triangles for snapping ray casts, rebuilt with the location. */
+  snapGrid: TriGrid | null = null;
+  /** Set dressing placed by the location (furniture etc.), separate entities. */
+  propRoot: Entity | null = null;
   private builtEdit: EnvironmentSettings['terrainEdit'] = null;
   private builtVeg: EnvironmentSettings['vegetation'] | null = null;
   practicals: PracticalLight[] = [];
@@ -206,6 +211,8 @@ export class EnvironmentManager {
     preset.build(ctx);
     for (const v of env.vegetation ?? []) placeVegetation(ctx, v);
     this.colliders.push(...merger.colliders);
+    this.snapGrid = new TriGrid(merger.triangles());
+    this.propRoot = propRoot;
     if (!merger.empty) merger.build(this.app.graphicsDevice, this.root, 'env-geometry', true);
     this.heightAt = heightFn;
     this.baseHeightAt = this.sculptable ? (x, z) => heightFn(x, z) - sampleGrid(grid, x, z) : heightFn;
