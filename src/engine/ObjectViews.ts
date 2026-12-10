@@ -11,7 +11,8 @@ import {
   Vec3,
   type AppBase,
   type RenderComponent,
-  type MeshInstance
+  type MeshInstance,
+  type Texture
 } from 'playcanvas';
 import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData, PropData, SceneObject, SplatData, Transform } from '@/project/types';
 import { getProp } from './PropLibrary';
@@ -27,6 +28,8 @@ export interface ViewContext {
   app: AppBase;
   kit: Kit;
   resolveAsset: (id: string) => Promise<{ url: string; fileName: string } | null>;
+  /** Cached texture for a project image asset (sRGB for colour maps, linear for data maps). */
+  loadTexture: (assetId: string, srgb: boolean) => Promise<Texture | null>;
   onAssetLoaded: (objectId: string, info: { animations: string[]; triangles: number; meshes: number }) => void;
   onError: (msg: string) => void;
   /** Layer for camera-body geometry: drawn in the editor view, never by the PIP camera (which sits inside it). */
@@ -62,7 +65,22 @@ export function objectIdOf(node: { parent: unknown } | null): string | null {
   return null;
 }
 
-function applyMaterialOverride(root: Entity, o: MaterialOverride | null, cache: Map<StandardMaterial, StandardMaterial>) {
+type MapSlot = keyof MaterialOverride['maps'];
+/** Material override map slot → StandardMaterial texture property, colour space. */
+const MAP_SLOTS: Array<[MapSlot, 'diffuseMap' | 'normalMap' | 'glossMap' | 'metalnessMap' | 'aoMap' | 'emissiveMap' | 'opacityMap' | 'heightMap', boolean]> = [
+  ['baseColor', 'diffuseMap', true],
+  ['normal', 'normalMap', false],
+  ['roughness', 'glossMap', false],
+  ['metalness', 'metalnessMap', false],
+  ['ao', 'aoMap', false],
+  ['emissive', 'emissiveMap', true],
+  ['opacity', 'opacityMap', false],
+  ['height', 'heightMap', false]
+];
+
+type OverrideMat = StandardMaterial & { __mapsKey?: string };
+
+function applyMaterialOverride(root: Entity, o: MaterialOverride | null, cache: Map<StandardMaterial, StandardMaterial>, ctx: ViewContext) {
   const renders = root.findComponents('render') as RenderComponent[];
   for (const r of renders)
     for (const mi of r.meshInstances) {
@@ -72,30 +90,54 @@ function applyMaterialOverride(root: Entity, o: MaterialOverride | null, cache: 
         mi.material = orig;
         continue;
       }
-      let m = cache.get(orig);
+      let m = cache.get(orig) as OverrideMat | undefined;
       if (!m) {
-        m = orig.clone() as StandardMaterial;
+        m = orig.clone() as OverrideMat;
         cache.set(orig, m);
       }
+      const maps = o.maps ?? {};
       m.useMetalness = true;
       m.diffuse = hexColor(o.baseColor);
       m.metalness = o.metalness;
-      m.gloss = 1 - o.roughness;
-      m.emissive = hexColor(o.emissive);
+      // roughness map: the shader multiplies map × scalar, then inverts to gloss
+      m.glossInvert = !!maps.roughness;
+      m.gloss = maps.roughness ? o.roughness : 1 - o.roughness;
+      // an emissive map needs a non-black tint to show
+      m.emissive = maps.emissive && o.emissive.toLowerCase() === '#000000' ? new Color(1, 1, 1) : hexColor(o.emissive);
       m.emissiveIntensity = o.emissiveIntensity;
       m.opacity = o.opacity;
-      m.blendType = o.opacity < 1 ? 2 : 3; // BLEND_NORMAL : BLEND_NONE
+      m.blendType = o.opacity < 1 || (maps.opacity && o.alphaCutoff <= 0) ? 2 : 3; // BLEND_NORMAL : BLEND_NONE
       m.alphaTest = o.alphaCutoff;
       m.clearCoat = o.clearcoat;
       m.clearCoatGloss = 1 - o.clearcoatRoughness;
-      m.diffuseMapTiling.set(o.tiling[0], o.tiling[1]);
-      m.diffuseMapOffset.set(o.offset[0], o.offset[1]);
-      m.diffuseMapRotation = o.rotation;
-      m.normalMapTiling.set(o.tiling[0], o.tiling[1]);
+      for (const [, prop] of MAP_SLOTS) {
+        m[`${prop}Tiling`].set(o.tiling[0], o.tiling[1]);
+        m[`${prop}Offset`].set(o.offset[0], o.offset[1]);
+        m[`${prop}Rotation`] = o.rotation;
+      }
       m.bumpiness = o.normalStrength;
+      m.heightMapFactor = o.heightScale;
       m.refraction = o.transmission;
       m.refractionIndex = 1 / Math.max(1, o.ior);
       m.thickness = o.thickness;
+      // texture maps: load asynchronously; ignore results if the maps changed meanwhile
+      const key = JSON.stringify(maps);
+      if (m.__mapsKey !== key) {
+        m.__mapsKey = key;
+        const mat = m;
+        for (const [slot, prop, srgb] of MAP_SLOTS) {
+          const id = maps[slot];
+          if (!id) {
+            mat[prop] = orig[prop] ?? null; // keep the model's own map where the override sets none
+            continue;
+          }
+          void ctx.loadTexture(id, srgb).then((tex) => {
+            if (mat.__mapsKey !== key) return;
+            mat[prop] = tex;
+            mat.update();
+          });
+        }
+      }
       m.update();
       mi.material = m;
     }
@@ -179,7 +221,7 @@ export class PropView extends ObjectView {
       else this.ctx.kit.part(this.model, 'box', { pos: [0, 0.5, 0], size: [1, 1, 1], mat: this.ctx.kit.mat({ color: '#888' }) });
       this.matCache.clear();
     }
-    applyMaterialOverride(this.model!, d.material, this.matCache);
+    applyMaterialOverride(this.model!, d.material, this.matCache, this.ctx);
   }
 }
 
@@ -413,7 +455,7 @@ export class ModelView extends ObjectView {
     const d = this.obj.data as ModelData;
     if (d.assetId !== this.loadedId && !this.loading) void this.load(d.assetId);
     else if (this.model) {
-      applyMaterialOverride(this.model, d.material, this.matCache);
+      applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
       if (!prev || prev.clip !== d.clip) this.playClip();
     }
   }
@@ -462,7 +504,7 @@ export class ModelView extends ObjectView {
       }
       this.ctx.onAssetLoaded(this.obj.id, { animations: anims.map((a) => a.name), triangles: Math.round(tris), meshes });
       const d = this.obj.data as ModelData;
-      applyMaterialOverride(this.model, d.material, this.matCache);
+      applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
       this.playClip();
     } catch (e) {
       this.ctx.onError(`Could not load model "${this.obj.name}": ${(e as Error).message}`);

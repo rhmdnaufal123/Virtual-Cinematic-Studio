@@ -42,21 +42,33 @@ export function validateProject(raw: unknown): ProjectDoc {
   return p;
 }
 
-/** Save the current project to IndexedDB (optionally as a named version). */
-export async function saveProject(versionLabel?: string) {
+let lastThumb: { projectId: string; data: string } | null = null;
+
+/**
+ * Save the current project to IndexedDB (optionally as a named version).
+ * A thumbnail is rendered for explicit saves and versions only: rendering it borrows the viewport
+ * for a few frames, which would flicker on every background autosave.
+ */
+export async function saveProject(versionLabel?: string, opts: { thumbnail?: boolean } = {}) {
   if (saving) return;
   saving = true;
   const s = useEditor.getState();
   try {
-    let doc = s.project;
-    try {
-      const thumb = await engine()?.thumbnail(undefined, 320);
-      if (thumb) doc = { ...doc, thumbnail: thumb };
-    } catch {
-      /* thumbnail optional */
+    const projectId = s.project.id;
+    if (opts.thumbnail ?? true) {
+      try {
+        const thumb = await engine()?.thumbnail(undefined, 320);
+        if (thumb) lastThumb = { projectId, data: thumb };
+      } catch {
+        /* thumbnail optional */
+      }
     }
+    // read the project after the (async) thumbnail so edits made meanwhile are included
+    const current = useEditor.getState().project;
+    const thumbnail = lastThumb?.projectId === current.id ? lastThumb.data : current.thumbnail;
+    const doc = thumbnail ? { ...current, thumbnail } : current;
     await Storage.saveProject(doc, versionLabel);
-    useEditor.getState().markSaved();
+    if (useEditor.getState().project === current) useEditor.getState().markSaved();
     if (versionLabel) s.toast(`Saved version “${versionLabel}”`, 'success');
   } catch (e) {
     s.toast(`Save failed: ${(e as Error).message}`, 'error');
@@ -74,11 +86,11 @@ export function startAutosave() {
     if (!s.dirty || s.playback.playing) return;
     const versionDue = Date.now() - lastVersion > 10 * 60_000;
     if (versionDue) lastVersion = Date.now();
-    void saveProject(versionDue ? 'Autosave' : undefined);
+    void saveProject(versionDue ? 'Autosave' : undefined, { thumbnail: versionDue });
   }, AUTOSAVE_MS);
   window.addEventListener('beforeunload', (e) => {
     if (useEditor.getState().dirty) {
-      void saveProject();
+      void saveProject(undefined, { thumbnail: false });
       e.preventDefault();
     }
   });

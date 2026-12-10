@@ -1,5 +1,7 @@
 import {
+  ADDRESS_REPEAT,
   Application,
+  Asset,
   BoundingBox,
   Color,
   DEVICETYPE_WEBGL2,
@@ -21,6 +23,7 @@ import {
   Vec3,
   createGraphicsDevice,
   type GraphicsDevice,
+  type Texture,
   type TransformGizmo
 } from 'playcanvas';
 import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
@@ -263,10 +266,42 @@ export class Engine {
     return url ? { url, fileName: meta.fileName } : null;
   }
 
+  private texCache = new Map<string, Promise<Texture | null>>();
+  /** Loads (once) an image asset as a repeating, mipmapped texture. */
+  private loadTexture(id: string, srgb: boolean): Promise<Texture | null> {
+    const key = `${id}:${srgb ? 's' : 'l'}`;
+    let p = this.texCache.get(key);
+    if (!p) {
+      p = (async () => {
+        const res = await this.resolveAsset(id);
+        if (!res) return null;
+        const asset = new Asset(`${res.fileName}:${key}`, 'texture', { url: res.url, filename: res.fileName }, { srgb } as never);
+        this.app.assets.add(asset);
+        await new Promise<void>((resolve, reject) => {
+          asset.once('load', () => resolve());
+          asset.once('error', (e: unknown) => reject(new Error(String(e))));
+          this.app.assets.load(asset);
+        });
+        const tex = asset.resource as Texture;
+        tex.addressU = ADDRESS_REPEAT;
+        tex.addressV = ADDRESS_REPEAT;
+        tex.anisotropy = 8;
+        return tex;
+      })().catch((e: Error) => {
+        this.texCache.delete(key);
+        this.events.onError?.(`Texture failed to load: ${e.message}`);
+        return null;
+      });
+      this.texCache.set(key, p);
+    }
+    return p;
+  }
+
   private viewContext(): ViewContext {
     return {
       app: this.app,
       kit: this.kit,
+      loadTexture: (id, srgb) => this.loadTexture(id, srgb),
       bodyLayerId: this.bodyLayer.id,
       resolveAsset: (id) => this.resolveAsset(id),
       onAssetLoaded: (objectId, info) => {

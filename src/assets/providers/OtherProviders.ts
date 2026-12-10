@@ -2,7 +2,7 @@ import { unzipSync } from 'fflate';
 import { useEditor } from '@/app/store';
 import { defaultMaterial } from '@/project/defaults';
 import type { AssetLicense } from '@/project/types';
-import { gltfStats, parseGlb } from '../GlbWriter';
+import { gltfStats, packGltf, parseGlb, type GltfJson } from '../GlbWriter';
 import { placeAsset, storeAsset } from '../Importer';
 import { backendHealth, fetchBytes, fetchJson } from './net';
 import type { AssetProvider, ProviderItem } from './types';
@@ -74,7 +74,20 @@ export const Sketchfab: AssetProvider = {
   async download(item, opts) {
     const health = await backendHealth();
     if (!health?.providers.sketchfab?.enabled) throw new Error('Sketchfab downloads need the companion backend with SKETCHFAB_API_TOKEN set (see docs/BACKEND.md). Open the model page to download manually, then import the file.');
-    const bytes = await fetchBytes(`/api/providers/sketchfab/download/${encodeURIComponent(item.id)}`, (l, t) => opts.onProgress?.(t ? l / t : 0, 'Downloading GLB'), opts.signal);
+    let bytes = await fetchBytes(`/api/providers/sketchfab/download/${encodeURIComponent(item.id)}`, (l, t) => opts.onProgress?.(t ? l / t : 0, 'Downloading model'), opts.signal);
+    // models without a GLB come as a glTF ZIP (scene.gltf + buffers + textures): pack it into one GLB
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      opts.onProgress?.(1, 'Packing glTF');
+      const files = unzipSync(bytes);
+      const names = Object.keys(files);
+      const gltfName = names.find((n) => /\.gltf$/i.test(n));
+      if (!gltfName) throw new Error('The Sketchfab archive has no .gltf file.');
+      const dir = gltfName.includes('/') ? gltfName.slice(0, gltfName.lastIndexOf('/') + 1) : '';
+      const json = JSON.parse(new TextDecoder().decode(files[gltfName])) as GltfJson;
+      const { glb, missing } = await packGltf(json, async (uri) => files[dir + decodeURIComponent(uri)] ?? files[decodeURIComponent(uri)] ?? null);
+      if (missing.length) console.warn('Sketchfab glTF: missing files', missing);
+      bytes = glb;
+    }
     const info = parseGlb(bytes);
     const meta = await storeAsset({ name: item.name, type: 'model', fileName: `${item.id}.glb`, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), license: item.license, provider: 'sketchfab', providerAssetId: item.id, thumbnail: item.thumbnail, stats: gltfStats(info.json), tags: ['sketchfab'] });
     placeAsset(meta);
