@@ -61,6 +61,7 @@ Production as one process: `npm run build && STATIC_DIR=dist npm run server`. Se
 | [docs/CAMERAS_AND_OPTICS.md](docs/CAMERAS_AND_OPTICS.md) | Camera / lens database, verification policy, optics maths, exposure model |
 | [docs/LIGHTING_AND_RENDERING.md](docs/LIGHTING_AND_RENDERING.md) | Fixtures, units, sky / environments, post-processing, quality presets, limits |
 | [docs/ANIMATION_AND_TIMELINE.md](docs/ANIMATION_AND_TIMELINE.md) | Keyframes, interpolation, camera moves, characters, physics, audio |
+| [docs/PWA_AND_IPAD.md](docs/PWA_AND_IPAD.md) | Install on iPad / desktop, offline use, saving files on iPad, GitHub Pages hosting |
 | [docs/ASSETS.md](docs/ASSETS.md) | Import formats, online providers and licences, materials |
 | [docs/EXPORT_AND_STORYBOARD.md](docs/EXPORT_AND_STORYBOARD.md) | Stills, video, sequences, storyboard / shot list, project files |
 | [docs/CONTROLS.md](docs/CONTROLS.md) | Desktop, touch, gamepad and pen controls, layouts |

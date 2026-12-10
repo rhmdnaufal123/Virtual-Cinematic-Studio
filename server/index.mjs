@@ -372,7 +372,7 @@ async function sketchfabDownload(uid, res) {
 
 // ─────────────────────────────── static (optional) ───────────────────────────────
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 
 async function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
@@ -388,7 +388,7 @@ async function serveStatic(req, res, pathname) {
   // Only Vite's content-hashed bundles (/assets/*) are immutable; public files such as the
   // decoders under /wasm keep their names across releases.
   const hashed = path.relative(STATIC_DIR, file).split(path.sep)[0] === 'assets';
-  const cache = ext === '.html' ? 'no-cache' : hashed ? 'public, max-age=31536000, immutable' : 'public, max-age=3600';
+  const cache = ext === '.html' || /(^|[/\\])(sw\.js|manifest\.webmanifest)$/.test(file) ? 'no-cache' : hashed ? 'public, max-age=31536000, immutable' : 'public, max-age=3600';
   res.writeHead(200, { 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache, 'Cross-Origin-Opener-Policy': 'same-origin' });
   if (req.method === 'HEAD') return res.end();
   await pipeline(fs.createReadStream(file), res);

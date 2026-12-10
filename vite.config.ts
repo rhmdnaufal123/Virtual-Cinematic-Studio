@@ -2,9 +2,13 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, URL } from 'node:url';
+import { serviceWorker } from './pwa/serviceWorkerPlugin';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  // Relative base: the same build runs at a domain root (backend STATIC_DIR) or under a
+  // sub-path such as GitHub Pages (https://<user>.github.io/<repo>/).
+  base: './',
+  plugins: [react(), tailwindcss(), serviceWorker()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     host: true,

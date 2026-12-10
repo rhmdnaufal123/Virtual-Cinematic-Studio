@@ -1,0 +1,19 @@
+{
+  "name": "Virtual Cinematic Studio",
+  "short_name": "VC Studio",
+  "description": "Browser 3D previsualization studio: sets, real cameras and lenses, lighting, camera moves, timeline and storyboard.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#07080a",
+  "theme_color": "#0b0d10",
+  "categories": ["graphics", "photo", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

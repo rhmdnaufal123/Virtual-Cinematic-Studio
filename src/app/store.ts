@@ -157,7 +157,7 @@ export interface EditorState {
   updateShot: (id: string, recipe: (s: Draft<Shot>) => void) => void;
   removeShot: (id: string) => void;
   moveShot: (id: string, dir: -1 | 1) => void;
-  toast: (message: string, kind?: Toast['kind']) => void;
+  toast: (message: string, kind?: Toast['kind'], ms?: number) => void;
   dismissToast: (id: string) => void;
   markSaved: () => void;
 }
@@ -610,10 +610,10 @@ export const useEditor = create<EditorState>()(
         s.shots.splice(j, 0, it);
       }),
 
-    toast: (message, kind = 'info') => {
+    toast: (message, kind = 'info', ms) => {
       const id = createId('toast');
       set((st) => void st.toasts.push({ id, kind, message }));
-      setTimeout(() => get().dismissToast(id), kind === 'error' ? 7000 : 3500);
+      setTimeout(() => get().dismissToast(id), ms ?? (kind === 'error' ? 7000 : 3500));
     },
     dismissToast: (id) => set((st) => void (st.toasts = st.toasts.filter((t) => t.id !== id))),
     markSaved: () =>

@@ -9,16 +9,8 @@ const AUTOSAVE_MS = 30_000;
 let autosaveTimer = 0;
 let saving = false;
 
-export function downloadBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
+import { downloadBlob } from './FileSave';
+export { downloadBlob };
 
 export function safeFileName(name: string) {
   return name.replace(/[^\w\- .]+/g, '_').trim() || 'project';

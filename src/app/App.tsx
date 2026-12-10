@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { installHint, requestPersistentStorage } from './pwa';
 import { Viewport } from '@/ui/viewport/Viewport';
 import { ViewportToolbar } from '@/ui/viewport/ViewportToolbar';
 import { TopBar } from '@/ui/layout/TopBar';
 import { LeftSidebar, PANELS, PanelContent } from '@/ui/layout/LeftSidebar';
 import { Toasts } from '@/ui/layout/Toasts';
+import { SaveCard } from '@/ui/layout/SaveCard';
 import { Inspector } from '@/ui/inspector/Inspector';
 import { Timeline } from '@/ui/timeline/Timeline';
 import { Storyboard } from '@/ui/storyboard/Storyboard';
@@ -144,6 +146,9 @@ export function App() {
       setReady(true);
       startAutosave();
       AudioManager.init();
+      void requestPersistentStorage();
+      const hint = installHint();
+      if (hint) s.toast(hint, 'info', 12000);
     })();
     return () => {
       alive = false;
@@ -177,7 +182,7 @@ export function App() {
   const bottomOpen = !phone && (ui.timelineOpen || ui.storyboardOpen);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className={cx('flex h-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', !phone && 'pb-[env(safe-area-inset-bottom)]')}>
       <TopBar compact={layout !== 'desktop'} />
       <div className="relative flex min-h-0 flex-1">
         {!phone && <LeftSidebar overlay={tablet} />}
@@ -224,6 +229,7 @@ export function App() {
       {phone && <PhoneShell />}
       <Dialogs />
       <Toasts />
+      <SaveCard />
     </div>
   );
 }
