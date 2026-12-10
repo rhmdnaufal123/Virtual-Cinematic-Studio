@@ -74,6 +74,17 @@ copy is a group named after the prefab, so it moves as one and can be ungrouped.
 saved with the project (JSON / ZIP) and usable in all its scenes. Timeline keyframes are not
 part of a prefab, and editing a prefab does not change copies already placed.
 
+## Top bar
+
+Menus (File, Edit, View, Add, Help; one ☰ menu on phones), project / scene name (opens the
+project manager) with the save state dot, then: undo, redo, save · play / pause, screenshot
+(1080p PNG from the active camera), **render preview** (one frame from the active camera at final
+quality, shown in the app; *Save PNG* downloads it) · storyboard, graphics settings, **project
+settings** (name, scenes, timeline frame rate and duration, library and storage figures),
+**profile & accounts** (cloud account sign-in / sync, connected services such as Sketchfab, this
+device) · Render. On phones the screenshot, preview and project settings buttons move into the
+☰ → File menu.
+
 ## Camera, timeline and output
 
 | Key | Action |

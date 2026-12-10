@@ -49,6 +49,7 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Export project (.json)', icon: 'download', onClick: exportProjectJson },
     { label: 'Export project + assets (.zip)', icon: 'download', onClick: () => void exportProjectZip() },
     { divider: true },
+    { label: 'Render preview (final quality frame)', icon: 'image', onClick: () => dialog('renderPreview') },
     { label: 'Render image / video…', icon: 'video', shortcut: 'Ctrl+R', onClick: () => dialog('render') },
     { label: 'Quick screenshot (PNG)', icon: 'image', shortcut: 'F12', onClick: () => void quickScreenshot() }
   ];
@@ -90,6 +91,7 @@ export function TopBar({ compact }: { compact: boolean }) {
     { divider: true },
     { label: 'Storyboard shot from active camera', icon: 'storyboard', shortcut: 'Ctrl+Shift+S', onClick: () => void captureShot() }
   ];
+  const file2: MenuItem[] = [{ divider: true }, { label: 'Project settings…', icon: 'settings', onClick: () => dialog('projectSettings') }, { label: 'Profile & accounts…', icon: 'user', onClick: () => dialog('profile') }];
   const help: MenuItem[] = [
     { label: 'Welcome & templates', onClick: () => dialog('welcome') },
     { label: 'Keyboard & touch controls', shortcut: '?', onClick: () => dialog('shortcuts') },
@@ -109,11 +111,11 @@ export function TopBar({ compact }: { compact: boolean }) {
         <Menu
           trigger={<Icon name="menu" size={18} />}
           title="Menu"
-          items={[{ heading: 'File' }, ...file, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'Help' }, ...help]}
+          items={[{ heading: 'File' }, ...file, ...file2, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'Help' }, ...help]}
         />
       ) : (
         <nav className="flex items-center">
-          <Menu trigger="File" items={file} />
+          <Menu trigger="File" items={[...file, ...file2]} />
           <Menu trigger="Edit" items={edit} />
           <Menu trigger="View" items={view} />
           <Menu trigger="Add" items={add} />
@@ -131,8 +133,15 @@ export function TopBar({ compact }: { compact: boolean }) {
         <IconButton icon="undo" title="Undo (Ctrl+Z)" disabled={!s.history.past.length} onClick={s.undo} />
         <IconButton icon="redo" title="Redo (Ctrl+Y)" disabled={!s.history.future.length} onClick={s.redo} />
         {!compact && <IconButton icon="save" title="Save (Ctrl+S)" onClick={() => void saveProject()} />}
+        <span className="mx-1 h-5 w-px bg-ink-700" />
+        <IconButton icon={s.playback.playing ? 'pause' : 'play'} title={s.playback.playing ? 'Pause (Space)' : 'Play (Space)'} active={s.playback.playing} onClick={() => s.setPlaying(!s.playback.playing)} />
+        {!compact && <IconButton icon="image" title="Screenshot — 1080p PNG from the active camera (F12)" onClick={() => void quickScreenshot()} />}
+        {!compact && <IconButton icon="eye" title="Render preview — one frame at final quality" onClick={() => dialog('renderPreview')} />}
+        <span className="mx-1 h-5 w-px bg-ink-700" />
         <IconButton icon="storyboard" title="Storyboard" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
         <IconButton icon="settings" title="Graphics settings" onClick={() => dialog('graphics')} />
+        {!compact && <IconButton icon="layout" title="Project settings" onClick={() => dialog('projectSettings')} />}
+        <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
         <button type="button" onClick={() => dialog('render')} className="ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
           <Icon name="video" size={14} />
           {!compact && 'Render'}

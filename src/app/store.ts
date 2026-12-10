@@ -106,7 +106,7 @@ export interface EditorState {
     timelineOpen: boolean;
     timelineHeight: number;
     storyboardOpen: boolean;
-    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates';
+    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview';
     joysticks: boolean;
     sheet: null | 'inspector' | 'library' | 'timeline' | 'storyboard';
   };

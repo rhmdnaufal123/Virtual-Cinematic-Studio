@@ -1,3 +1,4 @@
+import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
@@ -669,6 +670,12 @@ export function Dialogs() {
       return <ShortcutsDialog />;
     case 'about':
       return <AboutDialog />;
+    case 'projectSettings':
+      return <ProjectSettingsDialog />;
+    case 'profile':
+      return <ProfileDialog />;
+    case 'renderPreview':
+      return <RenderPreviewDialog />;
     default:
       return null;
   }

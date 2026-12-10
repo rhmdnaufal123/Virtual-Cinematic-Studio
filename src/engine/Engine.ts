@@ -1527,6 +1527,22 @@ export class Engine {
    * with the Ultra Cinematic settings for the duration of the render, then restores the editor's.
    */
   async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal; motionBlur?: number; quality?: 'preview' | 'final' }) {
+    // one capture at a time: a second request waits (concurrent captures would fight over the
+    // canvas size, the frame and the quality settings)
+    const prev = this.renderLock;
+    let release!: () => void;
+    this.renderLock = new Promise<void>((r) => (release = r));
+    await prev;
+    try {
+      await this.renderSequenceNow(opts);
+    } finally {
+      release();
+    }
+  }
+
+  private renderLock: Promise<void> = Promise.resolve();
+
+  private async renderSequenceNow(opts: Parameters<Engine['renderSequence']>[0]) {
     const samples = Math.max(1, Math.min(32, Math.round(opts.motionBlur ?? 1)));
     const editorQuality = this.quality;
     if (opts.quality === 'final') {
