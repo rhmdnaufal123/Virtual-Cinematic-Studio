@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { cx } from '@/ui/components/ui';
 import type { EngineStats, GateRect } from '@/engine/Engine';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
@@ -13,6 +14,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const frame = useEditor((s) => s.playback.frame);
   const multiView = useEditor((s) => s.multiView);
   const pip = useEditor((s) => s.pip);
+  const joysticks = useEditor((s) => s.ui.joysticks);
   const scene = useScene();
   const playbackCam = useEditor((s) => s.playbackCameraId);
   const [optics, setOptics] = useState<ResolvedOptics | null>(null);
@@ -83,7 +85,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
 
       {/* HUD */}
       {camMode && cam && optics && (
-        <div className="absolute left-0 right-0 top-11 flex flex-wrap justify-between gap-2 px-2 py-1 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
+        <div className="absolute left-0 right-0 top-[84px] sm:top-11 flex flex-wrap justify-between gap-2 px-2 py-1 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
           <div className="flex flex-wrap gap-x-3 gap-y-0.5">
             <span className="font-semibold text-accent">{cam.name}</span>
             <span>{optics.bodyName}</span>
@@ -109,12 +111,12 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
         </div>
       )}
       {!camMode && (
-        <div className="absolute left-2 top-11 rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
+        <div className="absolute left-2 top-11 hidden sm:block rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
           {multiView ? 'Multi-view · Persp / Top / Front / Side' : viewMode}
         </div>
       )}
       {!camMode && pip && cam && !multiView && (
-        <div className="absolute bottom-[3%] right-[1.2%] rounded-sm px-1 font-mono text-[10px] text-white/80 [text-shadow:0_1px_2px_#000]" style={{ transform: 'translateY(-4px)' }}>
+        <div className={cx('absolute right-[1.2%] rounded-sm px-1 font-mono text-[10px] text-white/80 [text-shadow:0_1px_2px_#000]', joysticks ? 'top-[86px]' : 'bottom-[3%] -translate-y-1')}>
           PIP · {cam.name}
         </div>
       )}

@@ -225,6 +225,13 @@ export class EnvironmentManager {
       scene.skybox = null;
       this.sunLux = (s.sunLux * Math.min(1, sunUp / 0.1)) * (1 - clouds * 0.6);
       this.skyLux = s.sunLux * 0.12 * s.skyBrightness * Math.max(0.02, sunUp) + 0.1;
+      // low-power presets skip sky-based environment lighting: approximate it with a flat
+      // sky-tinted ambient term of comparable illuminance so interiors don't go black
+      if (q.skyLighting) scene.ambientLight = new Color(0, 0, 0);
+      else {
+        const a = (this.skyLux * 1.2) / LUX_PER_UNIT;
+        scene.ambientLight = new Color(0.6 * a, 0.7 * a, 0.85 * a);
+      }
     } else {
       this.sky.enabled = false;
       // manual sun / key directional light

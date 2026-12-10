@@ -695,8 +695,11 @@ export class Engine {
     if (pipOn && activeCam && optics) {
       const pc = this.pip.camera!;
       const pw = 0.28;
-      const ph = (pw * canvasAspect) / optics.gate.aspect;
-      pc.rect = new (pc.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof pc.rect)(1 - pw - 0.012, 0.03, pw, Math.min(0.5, ph));
+      const ph = Math.min(0.5, (pw * canvasAspect) / optics.gate.aspect);
+      // with on-screen joysticks the bottom corners are taken: dock the PIP top-right under the toolbar
+      const ch = Math.max(1, this.app.graphicsDevice.canvas.clientHeight);
+      const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - 84 / ch) : 0.03;
+      pc.rect = new (pc.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof pc.rect)(1 - pw - 0.012, py, pw, ph);
       pc.projection = PROJECTION_PERSPECTIVE;
       pc.fov = optics.fov.vertical;
       pc.aspectRatioMode = 1;

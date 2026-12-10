@@ -58,7 +58,7 @@ function ResizeHandle() {
 
 function BottomSheet({ title, onClose, children, tall }: { title: string; onClose: () => void; children: ReactNode; tall?: boolean }) {
   return (
-    <div className={cx('absolute inset-x-0 bottom-0 z-40 flex flex-col rounded-t-2xl border-t border-ink-600 bg-ink-850 shadow-2xl', tall ? 'h-[72%]' : 'h-[55%]')}>
+    <div className={cx('absolute inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex flex-col rounded-t-2xl border-t border-ink-600 bg-ink-850 shadow-2xl', tall ? 'h-[68%]' : 'h-[50%]')}>
       <div className="flex shrink-0 items-center justify-between px-3 pt-1.5">
         <div className="mx-auto h-1 w-10 rounded-full bg-ink-600" />
       </div>
@@ -107,7 +107,7 @@ function PhoneShell() {
           <Storyboard />
         </BottomSheet>
       )}
-      <nav className="flex h-14 shrink-0 items-stretch border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]" aria-label="Panels">
+      <nav className="relative z-50 flex h-[calc(3.5rem+env(safe-area-inset-bottom))] shrink-0 items-stretch border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]" aria-label="Panels">
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => setUi({ sheet: ui.sheet === t.id ? null : t.id })} className={cx('flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px]', ui.sheet === t.id ? 'text-accent' : 'text-ink-300')}>
             <Icon name={t.icon} size={18} />
