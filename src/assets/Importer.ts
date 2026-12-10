@@ -51,6 +51,7 @@ function mimeFor(e: string, type: AssetType): string {
 export async function storeAsset(opts: { name: string; type: AssetType; fileName: string; data: Blob; license?: AssetLicense; provider?: string | null; providerAssetId?: string | null; stats?: AssetMeta['stats']; thumbnail?: string | null; tags?: string[]; description?: string }): Promise<AssetMeta> {
   const id = createId('asset');
   await Storage.putBlob(id, opts.data);
+  const now = Date.now();
   const meta: AssetMeta = {
     id,
     name: opts.name,
@@ -68,8 +69,8 @@ export async function storeAsset(opts: { name: string; type: AssetType; fileName
     folder: opts.type,
     description: opts.description ?? '',
     favorite: false,
-    createdAt: Date.now(),
-    lastUsedAt: Date.now(),
+    createdAt: now,
+    lastUsedAt: now,
     stats: opts.stats ?? null
   };
   useEditor.getState().addAsset(meta);
@@ -86,6 +87,7 @@ function extentOf(meshes: MeshInput[]) {
 export function placeAsset(meta: AssetMeta, point?: Vec3T | null, scale = 1) {
   const s = useEditor.getState();
   const p = point ?? engine()?.placementPoint() ?? [0, 0, 0];
+  s.updateAsset(meta.id, (a) => void (a.lastUsedAt = Date.now()));
   if (meta.type === 'model') {
     s.addObject(makeObject('model', { assetId: meta.id, material: null, clip: meta.stats?.animations?.[0] ?? null, physics: 'none' }, { name: meta.name, transform: transform(p, [0, 0, 0], [scale, scale, scale]) }));
   } else if (meta.type === 'splat') {

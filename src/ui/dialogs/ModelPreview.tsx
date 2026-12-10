@@ -38,6 +38,7 @@ export function replaceSelectedWith(meta: AssetMeta, scale = 1) {
   const scene = s.scene();
   const ids = s.selection.filter((id) => scene.objects[id]);
   if (!ids.length) return 0;
+  s.updateAsset(meta.id, (a) => void (a.lastUsedAt = Date.now()));
   const created: string[] = [];
   for (const id of ids) {
     const old = scene.objects[id];

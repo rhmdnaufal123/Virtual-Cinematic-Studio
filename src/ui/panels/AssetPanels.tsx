@@ -4,7 +4,9 @@ import { ACCEPT, importFiles, placeAsset, type ImportResult } from '@/assets/Imp
 import { NO_FILTERS, PROVIDERS, type ProviderItem, type ProviderKind, type SearchFilters } from '@/assets/providers';
 import { backendHealth, type BackendHealth } from '@/assets/providers/net';
 import { Storage } from '@/project/Storage';
-import type { AssetType } from '@/project/types';
+import type { AssetMeta, AssetType } from '@/project/types';
+import type { Draft } from 'immer';
+import { createId } from '@/project/defaults';
 import { Badge, Button, Chips, cx, Empty, SearchField, Select } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { LicenseInfo } from '../inspector/Inspector';
@@ -85,24 +87,61 @@ export function ImportDropZone() {
   );
 }
 
+type Collection = 'all' | 'fav' | 'recent' | 'downloaded' | 'imported' | `folder:${string}`;
+type SortKey = 'added' | 'used' | 'name' | 'size';
+
+/** Library view of the project's assets: type chips, collections (favourites, recently used,
+ *  downloaded, imported, folders), sort, and per-asset metadata editing. */
 export function AssetsPanel() {
   const assets = useEditor((s) => s.project.assets);
   const [q, setQ] = useState('');
-  const [type, setType] = useState<'all' | AssetType | 'fav'>('all');
+  const [type, setType] = useState<'all' | AssetType>('all');
+  const [coll, setColl] = useState<Collection>('all');
+  const [sort, setSort] = useState<SortKey>('added');
   const [open, setOpen] = useState<string | null>(null);
   const [usage, setUsage] = useState<{ usage: number; quota: number } | null>(null);
   useEffect(() => void Storage.estimate().then(setUsage), [assets.length]);
-  const list = assets.filter((a) => (type === 'all' || (type === 'fav' ? a.favorite : a.type === type)) && (!q || `${a.name} ${a.tags.join(' ')} ${a.fileName}`.toLowerCase().includes(q.toLowerCase())));
+  const folders = [...new Set(assets.map((a) => a.folder).filter(Boolean))].sort();
+  const usedRecently = (a: AssetMeta) => a.lastUsedAt > a.createdAt;
+  const inColl = (a: AssetMeta) =>
+    coll === 'all' ? true : coll === 'fav' ? a.favorite : coll === 'recent' ? usedRecently(a) : coll === 'downloaded' ? !!a.provider : coll === 'imported' ? !a.provider : a.folder === coll.slice(7);
+  const list = assets
+    .filter((a) => (type === 'all' || a.type === type) && inColl(a) && (!q || `${a.name} ${a.tags.join(' ')} ${a.fileName} ${a.folder} ${a.description}`.toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => (coll === 'recent' || sort === 'used' ? b.lastUsedAt - a.lastUsedAt : sort === 'name' ? a.name.localeCompare(b.name) : sort === 'size' ? b.size - a.size : b.createdAt - a.createdAt));
+  const update = (id: string, recipe: (x: Draft<AssetMeta>) => void) => useEditor.getState().updateAsset(id, recipe);
   return (
     <div className="space-y-2 p-2">
       <ImportDropZone />
-      <SearchField value={q} onChange={setQ} placeholder="Search project assets…" />
+      <SearchField value={q} onChange={setQ} placeholder="Search name, tag, folder…" />
+      <div className="grid grid-cols-2 gap-1" aria-label="Asset collection and sort">
+        <Select<Collection>
+          value={coll}
+          onChange={setColl}
+          options={[
+            { value: 'all', label: 'All assets' },
+            { value: 'fav', label: '★ Favourites' },
+            { value: 'recent', label: 'Recently used' },
+            { value: 'downloaded', label: 'Downloaded (online)' },
+            { value: 'imported', label: 'Imported files' },
+            ...folders.map((f) => ({ value: `folder:${f}` as Collection, label: `📁 ${f}` }))
+          ]}
+        />
+        <Select<SortKey>
+          value={coll === 'recent' ? 'used' : sort}
+          onChange={setSort}
+          options={[
+            { value: 'added', label: 'Newest first' },
+            { value: 'used', label: 'Last used' },
+            { value: 'name', label: 'Name A–Z' },
+            { value: 'size', label: 'Largest first' }
+          ]}
+        />
+      </div>
       <Chips
         value={type}
         onChange={setType}
         items={[
           { value: 'all', label: 'All' },
-          { value: 'fav', label: '★' },
           { value: 'model', label: 'Models' },
           { value: 'texture', label: 'Textures' },
           { value: 'hdri', label: 'HDRI' },
@@ -112,16 +151,18 @@ export function AssetsPanel() {
       />
       <div className="space-y-1">
         {list.map((a) => (
-          <div key={a.id} className="rounded-md border border-ink-700 bg-ink-800">
+          <div key={a.id} className="rounded-md border border-ink-700 bg-ink-800" data-testid="asset-row">
             <div className="flex items-center gap-2 p-1.5">
               {a.thumbnail ? <img src={a.thumbnail} alt="" className="h-9 w-9 shrink-0 rounded object-cover" /> : <div className="grid h-9 w-9 shrink-0 place-items-center rounded bg-ink-900"><Icon name={TYPE_ICON[a.type]} size={16} className="text-ink-300" /></div>}
               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(open === a.id ? null : a.id)}>
                 <div className="truncate text-[12px]">{a.name}</div>
                 <div className="truncate text-[10px] text-ink-400">
                   {a.type} · {(a.size / 1048576).toFixed(1)} MB{a.provider ? ` · ${a.provider}` : ''}
+                  {a.folder ? ` · ${a.folder}` : ''}
+                  {a.tags.length ? ` · #${a.tags.join(' #')}` : ''}
                 </div>
               </button>
-              <button type="button" title="Favourite" className={a.favorite ? 'text-accent' : 'text-ink-500 hover:text-ink-200'} onClick={() => useEditor.getState().updateAsset(a.id, (x) => void (x.favorite = !x.favorite))}>
+              <button type="button" title="Favourite" aria-label="Favourite" className={a.favorite ? 'text-accent' : 'text-ink-500 hover:text-ink-200'} onClick={() => update(a.id, (x) => void (x.favorite = !x.favorite))}>
                 ★
               </button>
               {a.type === 'model' && (
@@ -142,18 +183,56 @@ export function AssetsPanel() {
                   <div className="text-ink-400">
                     {a.stats.triangles !== undefined && `${a.stats.triangles.toLocaleString()} tris · `}
                     {a.stats.materials !== undefined && `${a.stats.materials} materials · `}
+                    {a.stats.bounds && `${a.stats.bounds.map((v) => v.toFixed(2)).join(' × ')} m · `}
                     {a.stats.animations?.length ? `animations: ${a.stats.animations.join(', ')}` : 'no animations'}
                   </div>
                 )}
-                <div className="flex gap-1">
+                <label className="block">
+                  <span className="text-ink-400">Folder</span>
+                  <input
+                    className="mt-0.5 w-full rounded border border-ink-600 bg-ink-900 px-1.5 py-1 text-[11px]"
+                    list="vcs-asset-folders"
+                    defaultValue={a.folder}
+                    placeholder="e.g. Props / Office"
+                    aria-label="Asset folder"
+                    onBlur={(e) => update(a.id, (x) => void (x.folder = e.target.value.trim()))}
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-ink-400">Tags (comma separated)</span>
+                  <input
+                    className="mt-0.5 w-full rounded border border-ink-600 bg-ink-900 px-1.5 py-1 text-[11px]"
+                    defaultValue={a.tags.join(', ')}
+                    aria-label="Asset tags"
+                    onBlur={(e) => update(a.id, (x) => void (x.tags = [...new Set(e.target.value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))]))}
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-ink-400">Description</span>
+                  <textarea
+                    rows={2}
+                    className="mt-0.5 w-full resize-y rounded border border-ink-600 bg-ink-900 px-1.5 py-1 text-[11px]"
+                    defaultValue={a.description}
+                    aria-label="Asset description"
+                    onBlur={(e) => update(a.id, (x) => void (x.description = e.target.value))}
+                  />
+                </label>
+                <div className="text-[10px] text-ink-500">
+                  Added {new Date(a.createdAt).toLocaleString()}
+                  {usedRecently(a) && ` · last used ${new Date(a.lastUsedAt).toLocaleString()}`}
+                </div>
+                <div className="flex flex-wrap gap-1">
                   <Button
                     size="sm"
                     onClick={() => {
                       const n = prompt('Rename asset', a.name);
-                      if (n) useEditor.getState().updateAsset(a.id, (x) => void (x.name = n));
+                      if (n) update(a.id, (x) => void (x.name = n));
                     }}
                   >
                     Rename
+                  </Button>
+                  <Button size="sm" onClick={() => void duplicateAsset(a)} title="Independent copy (own name, folder, tags and material edits)">
+                    Duplicate
                   </Button>
                   <Button
                     size="sm"
@@ -173,8 +252,13 @@ export function AssetsPanel() {
             )}
           </div>
         ))}
-        {!list.length && <Empty>No assets yet. Import files or browse online libraries.</Empty>}
+        {!list.length && <Empty>{assets.length ? 'No assets match this view.' : 'No assets yet. Import files or browse online libraries.'}</Empty>}
       </div>
+      <datalist id="vcs-asset-folders">
+        {folders.map((f) => (
+          <option key={f} value={f} />
+        ))}
+      </datalist>
       {usage && (
         <div className="text-[10px] text-ink-400">
           Browser storage: {(usage.usage / 1048576).toFixed(0)} MB used of {(usage.quota / 1073741824).toFixed(1)} GB available
@@ -182,6 +266,21 @@ export function AssetsPanel() {
       )}
     </div>
   );
+}
+
+async function duplicateAsset(a: AssetMeta) {
+  const id = createId('asset');
+  if (a.storage === 'local') {
+    const blob = await Storage.getBlob(a.id);
+    if (!blob) {
+      useEditor.getState().toast('The stored file for this asset is missing — cannot duplicate.', 'error');
+      return;
+    }
+    await Storage.putBlob(id, blob);
+  }
+  const now = Date.now();
+  useEditor.getState().addAsset({ ...structuredClone(a), id, name: `${a.name} copy`, favorite: false, createdAt: now, lastUsedAt: now });
+  useEditor.getState().toast(`Duplicated “${a.name}”`, 'success');
 }
 
 export function OnlinePanel() {
