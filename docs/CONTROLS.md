@@ -66,6 +66,14 @@ scrub the timeline and drag keys.
 Hierarchy: drag onto an item to parent, Alt-drop to reorder, drop on empty space to unparent,
 double-click to rename, eye / lock toggles, filter field.
 
+**Prefabs** (Edit → Save selection as prefab, or Add → Props → Prefabs → Save selection): the
+selected objects and their children are stored in the project, positioned around their centre at
+floor level, with references between them (a light aimed at a desk, a camera's look-at target)
+kept. Click a prefab to place a copy in front of the camera, or drag it into the viewport; each
+copy is a group named after the prefab, so it moves as one and can be ungrouped. Prefabs are
+saved with the project (JSON / ZIP) and usable in all its scenes. Timeline keyframes are not
+part of a prefab, and editing a prefab does not change copies already placed.
+
 ## Camera, timeline and output
 
 | Key | Action |

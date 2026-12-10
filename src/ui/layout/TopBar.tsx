@@ -1,5 +1,6 @@
 import { useEditor, type Overlays } from '@/app/store';
 import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot } from '@/app/actions';
+import { saveSelectionAsPrefab } from '@/app/prefabs';
 import { saveProject, exportProjectJson, exportProjectZip } from '@/project/ProjectIO';
 import { quickScreenshot } from '@/export/Exporters';
 import { Menu, type MenuItem } from '../components/Menu';
@@ -58,6 +59,7 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Duplicate', icon: 'copy', shortcut: 'Ctrl+D', disabled: !s.selection.length, onClick: duplicateSelection },
     { label: 'Delete', icon: 'trash', shortcut: 'Del', disabled: !s.selection.length, onClick: deleteSelection },
     { label: 'Group', icon: 'group', shortcut: 'Ctrl+G', onClick: addGroup },
+    { label: 'Save selection as prefab…', icon: 'box', disabled: !s.selection.length, onClick: () => { const n = prompt('Prefab name', ''); if (n !== null) saveSelectionAsPrefab(n); } },
     { label: 'Select all', shortcut: 'Ctrl+A', onClick: () => s.select(s.scene().order) },
     { label: 'Deselect', shortcut: 'Esc', onClick: () => s.select([]) },
     { label: 'Frame selection', icon: 'focus', shortcut: 'F', onClick: focusSelection }

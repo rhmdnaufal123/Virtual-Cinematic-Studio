@@ -390,6 +390,21 @@ export interface AssetMeta {
   stats: { triangles?: number; meshes?: number; materials?: number; textures?: number; animations?: string[]; bounds?: [number, number, number] } | null;
 }
 
+/**
+ * A reusable set of objects saved from a scene. Root objects are stored relative to the prefab
+ * pivot (centre of the roots at floor level); children keep their local transforms. Objects keep
+ * their asset references, so a prefab belongs to the project that holds those assets.
+ */
+export interface Prefab {
+  id: string;
+  name: string;
+  createdAt: number;
+  /** Ids (inside `objects`) of the top-level objects. */
+  rootIds: string[];
+  objects: SceneObject[];
+  thumbnail: string | null;
+}
+
 export interface ProjectDoc {
   format: 'vcs-project';
   formatVersion: 1;
@@ -400,5 +415,6 @@ export interface ProjectDoc {
   scenes: SceneDoc[];
   activeSceneId: string;
   assets: AssetMeta[];
+  prefabs?: Prefab[];
   thumbnail: string | null;
 }

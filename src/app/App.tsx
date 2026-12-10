@@ -1,3 +1,4 @@
+import { placePrefab } from './prefabs';
 import { useEffect, useState, type ReactNode } from 'react';
 import { installHint, requestPersistentStorage } from './pwa';
 import { Viewport } from '@/ui/viewport/Viewport';
@@ -164,6 +165,7 @@ export function App() {
       else if (payload.type === 'prop') addProp(payload.id, point);
       else if (payload.type === 'light') addLight(payload.id, point);
       else if (payload.type === 'camera') addCamera({ bodyId: payload.id });
+      else if (payload.type === 'prefab') placePrefab(payload.id, point);
     };
     window.addEventListener('vcs:drop-item', onDrop);
     return () => window.removeEventListener('vcs:drop-item', onDrop);

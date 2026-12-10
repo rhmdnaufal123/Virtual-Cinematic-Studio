@@ -9,10 +9,12 @@ import { LOOK_PRESETS, applyLook } from '@/rendering/Looks';
 import { MATERIAL_PRESETS, presetMaterial } from '@/rendering/MaterialPresets';
 import { CAMERA_MOVES, generateMove, type MoveId } from '@/animation/CameraMoves';
 import { addCharacter, addLight, addProp, applyLightingTemplate } from '@/app/actions';
+import { deletePrefab, placePrefab, renamePrefab, saveSelectionAsPrefab } from '@/app/prefabs';
 import { Icon } from '../components/Icon';
 import { Badge, Button, Chips, cx, Empty, NumberField, Row, SearchField, Section, Select } from '../components/ui';
 import { EnvironmentEditor } from '../inspector/EnvironmentEditor';
 import { kelvinToRgb } from '@/camera/Optics';
+import type { Prefab } from '@/project/types';
 
 function Card({ title, subtitle, swatch, onAdd, drag, children }: { title: string; subtitle?: string; swatch?: string[]; onAdd: () => void; drag?: object; children?: ReactNode }) {
   return (
@@ -72,6 +74,7 @@ export function PropsPanel() {
   const list = PROPS.filter((p) => (cat === 'all' || p.category === cat) && (!q || p.name.toLowerCase().includes(q.toLowerCase())));
   return (
     <div className="space-y-2 p-2">
+      <PrefabList q={q} />
       <SearchField value={q} onChange={setQ} placeholder="Search props…" />
       <Chips value={cat} onChange={setCat} items={[{ value: 'all', label: 'All' }, ...Object.entries(PROP_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]} />
       <div className="grid grid-cols-2 gap-2">
@@ -311,6 +314,57 @@ export function AnimationPanel() {
           </div>
         )}
       </Section>
+    </div>
+  );
+}
+
+const NO_PREFABS: Prefab[] = [];
+const KIND_ICONS: Record<string, string> = { character: 'user', prop: 'box', light: 'light', camera: 'camera', model: 'box', group: 'group', splat: 'sparkles' };
+
+/** Project prefabs (Edit → Save selection as prefab): click to place, drag into the viewport. */
+function PrefabList({ q }: { q: string }) {
+  const prefabs = useEditor((s) => s.project.prefabs) ?? NO_PREFABS;
+  const sel = useEditor((s) => s.selection.length);
+  const list = prefabs.filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="space-y-1.5 rounded-lg border border-ink-700 bg-ink-900/60 p-2" data-testid="prefabs">
+      <div className="flex items-center justify-between text-[11px] font-medium">
+        Prefabs <span className="text-ink-400">({prefabs.length})</span>
+        <Button size="sm" disabled={!sel} onClick={() => { const n = prompt('Prefab name', ''); if (n !== null) saveSelectionAsPrefab(n); }} title="Save the selected objects (with their children) as a reusable prefab">
+          Save selection
+        </Button>
+      </div>
+      {list.map((p) => {
+        const kinds = [...new Set(p.objects.map((o) => o.kind))];
+        return (
+          <div
+            key={p.id}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData('application/x-vcs-item', JSON.stringify({ type: 'prefab', id: p.id }));
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
+            className="flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800 p-1.5"
+          >
+            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => placePrefab(p.id)} title={`Place ${p.name} (or drag into the viewport)`}>
+              <div className="truncate text-[12px]">{p.name}</div>
+              <div className="flex items-center gap-1 text-[10px] text-ink-400">
+                {kinds.map((k) => (
+                  <Icon key={k} name={KIND_ICONS[k] ?? 'box'} size={11} />
+                ))}
+                {p.objects.length} object{p.objects.length > 1 ? 's' : ''}
+              </div>
+            </button>
+            <button type="button" className="text-[10px] text-ink-400 hover:text-ink-100" onClick={() => { const n = prompt('Rename prefab', p.name); if (n) renamePrefab(p.id, n); }}>
+              Rename
+            </button>
+            <button type="button" className="text-[10px] text-red-300 hover:text-red-200" onClick={() => confirm(`Delete prefab “${p.name}”? Placed copies stay in the scene.`) && deletePrefab(p.id)}>
+              Delete
+            </button>
+          </div>
+        );
+      })}
+      {!prefabs.length && <div className="text-[10px] leading-4 text-ink-400">Select objects (a set, a dressed desk, a light rig…) and choose Save selection to reuse them in any scene of this project.</div>}
     </div>
   );
 }
