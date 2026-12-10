@@ -56,8 +56,10 @@ import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVe
 import type { Keyframe, VegetationItem } from '@/project/types';
 import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } from './CharacterController';
 import { thinKeys } from './Physics';
+import { solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
 
-export type Backend = 'webgpu' | 'webgl2';
+import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
+export { preferredBackend, setPreferredBackend, type Backend } from './RendererHealth';
 
 export interface EngineStats {
   fps: number;
@@ -92,9 +94,10 @@ export interface EngineEvents {
   onGate?: (g: GateRect | null) => void;
   onError?: (msg: string) => void;
   onOptics?: (o: ResolvedOptics | null) => void;
+  /** The renderer failed after start-up (WebGPU validation errors, device loss, black frames). */
+  onFatal?: (reason: string) => void;
 }
 
-const BACKEND_KEY = 'vcs.backend';
 const QUALITY_KEY = 'vcs.quality';
 
 export type DeviceClass = 'phone' | 'tablet' | 'desktop';
@@ -131,16 +134,6 @@ export function loadQuality(): QualitySettings {
 
 export function saveQuality(q: QualitySettings) {
   localStorage.setItem(QUALITY_KEY, JSON.stringify(q));
-}
-
-export function preferredBackend(): Backend | 'auto' {
-  const v = localStorage.getItem(BACKEND_KEY);
-  return v === 'webgpu' || v === 'webgl2' ? v : 'auto';
-}
-
-export function setPreferredBackend(b: Backend | 'auto') {
-  if (b === 'auto') localStorage.removeItem(BACKEND_KEY);
-  else localStorage.setItem(BACKEND_KEY, b);
 }
 
 const tmpV = new Vec3();
@@ -213,9 +206,17 @@ export class Engine {
   }
 
   // ─────────────────────────── bootstrap ───────────────────────────
-  async init() {
-    const pref = preferredBackend();
-    const order = pref === 'webgl2' ? [DEVICETYPE_WEBGL2] : [DEVICETYPE_WEBGPU, DEVICETYPE_WEBGL2];
+  /** Why WebGPU was not used (probe / earlier failure), shown in the Graphics dialog. */
+  backendNote: string | null = null;
+  /** WebGPU adapter description when WebGPU was probed. */
+  gpuInfo = '';
+
+  async init(force?: Backend) {
+    const choice = await chooseBackends(force);
+    this.backendNote = choice.note;
+    const inf = choice.probe?.info;
+    if (inf) this.gpuInfo = [inf.vendor, inf.architecture, inf.device, inf.description].filter(Boolean).join(' · ');
+    const order = choice.order.map((b) => (b === 'webgpu' ? DEVICETYPE_WEBGPU : DEVICETYPE_WEBGL2));
     let device: GraphicsDevice;
     try {
       device = await createGraphicsDevice(this.canvas, {
@@ -315,7 +316,76 @@ export class Engine {
     this.unsub = useEditor.subscribe((s, prev) => this.onStore(s, prev));
     this.onStore(useEditor.getState(), null);
     app.start();
+    this.watchRenderer();
     return this;
+  }
+
+  private destroyed = false;
+  private fatalReason: string | null = null;
+
+  /**
+   * WebGPU watchdog. A WebGPU device can be created and still fail to draw (shader or pipeline
+   * validation errors, unsupported formats, a lost device, a canvas that never presents). Any of
+   * these during start-up, or a device loss at any time, is reported through `onFatal` so the
+   * viewport can start again on WebGL 2 instead of showing a black screen.
+   */
+  private watchRenderer() {
+    if (this.backend !== 'webgpu') return;
+    const started = performance.now();
+    const fail = (reason: string) => {
+      if (this.destroyed || this.fatalReason) return;
+      this.fatalReason = reason;
+      console.error(`[renderer] ${reason}`);
+      this.events.onFatal?.(reason);
+    };
+    type GpuDev = EventTarget & { lost: Promise<{ reason: string; message: string }> };
+    const wgpu = (this.device as unknown as { wgpu?: GpuDev }).wgpu;
+    if (wgpu) {
+      let warned = false;
+      const onErr = (ev: Event) => {
+        const err = (ev as Event & { error?: { message?: string } }).error;
+        const msg = (err?.message ?? 'unknown error').split('\n')[0].slice(0, 240);
+        if (performance.now() - started < 15000) fail(`WebGPU error during start-up: ${msg}`);
+        else if (!warned) {
+          warned = true;
+          console.warn('[renderer] WebGPU error', err?.message);
+          this.events.onError?.(`WebGPU reported an error (${msg}). If the view looks wrong, switch to WebGL 2 in Graphics settings.`);
+        }
+      };
+      wgpu.addEventListener('uncapturederror', onErr);
+      this.disposers.push(() => wgpu.removeEventListener('uncapturederror', onErr));
+      void wgpu.lost.then((info) => {
+        if (!this.destroyed && info.reason !== 'destroyed') fail(`WebGPU device lost: ${info.message || info.reason}`);
+      });
+    }
+    // black-frame check: sample the presented canvas a few times after start-up
+    const sample = document.createElement('canvas');
+    sample.width = sample.height = 16;
+    const ctx = sample.getContext('2d', { willReadFrequently: true });
+    let frames = 0;
+    let checks = 0;
+    let black = 0;
+    const onFrameEnd = () => {
+      frames++;
+      if (!ctx || checks >= 6 || frames < 20 || frames % 10 !== 0 || document.hidden || !this.canvas.width) return;
+      // only judge views that can't legitimately be black: the editor view with its grid
+      const st = useEditor.getState();
+      if (st.viewMode === 'camera' || !st.overlays.grid) return;
+      checks++;
+      try {
+        ctx.drawImage(this.canvas, 0, 0, 16, 16);
+        if (!isBlackFrame(ctx.getImageData(0, 0, 16, 16).data)) {
+          checks = 6; // the canvas presents: healthy
+          return;
+        }
+      } catch {
+        return;
+      }
+      black++;
+      if (black >= 4) fail('the WebGPU canvas stays black (frames are rendered but nothing reaches the screen)');
+    };
+    this.app.on('frameend', onFrameEnd);
+    this.disposers.push(() => this.app.off('frameend', onFrameEnd));
   }
 
   private makePlainCamera(name: string, layers: Layer[]) {
@@ -477,6 +547,7 @@ export class Engine {
   }
 
   destroy() {
+    this.destroyed = true;
     this.unsub?.();
     this.resizeObserver?.disconnect();
     for (const d of this.disposers) d();
@@ -636,13 +707,6 @@ export class Engine {
       let p = e.getLocalPosition();
       const r = e.getLocalEulerAngles();
       const sc = e.getLocalScale();
-      // snap to surface: drop to ground height under the object
-      if (s.snap.surface && g === this.gizmos.translate) {
-        const wp = e.getPosition();
-        const gy = this.env.heightAt(wp.x, wp.z);
-        e.setPosition(wp.x, gy, wp.z);
-        p = e.getLocalPosition();
-      }
       const t: Transform = {
         position: [round(p.x), round(p.y), round(p.z)],
         rotation: [round(r.x, 2), round(r.y, 2), round(r.z, 2)],
@@ -652,6 +716,10 @@ export class Engine {
     }
     if (!entries.length) return;
     s.setTransforms(entries);
+    // snap to surface: rest the moved objects' real shape (bounds) on whatever is below
+    if (s.snap.surface && g === this.gizmos.translate) {
+      this.waitFrameEnd().then(() => this.snapObjects(entries.map(([id]) => id), 'surface'));
+    }
     // auto-key objects that already have a transform track (otherwise the track would override the drag)
     const scene = useEditor.getState().scene();
     for (const [id, t] of entries) {
@@ -819,6 +887,7 @@ export class Engine {
     const timelineDriven = s.playback.playing || this.capturing || tl.tracks.length > 0 || frame > 0;
     const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
     for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
+    for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.groundBelow(x, y, z));
 
     // navigation / camera pilot
     const camMode = s.viewMode === 'camera';
@@ -1276,6 +1345,29 @@ export class Engine {
         }
       }
     }
+    // snap feedback: contact outline + travel line
+    if (this.snapMarks.length) {
+      const now = performance.now();
+      this.snapMarks = this.snapMarks.filter((m) => m.until > now);
+      const sc = new Color(0.25, 1, 0.5);
+      for (const m of this.snapMarks) {
+        const n = m.normal;
+        if (Math.abs(n.y) > 0.5) {
+          const y = n.y > 0 ? m.min.y + 0.004 : m.max.y - 0.004;
+          const c = [new Vec3(m.min.x, y, m.min.z), new Vec3(m.max.x, y, m.min.z), new Vec3(m.max.x, y, m.max.z), new Vec3(m.min.x, y, m.max.z)];
+          for (let i = 0; i < 4; i++) line(c[i], c[(i + 1) % 4], sc);
+          line(c[0], c[2], sc);
+          line(c[1], c[3], sc);
+        } else {
+          // wall: cross on the wall at the contact
+          const t = new Vec3(-n.z, 0, n.x).mulScalar(0.3);
+          const p = m.contact;
+          line(p.clone().add(t), p.clone().sub(t), sc);
+          line(new Vec3(p.x, p.y - 0.3, p.z), new Vec3(p.x, p.y + 0.3, p.z), sc);
+        }
+        line(m.from, m.from.clone().add(new Vec3((m.min.x + m.max.x) / 2 - m.from.x, 0, 0)).add(new Vec3(0, m.contact.y - m.from.y, (m.min.z + m.max.z) / 2 - m.from.z)), new Color(0.25, 1, 0.5, 0.5));
+      }
+    }
     // terrain brush cursor
     const brush = s.terrainBrush;
     if (brush && this.brushHit) {
@@ -1457,6 +1549,122 @@ export class Engine {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     });
+  }
+
+  // ─────────────────────────── snapping ───────────────────────────
+  /** Recent snaps, drawn as contact markers for a moment (visual feedback). */
+  private snapMarks: Array<{ min: Vec3; max: Vec3; contact: Vec3; normal: Vec3; from: Vec3; until: number }> = [];
+
+  /** Height of the location's surface under (x, z) at or below y: floors, stages, terrain. */
+  groundBelow(x: number, y: number, z: number): number {
+    const g = this.env.heightAt(x, z);
+    const h = this.env.snapGrid?.raycast(x, y + 0.01, z, 0, -1, 0, 200);
+    if (h && h.ny > 0.5) return Math.max(g > y ? -Infinity : g, y + 0.01 - h.t);
+    return g;
+  }
+
+  private snapQuery(exclude: Set<string>, withLocation = true): SnapQuery {
+    const boxes: SnapBox[] = [];
+    const push = (root: Entity) => {
+      for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; meshInstances: readonly MeshInstance[] }>) {
+        if (!r.entity.enabled) continue;
+        for (const mi of r.meshInstances) {
+          const b = mi.aabb;
+          boxes.push({ min: [b.getMin().x, b.getMin().y, b.getMin().z], max: [b.getMax().x, b.getMax().y, b.getMax().z] });
+        }
+      }
+    };
+    for (const v of this.views.values()) {
+      if (exclude.has(v.obj.id) || !v.root.enabled) continue;
+      // skip children of excluded objects (they move with them)
+      let p = v.obj.parentId;
+      let skip = false;
+      const objects = useEditor.getState().scene().objects;
+      while (p && !skip) {
+        if (exclude.has(p)) skip = true;
+        p = objects[p]?.parentId ?? null;
+      }
+      if (!skip) push(v.root);
+    }
+    if (withLocation && this.env.propRoot) push(this.env.propRoot);
+    return { grid: withLocation ? this.env.snapGrid : null, boxes, ground: this.env.heightAt };
+  }
+
+  /**
+   * Snaps objects by their real shape (world bounds of every part: stand feet, tripod legs, table
+   * legs), not their pivot. Modes: floor (location floor / terrain), surface (floor or the top of
+   * whatever is below), object (top of another object), ceiling, wall (against the nearest wall,
+   * turned to face away from it), grid (pivot X/Z to the grid). An object's snap reference can
+   * be its pivot or a custom offset instead (Inspector → Snap).
+   */
+  snapObjects(ids: string[], mode: SnapMode | 'grid'): number {
+    const s = useEditor.getState();
+    const scene = s.scene();
+    const entries: Array<[string, Transform]> = [];
+    const exclude = new Set(ids);
+    let failed = 0;
+    for (const id of ids) {
+      const o = scene.objects[id];
+      const v = this.views.get(id);
+      if (!o || !v || o.locked) continue;
+      // a child of another snapped object moves with its parent
+      if (o.parentId && exclude.has(o.parentId)) continue;
+      const t = o.transform;
+      if (mode === 'grid') {
+        const g = s.snap.gridSize;
+        entries.push([id, { ...t, position: [round(Math.round(t.position[0] / g) * g), t.position[1], round(Math.round(t.position[2] / g) * g)] }]);
+        continue;
+      }
+      const b = entityBounds(v.root, new BoundingBox());
+      if (!b) continue;
+      const ref = o.snap?.ref ?? 'bounds';
+      const pos = v.root.getPosition().clone();
+      let min = b.getMin().clone();
+      let max = b.getMax().clone();
+      if (ref !== 'bounds' && mode !== 'wall') {
+        // the pivot (plus a custom offset) is the contact point
+        const off = ref === 'custom' ? o.snap?.offset ?? 0 : 0;
+        const py = mode === 'ceiling' ? pos.y + off : pos.y - off;
+        min = new Vec3(pos.x - 0.01, mode === 'ceiling' ? py - 1 : py, pos.z - 0.01);
+        max = new Vec3(pos.x + 0.01, mode === 'ceiling' ? py : py + 1, pos.z + 0.01);
+      }
+      const q = this.snapQuery(exclude, mode !== 'object');
+      const r = solveSnap(q, mode, [min.x, min.y, min.z], [max.x, max.y, max.z]);
+      if (!r) {
+        failed++;
+        continue;
+      }
+      const world = new Vec3(pos.x + r.dx, pos.y + r.dy, pos.z + r.dz);
+      let rot: [number, number, number] = [...t.rotation];
+      if (r.yaw !== null) {
+        // face away from the wall: lights and cameras look along −Z, everything else faces +Z
+        const facesMinusZ = o.kind === 'light' || o.kind === 'camera';
+        rot = [0, round(facesMinusZ ? r.yaw + 180 : r.yaw, 2), 0];
+        if (o.kind === 'light' || o.kind === 'camera') rot[0] = t.rotation[0];
+      }
+      // into the parent's space
+      const parent = o.parentId ? this.views.get(o.parentId)?.root : null;
+      const local = world.clone();
+      if (parent) parent.getWorldTransform().clone().invert().transformPoint(world, local);
+      entries.push([id, { position: [round(local.x), round(local.y, 4), round(local.z)], rotation: rot, scale: t.scale }]);
+      this.snapMarks.push({
+        min: new Vec3(min.x + r.dx, min.y + r.dy, min.z + r.dz),
+        max: new Vec3(max.x + r.dx, max.y + r.dy, max.z + r.dz),
+        contact: new Vec3(...r.contact),
+        normal: new Vec3(...r.normal),
+        from: pos,
+        until: performance.now() + 1600
+      });
+    }
+    if (entries.length) {
+      s.setTransforms(entries);
+      // keep animation in step: objects with a transform track get a key here
+      const sc = useEditor.getState().scene();
+      for (const [id, tr] of entries)
+        if (sc.timeline.tracks.some((k) => k.targetId === id && k.property === 'transform')) useEditor.getState().setKey(id, 'transform', Math.round(useEditor.getState().playback.frame), [...tr.position, ...tr.rotation, ...tr.scale]);
+    }
+    if (failed) s.toast(mode === 'ceiling' ? 'No ceiling above the selection.' : mode === 'wall' ? 'No wall within 8 m of the selection.' : mode === 'object' ? 'No object below the selection.' : 'Nothing to snap to below the selection.', 'warning');
+    return entries.length;
   }
 
   // ─────────────────────────── character drive ───────────────────────────

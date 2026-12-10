@@ -9,6 +9,7 @@ import { Storage, type ProjectSummary, type VersionEntry } from '@/project/Stora
 import { exportProjectJson, exportProjectZip, importProjectFile, openProject, saveProject, validateProject } from '@/project/ProjectIO';
 import { QUALITY_PRESETS, type QualityPreset, type QualitySettings } from '@/engine/CineView';
 import { preferredBackend, recommendedPreset, setPreferredBackend } from '@/engine/Engine';
+import { clearWebgpuFailure, webgpuFailure } from '@/engine/RendererHealth';
 import { RESOLUTION_PRESETS, renderImageSequence, renderStill, renderVideo, sizeForCamera, videoSupport } from '@/export/Exporters';
 import { Button, Modal, NumberField, Select, Slider, Tabs, Toggle, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -223,6 +224,30 @@ export function GraphicsDialog() {
                 { value: 'webgl2', label: 'Force WebGL 2' }
               ]}
             />
+          </div>
+          <div className="mt-2 space-y-0.5 text-[11px] text-ink-300" data-testid="renderer-info">
+            <div>
+              GPU: <span className="text-ink-100">{e.gpuInfo || (e.device as unknown as { unmaskedRenderer?: string }).unmaskedRenderer || 'not reported by the browser'}</span>
+            </div>
+            <div>
+              Fallback:{' '}
+              {e.backendNote ? <span className="text-amber-300">{e.backendNote}</span> : e.backend === 'webgpu' ? <span className="text-emerald-300">none — WebGPU running and healthy</span> : <span>WebGL 2 selected</span>}
+            </div>
+            {webgpuFailure() && (
+              <div className="flex items-center gap-2">
+                <span>WebGPU is skipped on this device after a failure.</span>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    clearWebgpuFailure();
+                    setPreferredBackend('auto');
+                    void (S().dirty ? saveProject() : Promise.resolve()).then(() => location.reload());
+                  }}
+                >
+                  Try WebGPU again
+                </Button>
+              </div>
+            )}
           </div>
           {backend !== preferredBackend() || (backend === 'webgl2' && e.backend === 'webgpu') || (backend !== 'webgl2' && e.backend === 'webgl2' && 'gpu' in navigator) ? (
             <div className="mt-2 flex items-center gap-2 text-[11px] text-ink-300">

@@ -137,8 +137,15 @@ ambient (status *unsupported*).
 
 ## Rendering
 
-* **Backend**: WebGPU when the browser exposes an adapter, otherwise WebGL 2 (Graphics →
-  Backend can force one; it is saved and applied after reload).
+* **Backend** (`src/engine/RendererHealth.ts`): before starting, the app probes WebGPU (adapter,
+  device, limits, features; 5 s timeouts) and WebGL 2. WebGPU is used only when the probe passes,
+  otherwise WebGL 2. While running on WebGPU the app watches for a lost device, validation errors
+  in the first 15 s and black frames (the viewport sampled several times); any of those switches
+  to WebGL 2 in place, without reloading and without changing the scene, shows a message, and
+  remembers the failure for this browser so the next start goes straight to WebGL 2. If neither
+  backend starts, a diagnostics page lists what each probe found, with *Reload*, *Force WebGL 2*
+  and *Copy diagnostics*. Graphics → Renderer shows the backend, GPU, fallback reason and a
+  *Try WebGPU again* button; Graphics → Backend can force one (applied after reload).
 * **Post stack** (per camera, see Inspector → Camera → Post / look): tone mapping (ACES, ACES 2,
   AgX, Filmic, Neutral, Linear), bloom with threshold, vignette, film grain, sharpen,
   saturation / contrast / brightness / tint, shadows / highlights / vibrance, an optional

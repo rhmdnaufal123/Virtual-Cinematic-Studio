@@ -58,6 +58,14 @@ One-time repository setup: *Settings → Pages → Source: GitHub Actions*; to d
 other than the default one, allow it under *Settings → Environments → github-pages → Deployment
 branches*. The app is then at `https://<owner>.github.io/<repository>/`.
 
+## Black screen on iPad (WebGPU)
+
+Safari on iPadOS exposes WebGPU on recent versions, and some devices or versions render nothing
+with it. The app probes WebGPU before using it, watches the first frames, and switches to WebGL 2
+on its own when the device is lost, reports errors or shows only black frames; the failure is
+remembered, so the next start uses WebGL 2 directly. Graphics → Renderer shows what is running and
+why, and can try WebGPU again. If nothing can render, a diagnostics page replaces the viewport.
+
 ## Verified
 
 Chromium with the iPad Pro 11 (landscape) profile, the production build served under a sub-path:
