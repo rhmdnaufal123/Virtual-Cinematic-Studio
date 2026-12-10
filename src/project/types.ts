@@ -67,15 +67,27 @@ export interface PhysicsBody {
   velocity?: Vec3T;
   /** Initial spin rad/s in world space. */
   spin?: Vec3T;
-  /** 'hang' = ball joint at the top centre (pendulum, hanging lamp); 'hinge' = vertical hinge on the object's left edge (door). */
-  joint?: 'none' | 'hang' | 'hinge';
+  /**
+   * 'hang' = ball joint at the top centre (pendulum, hanging lamp); 'hinge' = vertical hinge on
+   * the object's left edge (door); 'link' = ball joint to `jointTo` at the point midway between
+   * the two objects' centres (chains, trailers); 'weld' = rigidly fixed to `jointTo`.
+   */
+  joint?: 'none' | 'hang' | 'hinge' | 'link' | 'weld';
+  /** Other object for 'link' / 'weld' (dynamic or static; anything else is treated as a fixed anchor). */
+  jointTo?: string | null;
+  /** Collision shape fitted to the object's unrotated bounds; 'hull' = convex hull of its mesh vertices. Default box. */
+  shape?: PhysicsShape;
 }
+
+export type PhysicsShape = 'box' | 'sphere' | 'cylinder' | 'capsule' | 'hull';
+/** none; static collider; dynamic rigid body; trigger = invisible-to-physics zone that drops a timeline marker when a dynamic body first enters it. */
+export type PhysicsMode = 'none' | 'static' | 'dynamic' | 'trigger';
 
 export interface PropData {
   preset: string;
   color: string | null;
   material: MaterialOverride | null;
-  physics: 'none' | 'static' | 'dynamic';
+  physics: PhysicsMode;
   body?: PhysicsBody;
 }
 
@@ -159,7 +171,7 @@ export interface ModelData {
   material: MaterialOverride | null;
   /** Animation clip name inside the imported asset, if any. */
   clip: string | null;
-  physics: 'none' | 'static' | 'dynamic';
+  physics: PhysicsMode;
   body?: PhysicsBody;
 }
 

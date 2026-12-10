@@ -81,21 +81,24 @@ stay editable. The bake stops when everything has been at rest for ¼ s, or afte
 
 | Inspector → Physics | |
 | --- | --- |
-| **Static collider** | Box collider from the object's bounds; never moves. |
-| **Dynamic rigid body** | Oriented box collider (bounds measured in the object's own frame). Tips, rolls, slides, bounces and collides with other bodies. |
-| Mass | kg; 0 = estimated from the box volume at 400 kg/m³. |
+| **Static collider** | Collider of the chosen shape, fitted to the object's own (unrotated) bounds; never moves. |
+| **Dynamic rigid body** | Collider of the chosen shape, oriented with the object. Tips, rolls, slides, bounces and collides with other bodies. |
+| **Trigger zone** | Doesn't collide. The first frame each dynamic body's centre is inside the object's bounds, a timeline marker *Trigger: body → zone* is added (cue a sound, a cut or an effect). Re-simulating replaces the trigger markers in the baked range. |
+| Shape | *Box*; *Sphere* (radius = average half-size); *Cylinder* and *Capsule* (upright, radius = the larger horizontal half-size); *Convex hull* of the mesh vertices (up to ~300 points; hollows are filled; falls back to a box when the mesh has no CPU-side vertex data). |
+| Mass | kg; 0 = estimated from the shape's volume at 400 kg/m³ (a hull counts as 60 % of its box). |
 | Friction / Bounciness | Coulomb friction (0–1.2) and restitution (0–0.95). |
 | Launch velocity / Spin | Initial linear (m/s) and angular (rad/s) velocity in world space — throw, push, topple. |
-| Joint | *Hang*: ball joint at the top centre (pendulum, hanging lamp). *Hinge*: vertical hinge on the object's left edge (door). |
+| Joint | *Hang*: ball joint at the top centre (pendulum, hanging lamp). *Hinge*: vertical hinge on the object's left edge (door). *Link*: ball joint to another object at the point midway between the two centres (chains, trailers; collisions between the pair are off). *Weld*: rigidly fixed to another object. The other object can be dynamic or static; an object without physics acts as a fixed anchor in the world. |
 
 Colliders in the world: the ground / terrain (a triangle mesh sampled every ~0.5 m from the
-location's height function around the simulated objects), the location's collision boxes,
-static objects, and characters as boxes from their current pose. Gravity 9.81 m/s².
+location's height function around the simulated objects, including sculpted terrain), the
+location's collision boxes, static objects, and characters as boxes from their current pose.
+Gravity 9.81 m/s².
 
-Not implemented (stated plainly): convex-hull or mesh colliders for dynamic objects (boxes
-only), joints between two objects, trigger volumes, and a physics-driven character controller
-(walking navigation uses its own collision against the location's boxes). Parented objects are
-not simulated.
+Not implemented (stated plainly): concave triangle-mesh colliders for dynamic objects (convex
+hulls only), joint limits and motors, and a physics-driven character controller (walking
+navigation uses its own collision against the location's boxes; characters move with their
+keyframes and clips). Parented objects are not simulated.
 
 ## Audio (`src/audio/`)
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Draft } from 'immer';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
-import type { CameraData, CharacterData, LightData, ObjectOfKind, PhysicsBody, SceneObject, TrackProperty, Transform, Vec3T } from '@/project/types';
+import type { CameraData, CharacterData, LightData, ObjectOfKind, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, TrackProperty, Transform, Vec3T } from '@/project/types';
 import { DEFAULT_BODY } from '@/engine/Physics';
 import { CAMERA_DATABASE, getCamera } from '@/camera/CameraDatabase';
 import { LENS_DATABASE, getLens, lensMaxAperture, lensMinAperture } from '@/camera/LensDatabase';
@@ -644,15 +644,20 @@ function PropInspector({ obj }: { obj: ObjectOfKind<'prop'> }) {
             {obj.data.color && <ColorField value={obj.data.color} onChange={(v) => upd<'prop'>(obj.id, (d) => void (d.color = v), `prop-col-${obj.id}`)} />}
           </div>
         </Row>
-        <PhysicsRow value={obj.data.physics} body={obj.data.body} onChange={(v) => upd<'prop'>(obj.id, (d) => void (d.physics = v))} onBody={(r, key) => upd<'prop'>(obj.id, (d) => r((d.body ??= {})), key ? `body-${key}-${obj.id}` : undefined)} />
+        <PhysicsRow selfId={obj.id} value={obj.data.physics} body={obj.data.body} onChange={(v) => upd<'prop'>(obj.id, (d) => void (d.physics = v))} onBody={(r, key) => upd<'prop'>(obj.id, (d) => r((d.body ??= {})), key ? `body-${key}-${obj.id}` : undefined)} />
       </Section>
       <MaterialEditor value={obj.data.material} fallbackColor={obj.data.color ?? '#9a9a9a'} onChange={(m, key) => upd<'prop'>(obj.id, (d) => void (d.material = m), key ? `${key}-${obj.id}` : undefined)} />
     </>
   );
 }
 
-function PhysicsRow({ value, onChange, body, onBody }: { value: 'none' | 'static' | 'dynamic'; onChange: (v: 'none' | 'static' | 'dynamic') => void; body?: PhysicsBody; onBody: (recipe: (b: PhysicsBody) => void, key?: string) => void }) {
+function PhysicsRow({ value, onChange, body, onBody, selfId }: { value: PhysicsMode; onChange: (v: PhysicsMode) => void; body?: PhysicsBody; onBody: (recipe: (b: PhysicsBody) => void, key?: string) => void; selfId: string }) {
   const b = { ...DEFAULT_BODY, ...(body ?? {}) };
+  const objects = useEditor((s) => s.scene().objects);
+  const partners = useMemo(
+    () => Object.values(objects).filter((o) => o.id !== selfId && (o.kind === 'prop' || o.kind === 'model' || o.kind === 'character' || o.kind === 'group')).map((o) => ({ value: o.id, label: o.name })),
+    [objects, selfId]
+  );
   return (
     <>
       <Row label="Physics" hint="Timeline menu → Simulate physics runs Bullet (Ammo.js) rigid bodies and bakes keyframes from the playhead. Static objects and characters are colliders.">
@@ -662,10 +667,27 @@ function PhysicsRow({ value, onChange, body, onBody }: { value: 'none' | 'static
           options={[
             { value: 'none', label: 'None' },
             { value: 'static', label: 'Static collider' },
-            { value: 'dynamic', label: 'Dynamic rigid body' }
+            { value: 'dynamic', label: 'Dynamic rigid body' },
+            { value: 'trigger', label: 'Trigger zone (marker)' }
           ]}
         />
       </Row>
+      {value === 'trigger' && <p className="px-3 pb-2 text-[10px] leading-4 text-ink-400">Simulate physics drops a timeline marker the first time each dynamic body's centre enters this object's bounds (cue sound, a cut or an effect). It does not collide.</p>}
+      {(value === 'dynamic' || value === 'static') && (
+        <Row label="Shape" hint="Collider fitted to the object's unrotated bounds. Convex hull wraps the mesh vertices (no hollows).">
+          <Select<PhysicsShape>
+            value={b.shape}
+            onChange={(v) => onBody((x) => void (x.shape = v))}
+            options={[
+              { value: 'box', label: 'Box' },
+              { value: 'sphere', label: 'Sphere' },
+              { value: 'cylinder', label: 'Cylinder (upright)' },
+              { value: 'capsule', label: 'Capsule (upright)' },
+              { value: 'hull', label: 'Convex hull of mesh' }
+            ]}
+          />
+        </Row>
+      )}
       {value === 'dynamic' && (
         <>
           <Row label="Mass" hint="Empty / 0 = estimated from the bounding box (400 kg/m³)">
@@ -683,17 +705,24 @@ function PhysicsRow({ value, onChange, body, onBody }: { value: 'none' | 'static
           <Row label="Spin" hint="Initial angular velocity, radians per second around world X, Y, Z">
             <Vec3Field value={b.spin} step={0.1} precision={2} onChange={(v) => onBody((x) => void (x.spin = v), 'spin')} />
           </Row>
-          <Row label="Joint" hint="Hang: ball joint at the top centre (pendulum, hanging lamp). Hinge: vertical hinge on the object's left edge (door). Give it a launch velocity to start the swing.">
+          <Row label="Joint" hint="Hang: ball joint at the top centre (pendulum, hanging lamp). Hinge: vertical hinge on the object's left edge (door). Link: ball joint to another object, midway between their centres (chain, trailer). Weld: rigidly fixed to another object. Give it a launch velocity to start a swing.">
             <Select
               value={b.joint}
               onChange={(v) => onBody((x) => void (x.joint = v))}
               options={[
                 { value: 'none', label: 'None (free body)' },
                 { value: 'hang', label: 'Hang (ball joint at top)' },
-                { value: 'hinge', label: 'Hinge (vertical, left edge)' }
+                { value: 'hinge', label: 'Hinge (vertical, left edge)' },
+                { value: 'link', label: 'Link to object (ball joint)' },
+                { value: 'weld', label: 'Weld to object' }
               ]}
             />
           </Row>
+          {(b.joint === 'link' || b.joint === 'weld') && (
+            <Row label="Joined to">
+              <Select value={b.jointTo ?? ''} onChange={(v) => onBody((x) => void (x.jointTo = v || null))} options={[{ value: '', label: 'Choose object…' }, ...partners]} />
+            </Row>
+          )}
         </>
       )}
     </>
@@ -726,7 +755,7 @@ function ModelInspector({ obj }: { obj: ObjectOfKind<'model'> }) {
             <Select value={obj.data.clip ?? ''} onChange={(v) => upd<'model'>(obj.id, (d) => void (d.clip = v || null))} options={[{ value: '', label: 'None' }, ...asset.stats.animations.map((a) => ({ value: a, label: a }))]} />
           </Row>
         )}
-        <PhysicsRow value={obj.data.physics} body={obj.data.body} onChange={(v) => upd<'model'>(obj.id, (d) => void (d.physics = v))} onBody={(r, key) => upd<'model'>(obj.id, (d) => r((d.body ??= {})), key ? `body-${key}-${obj.id}` : undefined)} />
+        <PhysicsRow selfId={obj.id} value={obj.data.physics} body={obj.data.body} onChange={(v) => upd<'model'>(obj.id, (d) => void (d.physics = v))} onBody={(r, key) => upd<'model'>(obj.id, (d) => r((d.body ??= {})), key ? `body-${key}-${obj.id}` : undefined)} />
       </Section>
       <MaterialEditor value={obj.data.material} fallbackColor="#bfbfbf" onChange={(m, key) => upd<'model'>(obj.id, (d) => void (d.material = m), key ? `${key}-${obj.id}` : undefined)} />
     </>
