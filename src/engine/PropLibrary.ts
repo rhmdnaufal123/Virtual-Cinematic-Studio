@@ -1,5 +1,7 @@
 import type { Entity } from 'playcanvas';
+import { CurveSet } from 'playcanvas';
 import type { Kit } from './Kit';
+import { addFireLight, addFx } from './FxLibrary';
 
 /**
  * Procedural prop library. Every prop is assembled from several PBR primitives at real-world
@@ -525,6 +527,53 @@ export const PROPS: PropDef[] = [
   { id: 'scifi-pod', name: 'Sci-Fi Cryo Pod', category: 'special', color: '#c9d3dc', size: [1.0, 2.2, 1.0], build: (k, r, c) => { const m = k.mat({ color: c, metalness: 0.8, roughness: 0.3 }); k.part(r, 'cylinder', { pos: [0, 0.1, 0], size: [1.1, 0.2, 1.1], mat: m }); k.part(r, 'capsule', { pos: [0, 1.15, 0], size: [0.9, 2.0, 0.9], mat: k.mat({ color: '#7fdcff', opacity: 0.35, roughness: 0.05 }) }); k.part(r, 'torus', { pos: [0, 0.3, 0], size: [0.95, 0.1, 0.95], mat: emissive(k, '#20d4ff', 3) }); k.part(r, 'cylinder', { pos: [0, 2.2, 0], size: [0.9, 0.12, 0.9], mat: m }); } },
   { id: 'treasure-chest', name: 'Treasure Chest', category: 'special', color: '#6b4524', size: [0.8, 0.6, 0.5], build: (k, r, c) => { const w = k.mat({ color: c, map: 'wood', roughness: 0.6 }); const g = k.mat({ color: '#d4a537', metalness: 1, roughness: 0.3 }); k.part(r, 'box', { pos: [0, 0.2, 0], size: [0.8, 0.4, 0.5], mat: w }); k.part(r, 'cylinder', { pos: [0, 0.4, 0], rot: [0, 0, 90], size: [0.5, 0.8, 0.3], mat: w }); for (const x of [-0.3, 0.3]) k.part(r, 'box', { pos: [x, 0.3, 0], size: [0.05, 0.62, 0.52], mat: g }); k.part(r, 'box', { pos: [0, 0.36, 0.255], size: [0.08, 0.1, 0.02], mat: g }); } },
   { id: 'crystal', name: 'Magic Crystal', category: 'special', color: '#9b6bff', size: [0.6, 1.4, 0.6], build: (k, r, c) => { const m = k.mat({ color: c, emissive: c, emissiveIntensity: 1.5, roughness: 0.1, opacity: 0.85 }); k.part(r, 'cone', { pos: [0, 0.75, 0], size: [0.4, 1.0, 0.4], mat: m }); k.part(r, 'cone', { pos: [0, 0.15, 0], rot: [180, 0, 0], size: [0.4, 0.3, 0.4], mat: m }); k.part(r, 'cone', { pos: [0.22, 0.4, 0.1], rot: [0, 0, -25], size: [0.18, 0.6, 0.18], mat: m }); k.part(r, 'sphere', { pos: [0, 0.02, 0], size: [0.6, 0.1, 0.6], mat: k.mat({ color: '#555', map: 'rock' }) }); } },
+  // ─────────── Practical effects (particles) ───────────
+  {
+    id: 'fx-campfire', name: 'Campfire (fire FX + light)', category: 'special', color: '#5a3b22', size: [1.0, 1.2, 1.0],
+    build: (k, r, c) => {
+      const wood = k.mat({ color: c, map: 'wood', roughness: 0.8 });
+      const stone = k.mat({ color: '#6b6b66', map: 'rock', roughness: 0.9 });
+      for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; k.part(r, 'sphere', { pos: [Math.sin(a) * 0.45, 0.06, Math.cos(a) * 0.45], size: [0.2, 0.14, 0.18], mat: stone }); }
+      for (let i = 0; i < 4; i++) k.part(r, 'cylinder', { pos: [0, 0.12, 0], rot: [62, i * 45, 0], size: [0.08, 0.6, 0.08], mat: wood });
+      k.part(r, 'sphere', { pos: [0, 0.05, 0], size: [0.32, 0.06, 0.32], mat: k.mat({ color: '#ff5a14', emissive: '#ff5a14', emissiveIntensity: 3, roughness: 0.9 }) });
+      addFx(k, r, 'fire', [0, 0.12, 0], 1);
+      addFx(k, r, 'embers', [0, 0.2, 0], 1);
+      addFx(k, r, 'smoke', [0, 1.1, 0], 0.6);
+      addFireLight(k, r, [0, 0.45, 0], 1500);
+    }
+  },
+  {
+    id: 'fx-fire-barrel', name: 'Fire Barrel (fire FX + light)', category: 'special', color: '#4a4036', size: [0.6, 1.4, 0.6],
+    build: (k, r, c) => {
+      k.part(r, 'cylinder', { pos: [0, 0.45, 0], size: [0.58, 0.9, 0.58], mat: k.mat({ color: c, metalness: 0.7, roughness: 0.75 }) });
+      for (const y of [0.15, 0.75]) k.part(r, 'torus', { pos: [0, y, 0], size: [0.6, 0.04, 0.6], mat: k.mat({ color: '#3a332c', metalness: 0.8, roughness: 0.6 }) });
+      k.part(r, 'cylinder', { pos: [0, 0.89, 0], size: [0.52, 0.02, 0.52], mat: k.mat({ color: '#ff5a14', emissive: '#ff5a14', emissiveIntensity: 3, roughness: 0.9 }) });
+      addFx(k, r, 'fire', [0, 0.95, 0], 0.9);
+      addFx(k, r, 'embers', [0, 1.0, 0], 0.8);
+      addFx(k, r, 'smoke', [0, 1.8, 0], 0.5);
+      addFireLight(k, r, [0, 1.2, 0], 1200);
+    }
+  },
+  {
+    id: 'fx-smoke-machine', name: 'Smoke / Fog Machine (smoke FX)', category: 'production', color: '#1f2022', size: [0.5, 0.35, 0.7],
+    build: (k, r, c) => {
+      k.part(r, 'rbox', { pos: [0, 0.16, 0], size: [0.45, 0.3, 0.6], mat: k.mat({ color: c, roughness: 0.5, metalness: 0.3 }) });
+      k.part(r, 'cylinder', { pos: [0, 0.2, 0.34], rot: [90, 0, 0], size: [0.07, 0.1, 0.07], mat: metal(k, '#777') });
+      k.part(r, 'box', { pos: [0.12, 0.315, -0.1], size: [0.1, 0.03, 0.06], mat: emissive(k, '#38ff6a', 2) });
+      const fx = addFx(k, r, 'smoke', [0, 0.25, 0.55], 0.7);
+      fx.particlesystem!.velocityGraph = new CurveSet([[0, -0.1], [0, 0.05], [0, 0.8]]);
+      fx.particlesystem!.velocityGraph2 = new CurveSet([[0, 0.1], [0, 0.25], [0, 1.6]]);
+    }
+  },
+  {
+    id: 'fx-steam-vent', name: 'Steam Vent (steam FX)', category: 'special', color: '#3d3f42', size: [0.6, 0.05, 0.6],
+    build: (k, r, c) => {
+      const m = metal(k, c, 0.5);
+      k.part(r, 'box', { pos: [0, 0.01, 0], size: [0.6, 0.02, 0.6], mat: m });
+      for (let i = -2; i <= 2; i++) k.part(r, 'box', { pos: [i * 0.11, 0.025, 0], size: [0.03, 0.01, 0.56], mat: black(k) });
+      addFx(k, r, 'steam', [0, 0.05, 0], 1.2);
+    }
+  },
   // ─────────── Set construction ───────────
   { id: 'wall', name: 'Wall Flat 4m', category: 'set', color: '#d8d2c8', size: [4, 3, 0.15], build: (k, r, c) => k.part(r, 'box', { pos: [0, 1.5, 0], size: [4, 3, 0.15], mat: k.mat({ color: c, roughness: 0.9 }) }) },
   { id: 'wall-window', name: 'Wall with Window', category: 'set', color: '#d8d2c8', size: [4, 3, 0.15], build: (k, r, c) => { const m = k.mat({ color: c, roughness: 0.9 }); k.part(r, 'box', { pos: [0, 0.45, 0], size: [4, 0.9, 0.15], mat: m }); k.part(r, 'box', { pos: [0, 2.65, 0], size: [4, 0.7, 0.15], mat: m }); for (const s of [-1, 1]) k.part(r, 'box', { pos: [s * 1.4, 1.6, 0], size: [1.2, 1.4, 0.15], mat: m }); k.part(r, 'box', { pos: [0, 1.6, 0], size: [1.6, 1.4, 0.02], mat: glass(k) }); k.part(r, 'box', { pos: [0, 1.6, 0], size: [0.05, 1.4, 0.08], mat: k.mat({ color: '#f2f2f2' }) }); } },

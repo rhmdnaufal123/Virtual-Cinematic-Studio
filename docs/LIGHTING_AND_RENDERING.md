@@ -69,6 +69,12 @@ same set. Walls and large furniture become navigation colliders.
 * **Weather**: rain, snow and dust particle systems with wind; exponential fog with colour and
   density; volumetric fog that scatters the sun and spot lights (it is not lit by the sky
   itself).
+* **Practical effects** (Add → Props): *Campfire* and *Fire Barrel* (additive fire particles,
+  embers, a smoke plume and a 1900 K point light of ~1500 / 1200 lm that flickers between
+  roughly 70 % and 110 %), *Smoke / Fog Machine* (low, drifting smoke) and *Steam Vent*
+  (`FxLibrary.ts`). They are real-time particle systems that show the look and placement of an
+  effect — not fluid simulations — and the smoke is unlit (it does not take light colour from
+  the scene).
 * **Ambience**: procedural Web Audio beds (room tone, wind, rain, ocean, city, forest, hum,
   drone).
 
