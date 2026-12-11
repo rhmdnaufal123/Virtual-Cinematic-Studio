@@ -72,7 +72,7 @@ import { AdaptiveGovernor, IdleTracker, SessionTrend, effectiveQuality, ladderNo
 import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
-import { CameraView, CharacterView, LightView, applyTransform, createView, entityBounds, objectIdOf, shadowCap, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
+import { CameraView, CharacterView, LightView, ModelView, applyTransform, createView, entityBounds, objectIdOf, shadowCap, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { AudioManager } from '@/audio/AudioManager';
 import { ThumbnailRenderer, type ThumbKind } from './Thumbnails';
 import { blobUrl } from '@/project/Storage';
@@ -1323,7 +1323,7 @@ export class Engine {
 
     const timelineDriven = s.playback.playing || this.capturing || tl.tracks.length > 0 || frame > 0;
     const tick: TickInfo = { time: this.time, now, timelineDriven, dt, lookup: (id) => this.views.get(id) };
-    for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
+    for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView || v instanceof ModelView) v.tick(tick);
     this.updateAim(dt);
     this.updateLeds(s.playback.playing || this.capturing ? this.time : now);
     if (this.standCache.size > this.views.size + 16) this.standCache.clear();
@@ -4116,6 +4116,51 @@ export class Engine {
     if (render.signal?.aborted) throw new DOMException('Render cancelled', 'AbortError');
     if (!out) throw new Error('Screenshot failed');
     return out;
+  }
+
+  // ─────────────────────────── import support ───────────────────────────
+  /**
+   * Loads a model's container (meshes, materials, textures, skins, animations) and reports what
+   * the engine created. The container stays cached for the grace period, so placing it right
+   * after does not load it twice.
+   */
+  async preloadModel(assetId: string): Promise<{ meshes: number; materials: number; textures: number; skins: number; animations: string[] }> {
+    const { resource } = await this.containers.acquire(assetId);
+    try {
+      const r = resource as unknown as { renders?: Asset[]; materials?: Asset[]; textures?: Asset[]; animations?: Asset[]; data?: { skins?: unknown[] } };
+      return { meshes: r.renders?.length ?? 0, materials: r.materials?.length ?? 0, textures: r.textures?.length ?? 0, skins: r.data?.skins?.length ?? 0, animations: (r.animations ?? []).map((a, i) => (a.resource as { name?: string } | null)?.name || `animation_${i}`) };
+    } finally {
+      this.containers.release(assetId);
+    }
+  }
+
+  /** Drops a cached container right away (its asset was removed by a failed import). */
+  forgetContainer(assetId: string) {
+    this.containers.forget(assetId);
+  }
+
+  /** Resolves once the scene object's view exists and (for models) its model is shown; rejects if it failed. */
+  waitObjectReady(objectId: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const check = () => {
+        if (this.destroyed) return reject(new Error('Renderer closed'));
+        const v = this.views.get(objectId);
+        if (v instanceof ModelView) {
+          if (v.loadState === 'ready') return resolve();
+          if (v.loadState === 'error') return reject(new Error(v.loadError ?? 'The model failed to load'));
+        } else if (v) return resolve();
+        if (!useEditor.getState().scene().objects[objectId]) return reject(new Error('The object was removed'));
+        setTimeout(check, 50);
+      };
+      check();
+    });
+  }
+
+  /** Loaded clips and bones of an imported model (Character inspector). */
+  modelRuntime(objectId: string): { state: ModelView['loadState']; clips: Array<{ name: string; duration: number }>; bones: string[] } | null {
+    const v = this.views.get(objectId);
+    if (!(v instanceof ModelView)) return null;
+    return { state: v.loadState, clips: v.clips(), bones: v.boneNames() };
   }
 
   /** Small thumbnail (data URL) of the active camera, for storyboard cards. */

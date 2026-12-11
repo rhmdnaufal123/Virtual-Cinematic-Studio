@@ -111,3 +111,11 @@ input[type='range'] {
   padding-left: 12px;
   padding-right: 12px;
 }
+
+/* indeterminate progress (import stages that cannot be measured) */
+@keyframes vcs-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.vcs-indeterminate { animation: vcs-indeterminate 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .vcs-indeterminate { animation-duration: 3s; } }

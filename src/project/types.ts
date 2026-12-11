@@ -1,3 +1,4 @@
+import type { CharacterInfo } from '@/assets/CharacterAnalysis';
 import type { CaptureSettings } from '@/camera/types';
 
 export type Vec3T = [number, number, number];
@@ -298,6 +299,18 @@ export interface ModelData {
   role?: string;
   physics: PhysicsMode;
   body?: PhysicsBody;
+  /** imported animation: playback speed (absent = 1) */
+  clipSpeed?: number;
+  /** loop the clip (absent = true); off holds the last frame */
+  clipLoop?: boolean;
+  /** false = paused at clipOffset */
+  clipPlaying?: boolean;
+  /** seconds added to the clip time (start offset; the shown frame while paused) */
+  clipOffset?: number;
+  /** pose: per-bone rotation offsets in degrees, on top of the animation or the rest pose */
+  pose?: Record<string, [number, number, number]>;
+  /** per material group tint (multiplies the base colour), roughness and visibility */
+  materialGroups?: Partial<Record<'skin' | 'hair' | 'eye' | 'clothing' | 'other', { tint?: string; roughness?: number; visible?: boolean }>>;
 }
 
 /** An imported environment (set on the group that holds its parts). */
@@ -612,7 +625,7 @@ export interface AssetMeta {
   favorite: boolean;
   createdAt: number;
   lastUsedAt: number;
-  stats: { triangles?: number; meshes?: number; materials?: number; textures?: number; animations?: string[]; bounds?: [number, number, number] } | null;
+  stats: { triangles?: number; meshes?: number; materials?: number; textures?: number; animations?: string[]; bounds?: [number, number, number]; character?: CharacterInfo } | null;
 }
 
 /**

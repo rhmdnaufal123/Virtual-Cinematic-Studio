@@ -1,3 +1,4 @@
+import { clipTime, resolveClip } from '@/animation/clips';
 import {
   Asset,
   BoundingBox,
@@ -14,12 +15,15 @@ import {
   SHADOW_PCSS_32F,
   StandardMaterial,
   Vec3,
+  Quat,
+  AnimStateGraph,
   type AppBase,
   type RenderComponent,
   type Texture
 } from 'playcanvas';
 import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData, PropData, SceneObject, SplatData, Transform } from '@/project/types';
 import { destroyClones, type ContainerCache } from './ResourceManager';
+import { classifyMaterial } from '@/assets/CharacterAnalysis';
 import { getProp } from './PropLibrary';
 import { hexColor, type Kit } from './Kit';
 import { Mannequin } from '@/characters/Mannequin';
@@ -745,18 +749,33 @@ export class CharacterView extends ObjectView {
 }
 
 // ───────────────────── imported model ─────────────────────
+type AnimTrackLike = { name: string; duration: number };
+
+export { clipTime, resolveClip };
+
 export class ModelView extends ObjectView {
   private model: Entity | null = null;
   private placeholder: Entity | null = null;
   private loadedId = '';
   private matCache = new Map<StandardMaterial, StandardMaterial>();
+  private groupCache = new Map<StandardMaterial, StandardMaterial>();
   private loading = false;
+  /** 'loading' until the container is loaded and instantiated; 'error' with loadError when it failed */
+  loadState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
+  loadError: string | null = null;
+  /** animation tracks by name, state name per clip */
+  private tracks = new Map<string, { state: string; track: AnimTrackLike }>();
+  private animKey = '';
+  /** bone entities by name, and their rest rotation (pose offsets are applied on top) */
+  private bones = new Map<string, { e: Entity; rest: Quat }>();
+  private poseApplied = false;
   protected updateData(prev: ModelData | null) {
     const d = this.obj.data as ModelData;
     if (d.assetId !== this.loadedId && !this.loading) void this.load(d.assetId);
     else if (this.model) {
       applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
-      if (!prev || prev.clip !== d.clip) this.playClip();
+      this.applyGroups();
+      if (!prev || prev.clip !== d.clip || prev.clipLoop !== d.clipLoop) this.setupAnim();
     }
   }
   private showPlaceholder(on: boolean) {
@@ -774,6 +793,8 @@ export class ModelView extends ObjectView {
   private destroyed = false;
   private async load(assetId: string) {
     this.loading = true;
+    this.loadState = 'loading';
+    this.loadError = null;
     this.showPlaceholder(true);
     try {
       const { resource } = await this.ctx.containers.acquire(assetId);
@@ -785,6 +806,7 @@ export class ModelView extends ObjectView {
       this.model?.destroy();
       this.model = null;
       destroyClones(this.matCache);
+      destroyClones(this.groupCache);
       if (this.heldId) this.ctx.containers.release(this.heldId);
       this.heldId = assetId;
       const d0 = this.obj.data as ModelData;
@@ -795,21 +817,34 @@ export class ModelView extends ObjectView {
       let meshes = 0;
       for (const r of this.model.findComponents('render') as RenderComponent[]) {
         r.castShadows = true;
+        r.receiveShadows = true;
         for (const mi of r.meshInstances) {
           meshes++;
           tris += (mi.mesh?.primitive[0]?.count ?? 0) / 3;
         }
       }
-      const anims = resource.animations ?? [];
-      if (anims.length) {
-        this.model.addComponent('anim', { activate: true });
-        for (const a of anims) this.model.anim!.assignAnimation(a.name, a.resource as never);
-      }
-      this.ctx.onAssetLoaded(this.obj.id, { animations: anims.map((a) => a.name), triangles: Math.round(tris), meshes });
+      // skeleton: bones are the entities the skin instances point at
+      this.bones.clear();
+      for (const r of this.model.findComponents('render') as RenderComponent[])
+        for (const mi of r.meshInstances) for (const b of (mi.skinInstance?.bones ?? []) as Entity[]) if (b?.name && !this.bones.has(b.name)) this.bones.set(b.name, { e: b, rest: b.getLocalRotation().clone() });
+      // clips by the track's own name (glTF name, else animation_<i>); the container's asset names
+      // ("file.glb/animation/0") are not clip names
+      const anims = (resource.animations ?? []) as Array<{ name: string; resource: AnimTrackLike }>;
+      this.tracks.clear();
+      anims.forEach((a, i) => {
+        const name = a.resource?.name || `animation_${i}`;
+        if (!this.tracks.has(name)) this.tracks.set(name, { state: `clip${i}`, track: a.resource });
+      });
+      this.animKey = '';
+      this.ctx.onAssetLoaded(this.obj.id, { animations: [...this.tracks.keys()], triangles: Math.round(tris), meshes });
       const d = this.obj.data as ModelData;
       applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
-      this.playClip();
+      this.applyGroups();
+      this.setupAnim();
+      this.loadState = 'ready';
     } catch (e) {
+      this.loadState = 'error';
+      this.loadError = (e as Error).message;
       if (!this.destroyed) this.ctx.onError(`Could not load model "${this.obj.name}": ${(e as Error).message}`);
     } finally {
       this.loading = false;
@@ -821,23 +856,126 @@ export class ModelView extends ObjectView {
     super.destroy(); // the model entity: its mesh instances drop their mesh references
     this.model = null;
     destroyClones(this.matCache);
+    destroyClones(this.groupCache);
+    this.bones.clear();
     if (this.heldId) this.ctx.containers.release(this.heldId);
     this.heldId = null;
   }
-  private playClip() {
+
+  /** Clip names of the loaded model and their durations (seconds). */
+  clips(): Array<{ name: string; duration: number }> {
+    return [...this.tracks.entries()].map(([name, t]) => ({ name, duration: t.track.duration }));
+  }
+
+  /** Bone names of the loaded skeleton. */
+  boneNames(): string[] {
+    return [...this.bones.keys()];
+  }
+
+  /**
+   * One state per clip in an explicit graph. (The engine's automatic graph is only built for clip
+   * names without a dot, so "mixamo.com" clips never played.) The view sets the clip time every
+   * frame, so playback follows the timeline and pausing / scrubbing are exact.
+   */
+  private setupAnim() {
+    const model = this.model;
+    if (!model) return;
     const d = this.obj.data as ModelData;
-    const anim = this.model?.anim;
-    if (!anim) return;
-    if (d.clip) {
-      try {
-        anim.baseLayer?.transition(d.clip, 0.25);
-        anim.playing = true;
-      } catch {
-        /* clip not present */
+    const names = [...this.tracks.keys()];
+    if (!names.length) return;
+    const loop = d.clipLoop ?? true;
+    const key = `${names.join('|')}#${loop}`;
+    if (key !== this.animKey) {
+      if (!model.anim) model.addComponent('anim', { activate: true });
+      const anim = model.anim!;
+      anim.loadStateGraph(
+        new AnimStateGraph({
+          layers: [{ name: 'Base', states: [{ name: 'START' }, ...names.map((n) => ({ name: this.tracks.get(n)!.state, speed: 1, loop }))], transitions: [] }],
+          parameters: {}
+        } as never)
+      );
+      for (const n of names) {
+        const t = this.tracks.get(n)!;
+        anim.baseLayer!.assignAnimation(t.state, t.track as never);
       }
-    } else anim.playing = false;
+      this.animKey = key;
+    }
+    const clip = resolveClip(d.clip, names);
+    const anim = model.anim!;
+    // the component and its layer both stop: the layer's time setter only evaluates the pose (and
+    // writes the bones) while the layer itself is paused, so tick() drives every frame exactly
+    anim.playing = false;
+    if (clip) anim.baseLayer!.transition(this.tracks.get(clip)!.state, 0);
+    anim.baseLayer!.playing = false;
+  }
+
+  tick(t: TickInfo) {
+    const model = this.model;
+    const d = this.obj.data as ModelData;
+    const anim = model?.anim;
+    const clip = resolveClip(d.clip, [...this.tracks.keys()]);
+    if (anim?.baseLayer && clip) {
+      const tr = this.tracks.get(clip)!;
+      const playing = d.clipPlaying ?? true;
+      // the timeline drives the clip while it plays or is scrubbed; otherwise it runs live
+      const base = playing ? (t.timelineDriven ? t.time : t.now) : 0;
+      anim.baseLayer.activeStateCurrentTime = clipTime(base, tr.track.duration, d.clipSpeed ?? 1, d.clipOffset ?? 0, d.clipLoop ?? true);
+    }
+    this.applyPose(d.pose);
+  }
+
+  /** Bone rotation offsets (degrees) on top of the animated (or rest) pose. */
+  private applyPose(pose: ModelData['pose']) {
+    const has = !!pose && Object.keys(pose).length > 0;
+    if (!has && !this.poseApplied) return;
+    const animated = !!this.model?.anim?.baseLayer && !!resolveClip((this.obj.data as ModelData).clip, [...this.tracks.keys()]);
+    for (const [name, b] of this.bones) {
+      const off = pose?.[name];
+      // without an animation the bone starts from its rest rotation each frame (no accumulation)
+      if (!animated) b.e.setLocalRotation(b.rest);
+      if (off) {
+        tmpQ.setFromEulerAngles(off[0], off[1], off[2]);
+        b.e.setLocalRotation(tmpQ2.mul2(b.e.getLocalRotation(), tmpQ));
+      }
+    }
+    this.poseApplied = has;
+  }
+
+  /** Per material group (skin / hair / eyes / clothing) tint, roughness and visibility. */
+  private applyGroups() {
+    const model = this.model;
+    const d = this.obj.data as ModelData;
+    if (!model || d.material) return;
+    const groups = d.materialGroups ?? {};
+    for (const r of model.findComponents('render') as RenderComponent[])
+      for (const mi of r.meshInstances) {
+        const orig = (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat ?? (mi.material as StandardMaterial);
+        (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat = orig;
+        const g = groups[classifyMaterial(orig.name ?? '')];
+        mi.visible = g?.visible !== false;
+        if (!g || (g.tint === undefined && g.roughness === undefined)) {
+          mi.material = orig;
+          continue;
+        }
+        let m = this.groupCache.get(orig);
+        if (!m) {
+          m = orig.clone();
+          this.groupCache.set(orig, m);
+        }
+        const tint = hexColor(g.tint ?? '#ffffff');
+        m.diffuse.set(orig.diffuse.r * tint.r, orig.diffuse.g * tint.g, orig.diffuse.b * tint.b, 1);
+        if (g.roughness !== undefined) {
+          m.useMetalness = orig.useMetalness;
+          m.gloss = orig.glossInvert ? g.roughness : 1 - g.roughness;
+        }
+        m.update();
+        mi.material = m;
+      }
   }
 }
+
+const tmpQ = new Quat();
+const tmpQ2 = new Quat();
 
 /** The parts of a loaded GLB container that instantiatePart reads (engine-internal, checked). */
 interface GlbData {

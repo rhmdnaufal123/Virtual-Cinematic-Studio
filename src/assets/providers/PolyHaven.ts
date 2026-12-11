@@ -1,9 +1,13 @@
 import { useEditor } from '@/app/store';
 import { defaultMaterial } from '@/project/defaults';
-import { packGltf, gltfStats, type GltfJson } from '../GlbWriter';
+import { packGltf, type GltfJson } from '../GlbWriter';
 import { placeAsset, storeAsset } from '../Importer';
+import { imports } from '@/app/imports';
+import { ImportError } from '../ImportManager';
+import { runModelImport } from '../OnlineImport';
+import { downloadJob, followJob } from './jobs';
 import { fetchBytes, fetchJson } from './net';
-import type { AssetProvider, ProviderItem, ProviderKind } from './types';
+import type { AssetProvider, DownloadOptions, DownloadResult, ProviderItem, ProviderKind } from './types';
 
 /**
  * Poly Haven (https://polyhaven.com) — CC0 HDRIs, textures and models via the public API
@@ -77,7 +81,58 @@ export const PolyHaven: AssetProvider = {
     const start = cursor ? Number(cursor) : 0;
     return { items: hits.slice(start, start + PAGE).map(([id, a]) => toItem(id, a, kind)), next: start + PAGE < hits.length ? String(start + PAGE) : null, total: hits.length };
   },
-  async download(item, opts) {
+  download(item, opts) {
+    // models run the full staged import (verify, parse, engine load, placement); HDRIs and
+    // texture sets run as simple download jobs
+    if (item.kind === 'model')
+      return (async () => {
+        const { job, done } = imports.start({
+          key: `polyhaven:${item.id}:${opts.resolution}`,
+          provider: 'polyhaven',
+          name: item.name,
+          kind: 'model',
+          run: (ctx) =>
+            runModelImport(ctx, {
+              provider: 'polyhaven',
+              providerAssetId: item.id,
+              name: item.name,
+              license: item.license,
+              thumbnail: item.thumbnail,
+              tags: ['polyhaven'],
+              download: (onBytes, signal) => polyHavenModel(item, opts.resolution, onBytes, signal)
+            })
+        });
+        return followJob(job.id, done, opts);
+      })();
+    return downloadJob(`polyhaven:${item.id}:${opts.resolution}`, 'polyhaven', item.name, item.kind === 'hdri' ? 'hdri' : 'texture', opts, (o) => polyHavenDownload(item, o));
+  }
+};
+
+/** Poly Haven glTF + its files, packed into one GLB (missing files become placeholders). */
+async function polyHavenModel(item: ProviderItem, res: DownloadOptions['resolution'], onBytes: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Uint8Array> {
+  const files = await fetchJson<Files>(`${API}/files/${item.id}`, signal);
+  const r = pickRes(files.gltf, res);
+  const g = r?.[1].gltf;
+  if (!g) throw new ImportError('unsupported', 'No glTF available for this model.');
+  const json = JSON.parse(new TextDecoder().decode(await fetchBytes(g.url, undefined, signal))) as GltfJson;
+  const include = g.include ?? {};
+  const paths = Object.keys(include);
+  const total = paths.reduce((n, p) => n + (include[p].size ?? 0), 0);
+  let loaded = 0;
+  const cache = new Map<string, Uint8Array>();
+  await Promise.all(
+    paths.map(async (p) => {
+      const b = await fetchBytes(include[p].url, undefined, signal);
+      cache.set(p, b);
+      loaded += b.byteLength;
+      onBytes(loaded, Math.max(total, loaded));
+    })
+  );
+  const { glb } = await packGltf(json, async (uri) => cache.get(uri) ?? cache.get(uri.replace(/^\.\//, '')) ?? null);
+  return glb;
+}
+
+async function polyHavenDownload(item: ProviderItem, opts: DownloadOptions): Promise<DownloadResult> {
     const files = await fetchJson<Files>(`${API}/files/${item.id}`, opts.signal);
     const prog = (label: string) => (l: number, t: number) => opts.onProgress?.(t ? l / t : 0, label);
     const common = { license: item.license, provider: 'polyhaven', providerAssetId: item.id, thumbnail: item.thumbnail, tags: ['polyhaven'] };
@@ -88,27 +143,6 @@ export const PolyHaven: AssetProvider = {
       const meta = await storeAsset({ ...common, name: `${item.name} (${r[0]})`, type: 'hdri', fileName: `${item.id}_${r[0]}.hdr`, data: new Blob([bytes as BlobPart], { type: 'image/vnd.radiance' }) });
       placeAsset(meta);
       return { assetIds: [meta.id], type: 'hdri', message: `${item.name} set as environment` };
-    }
-    if (item.kind === 'model') {
-      const r = pickRes(files.gltf, opts.resolution);
-      const g = r?.[1].gltf;
-      if (!g) throw new Error('No glTF available for this model.');
-      opts.onProgress?.(0, 'Downloading glTF');
-      const json = JSON.parse(new TextDecoder().decode(await fetchBytes(g.url, undefined, opts.signal))) as GltfJson;
-      const include = g.include ?? {};
-      const paths = Object.keys(include);
-      let done = 0;
-      const cache = new Map<string, Uint8Array>();
-      await Promise.all(
-        paths.map(async (p) => {
-          cache.set(p, await fetchBytes(include[p].url, undefined, opts.signal));
-          opts.onProgress?.(++done / paths.length, `Downloading files ${done}/${paths.length}`);
-        })
-      );
-      const { glb, missing } = await packGltf(json, async (uri) => cache.get(uri) ?? cache.get(uri.replace(/^\.\//, '')) ?? null);
-      const meta = await storeAsset({ ...common, name: item.name, type: 'model', fileName: `${item.id}_${r![0]}.glb`, data: new Blob([glb as BlobPart], { type: 'model/gltf-binary' }), stats: gltfStats(json) });
-      placeAsset(meta);
-      return { assetIds: [meta.id], type: 'model', message: missing.length ? `Placed, missing ${missing.length} file(s)` : `${item.name} placed in the scene` };
     }
     // texture set → texture assets + a material applied to the selected prop/model
     const maps: Array<[string, keyof ReturnType<typeof defaultMaterial>['maps']]> = [
@@ -140,5 +174,4 @@ export const PolyHaven: AssetProvider = {
       return { assetIds: ids, type: 'texture', message: `${item.name} applied to ${sel.name}` };
     }
     return { assetIds: ids, type: 'texture', message: `${ids.length} maps added — select a prop and pick them in the material editor` };
-  }
-};
+}

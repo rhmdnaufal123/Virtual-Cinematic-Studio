@@ -184,7 +184,9 @@ export function gltfStats(json: GltfJson) {
     meshes: json.meshes?.length ?? 0,
     materials: json.materials?.length ?? 0,
     textures: json.textures?.length ?? 0,
-    animations: (json.animations ?? []).map((a, i) => a.name || `Animation ${i + 1}`)
+    // the names PlayCanvas gives the clips (glTF name, else animation_<index>), so a stored clip
+    // name always finds its track
+    animations: (json.animations ?? []).map((a, i) => (a.name !== undefined ? a.name : `animation_${i}`))
   };
 }
 
@@ -199,6 +201,9 @@ function dataUri(uri: string): Uint8Array | null {
   }
   return new TextEncoder().encode(decodeURIComponent(m[2]));
 }
+
+/** 1×1 opaque white PNG. */
+export const WHITE_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', ktx2: 'image/ktx2', basis: 'image/basis' };
 
@@ -250,10 +255,13 @@ export async function packGltf(json: GltfJson, resolve: (uri: string) => Promise
   for (const img of json.images ?? []) {
     if (!img.uri) continue;
     const uri = img.uri;
-    const bytes = dataUri(uri) ?? (await resolve(decodeURIComponent(uri)));
+    let bytes = dataUri(uri) ?? (await resolve(decodeURIComponent(uri)));
     if (!bytes) {
+      // a missing texture becomes a 1×1 white image: the material keeps its other maps and the
+      // model loads, instead of the engine fetching a URL that does not exist
       missing.push(uri);
-      continue;
+      bytes = WHITE_PNG;
+      img.mimeType = 'image/png';
     }
     const ext = (/\.([a-z0-9]+)(?:\?|$)/i.exec(uri)?.[1] ?? '').toLowerCase();
     const mime = img.mimeType ?? (/^data:([^;,]+)/.exec(uri)?.[1] || MIME[ext] || 'image/png');

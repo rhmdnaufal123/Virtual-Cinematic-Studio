@@ -1,3 +1,4 @@
+import { ImportError } from '../ImportManager';
 import { Cloud } from '@/project/CloudClient';
 import { backendHealth, fetchBytes } from './net';
 
@@ -106,18 +107,29 @@ export const SketchfabAccount = {
   },
 
   /** Download a model's GLB (or glTF ZIP) bytes with whichever authorisation is available. */
-  async download(uid: string, onProgress?: (p: number, label: string) => void, signal?: AbortSignal): Promise<Uint8Array> {
+  async download(uid: string, onProgress?: (p: number, label: string) => void, signal?: AbortSignal, onBytes?: (loaded: number, total: number) => void): Promise<Uint8Array> {
     if (!/^[a-f0-9]{32}$/i.test(uid)) throw new Error('Invalid Sketchfab model id');
     const route = await SketchfabAccount.route();
     if (route.via === 'none') throw new Error(route.reason);
-    const progress = (label: string) => (l: number, t: number) => onProgress?.(t ? l / t : 0, label);
+    const progress = (label: string) => (l: number, t: number) => {
+      onBytes?.(l, t);
+      onProgress?.(t ? l / t : 0, label);
+    };
     if (route.via === 'device') {
       const token = localStorage.getItem(DEVICE_KEY)!;
       onProgress?.(0, 'Requesting download');
-      const r = await fetch(`${API}/models/${uid}/download`, { headers: { Authorization: `Token ${token}` }, signal });
+      // the download request itself must answer within 30 s (the file transfer has its own stall timeout)
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(new DOMException('Sketchfab did not answer the download request within 30 s', 'TimeoutError')), 30000);
+      const relay = () => ac.abort(signal?.reason);
+      signal?.addEventListener('abort', relay, { once: true });
+      const r = await fetch(`${API}/models/${uid}/download`, { headers: { Authorization: `Token ${token}` }, signal: ac.signal }).finally(() => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', relay);
+      });
       if (r.status === 401) throw new Error('Sketchfab no longer accepts the saved token. Connect your account again.');
       if (r.status === 403 || r.status === 404) throw new Error('This model is not downloadable (the author may have changed its settings).');
-      if (r.status === 429) throw new Error('Sketchfab download limit reached — try again later.');
+      if (r.status === 429) throw new ImportError('rate-limit', 'Sketchfab download limit reached — try again later.');
       if (!r.ok) throw new Error(`Sketchfab responded ${r.status}`);
       const d = (await r.json()) as { glb?: { url: string; size?: number }; gltf?: { url: string; size?: number } };
       const file = d.glb ?? d.gltf;

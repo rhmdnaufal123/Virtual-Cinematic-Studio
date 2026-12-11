@@ -84,15 +84,20 @@ function extentOf(meshes: MeshInput[]) {
 }
 
 /** Puts an imported asset into the scene at the drop point / in front of the camera. */
-export function placeAsset(meta: AssetMeta, point?: Vec3T | null, scale = 1) {
+/** Returns the new scene object's id (models and splats), else null. */
+export function placeAsset(meta: AssetMeta, point?: Vec3T | null, scale = 1): string | null {
   const s = useEditor.getState();
   const p = point ?? engine()?.placementPoint() ?? [0, 0, 0];
   s.updateAsset(meta.id, (a) => void (a.lastUsedAt = Date.now()));
   if (meta.type === 'model') {
-    s.addObject(makeObject('model', { assetId: meta.id, material: null, clip: meta.stats?.animations?.[0] ?? null, physics: 'none' }, { name: meta.name, transform: transform(p, [0, 0, 0], [scale, scale, scale]) }));
+    const o = makeObject('model', { assetId: meta.id, material: null, clip: meta.stats?.character?.clips[0]?.name ?? meta.stats?.animations?.[0] ?? null, physics: 'none' }, { name: meta.name, transform: transform(p, [0, 0, 0], [scale, scale, scale]) });
+    s.addObject(o);
+    return o.id;
   } else if (meta.type === 'splat') {
     // most splat captures are Y-down (COLMAP convention) → flip upright
-    s.addObject(makeObject('splat', { assetId: meta.id, quality: 'medium' }, { name: meta.name, transform: transform(p, [180, 0, 0], [1, 1, 1]) }));
+    const o = makeObject('splat', { assetId: meta.id, quality: 'medium' }, { name: meta.name, transform: transform(p, [180, 0, 0], [1, 1, 1]) });
+    s.addObject(o);
+    return o.id;
   } else if (meta.type === 'hdri') {
     s.mutateScene((sc) => {
       sc.environment.sky.mode = 'hdri';
@@ -102,6 +107,7 @@ export function placeAsset(meta: AssetMeta, point?: Vec3T | null, scale = 1) {
     const frame = Math.round(s.playback.frame);
     s.mutateScene((sc) => void sc.timeline.audio.push({ id: createId('aud'), assetId: meta.id, startFrame: frame, volume: 1, attachToId: null, kind: 'music' }));
   }
+  return null;
 }
 
 /**

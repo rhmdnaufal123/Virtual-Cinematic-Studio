@@ -42,6 +42,9 @@ export interface ResourceStats {
 /** Unload grace period: long enough for undo / redo and quick scene switches. */
 const GRACE_MS = 4000;
 
+/** Longest a container may take to load (download from storage, decode, GPU upload). */
+export const LOAD_TIMEOUT_MS = 120000;
+
 export class ContainerCache {
   private entries = new Map<string, Entry>();
   constructor(
@@ -60,11 +63,27 @@ export class ContainerCache {
         if (!res) throw new Error('Asset not found in project storage');
         const asset = new Asset(res.fileName, 'container', { url: res.url, filename: res.fileName });
         this.app.assets.add(asset);
-        await new Promise<void>((ok, fail) => {
-          asset.once('load', () => ok());
-          asset.once('error', (err: unknown) => fail(new Error(String(err))));
-          this.app.assets.load(asset);
-        });
+        try {
+          await new Promise<void>((ok, fail) => {
+            // a decoder that never answers (Draco / Basis worker failing to start) must not
+            // leave the model loading forever
+            const timer = setTimeout(() => fail(new Error(`loading took longer than ${Math.round(LOAD_TIMEOUT_MS / 1000)} s (textures or mesh decoding did not finish)`)), LOAD_TIMEOUT_MS);
+            asset.once('load', () => {
+              clearTimeout(timer);
+              ok();
+            });
+            asset.once('error', (err: unknown) => {
+              clearTimeout(timer);
+              fail(new Error(String((err as Error)?.message ?? err)));
+            });
+            this.app.assets.load(asset);
+          });
+        } catch (err) {
+          // nothing half-loaded stays registered
+          this.app.assets.remove(asset);
+          asset.unload();
+          throw err;
+        }
         entry.asset = asset;
         return asset;
       })();

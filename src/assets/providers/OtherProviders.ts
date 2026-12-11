@@ -1,14 +1,15 @@
 import { unzipSync } from 'fflate';
 import { useEditor } from '@/app/store';
 import { defaultMaterial } from '@/project/defaults';
-import type { AssetLicense, AssetMeta } from '@/project/types';
-import { Storage } from '@/project/Storage';
-import { gltfStats, packGltf, parseGlb, type GltfJson } from '../GlbWriter';
-import { placeAsset, storeAsset } from '../Importer';
+import type { AssetLicense } from '@/project/types';
+import { storeAsset } from '../Importer';
 import { backendHealth, fetchBytes, fetchJson } from './net';
 import { SketchfabAccount } from './SketchfabAccount';
+import { imports } from '@/app/imports';
+import { runModelImport } from '../OnlineImport';
+import { downloadJob, followJob } from './jobs';
 import { DEFAULT_SF_FILTERS, modelDetails, sketchfabSearchUrl, type SfFilters, type SfModel } from '../SketchfabCatalog';
-import { NO_FILTERS, type AssetProvider, type DownloadResult, type ProviderItem } from './types';
+import { NO_FILTERS, type AssetProvider, type DownloadOptions, type DownloadResult, type ProviderItem } from './types';
 
 // ───────────────────────────── Sketchfab ─────────────────────────────
 /**
@@ -77,16 +78,6 @@ export function sketchfabItem(m: SfModel, canDownload: boolean): ProviderItem {
   };
 }
 
-function finishSketchfab(meta: AssetMeta, item: ProviderItem, asEnvironment: boolean | undefined, reused = false): DownloadResult {
-  const credit = `${item.license.name}${item.license.attributionRequired ? ' (credit the author)' : ''}`;
-  if (asEnvironment) {
-    useEditor.getState().setEnvImport({ assetId: meta.id });
-    return { assetIds: [meta.id], type: 'model', message: `${item.name} ${reused ? 'is already in the project' : 'downloaded'} — set it up as an environment. ${credit}` };
-  }
-  placeAsset(meta);
-  return { assetIds: [meta.id], type: 'model', message: `${item.name} placed${reused ? ' (already downloaded)' : ''} — ${credit}` };
-}
-
 export const Sketchfab: AssetProvider = {
   id: 'sketchfab',
   name: 'Sketchfab',
@@ -103,27 +94,29 @@ export const Sketchfab: AssetProvider = {
     const results = filters.license === 'commercial' ? d.results.filter((m) => sfLicense(m).commercialUse === true) : d.results;
     return { items: results.map((m) => sketchfabItem(m, canDl)), next: d.next };
   },
+  /**
+   * Runs as an Import Manager job (stages, timeouts, cancel / retry, rollback); resolves only
+   * when the model is loaded and placed (or the environment setup is open).
+   */
   async download(item, opts) {
-    // already downloaded into this project (and still stored): use that copy, no second download
-    const have = useEditor.getState().project.assets.find((a) => a.provider === 'sketchfab' && a.providerAssetId === item.id && a.type === 'model');
-    if (have && (await Storage.getBlob(have.id))) return finishSketchfab(have, item, opts.asEnvironment, true);
-    let bytes = await SketchfabAccount.download(item.id, opts.onProgress, opts.signal);
-    // models without a GLB come as a glTF ZIP (scene.gltf + buffers + textures): pack it into one GLB
-    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      opts.onProgress?.(1, 'Packing glTF');
-      const files = unzipSync(bytes);
-      const names = Object.keys(files);
-      const gltfName = names.find((n) => /\.gltf$/i.test(n));
-      if (!gltfName) throw new Error('The Sketchfab archive has no .gltf file.');
-      const dir = gltfName.includes('/') ? gltfName.slice(0, gltfName.lastIndexOf('/') + 1) : '';
-      const json = JSON.parse(new TextDecoder().decode(files[gltfName])) as GltfJson;
-      const { glb, missing } = await packGltf(json, async (uri) => files[dir + uri] ?? files[uri] ?? null);
-      if (missing.length) console.warn('Sketchfab glTF: missing files', missing);
-      bytes = glb;
-    }
-    const info = parseGlb(bytes);
-    const meta = await storeAsset({ name: item.name, type: 'model', fileName: `${item.id}.glb`, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), license: item.license, provider: 'sketchfab', providerAssetId: item.id, thumbnail: item.thumbnail, stats: gltfStats(info.json), tags: ['sketchfab'] });
-    return finishSketchfab(meta, item, opts.asEnvironment);
+    const { job, done } = imports.start({
+      key: `sketchfab:${item.id}`,
+      provider: 'sketchfab',
+      name: item.name,
+      kind: opts.asEnvironment ? 'environment' : 'model',
+      run: (ctx) =>
+        runModelImport(ctx, {
+          provider: 'sketchfab',
+          providerAssetId: item.id,
+          name: item.name,
+          license: item.license,
+          thumbnail: item.thumbnail,
+          tags: ['sketchfab'],
+          asEnvironment: opts.asEnvironment,
+          download: (onBytes, signal) => SketchfabAccount.download(item.id, undefined, signal, onBytes)
+        })
+    });
+    return followJob(job.id, done, opts);
   }
 };
 
@@ -165,7 +158,12 @@ export const AmbientCG: AssetProvider = {
       total: d.numberOfResults
     };
   },
-  async download(item, opts) {
+  download(item, opts) {
+    return downloadJob(`ambientcg:${item.id}:${opts.resolution}`, 'ambientcg', item.name, 'texture', opts, (o) => acgDownload(item, o));
+  }
+};
+
+async function acgDownload(item: ProviderItem, opts: DownloadOptions): Promise<DownloadResult> {
     const a = item.raw as AcgAsset;
     const dls = a.downloadFolders?.default?.downloadFiletypeCategories?.zip?.downloads ?? [];
     const want = `${opts.resolution.toUpperCase()}-JPG`;
@@ -202,8 +200,7 @@ export const AmbientCG: AssetProvider = {
       return { assetIds: ids, type: 'texture', message: `${item.name} applied to ${sel.name}` };
     }
     return { assetIds: ids, type: 'texture', message: `${ids.length} maps added — select a prop to apply them` };
-  }
-};
+}
 
 // ───────────────────────────── link-out sources ─────────────────────────────
 /** Sources without a public download API: browse on the official site, then import the files. */

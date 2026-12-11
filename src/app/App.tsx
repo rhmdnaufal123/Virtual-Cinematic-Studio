@@ -8,6 +8,7 @@ import { TopBar } from '@/ui/layout/TopBar';
 import { LeftSidebar, PANELS, PanelContent } from '@/ui/layout/LeftSidebar';
 import { Toasts } from '@/ui/layout/Toasts';
 import { SaveCard } from '@/ui/layout/SaveCard';
+import { ImportQueue } from '@/ui/layout/ImportQueue';
 import { Inspector } from '@/ui/inspector/Inspector';
 import { Timeline } from '@/ui/timeline/Timeline';
 import { Storyboard } from '@/ui/storyboard/Storyboard';
@@ -292,6 +293,7 @@ export function App() {
       <ModelPreviewDialog />
       <Toasts />
       <SaveCard />
+      <ImportQueue />
     </div>
   );
 }
