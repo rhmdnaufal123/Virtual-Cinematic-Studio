@@ -11,6 +11,7 @@ import { Badge, Button, Chips, cx, Empty, SearchField, Select } from '../compone
 import { Icon } from '../components/Icon';
 import { LicenseInfo } from '../inspector/Inspector';
 import { SketchfabConnect } from './SketchfabConnect';
+import { openSketchfabBrowser } from '../dialogs/SketchfabBrowser';
 import { usePreviewQueue } from '../dialogs/ModelPreview';
 
 const TYPE_ICON: Record<AssetType, string> = { model: 'box', texture: 'image', hdri: 'sun', audio: 'audio', splat: 'sparkles', lut: 'film', animation: 'play', scene: 'folder' };
@@ -168,6 +169,11 @@ export function AssetsPanel() {
               {a.type === 'model' && (
                 <Button size="sm" variant="ghost" onClick={() => usePreviewQueue.getState().push([{ assetId: a.id, fresh: false }])} title="3D preview, dimensions and statistics">
                   Preview
+                </Button>
+              )}
+              {a.type === 'model' && (
+                <Button size="sm" variant="ghost" onClick={() => useEditor.getState().setEnvImport({ assetId: a.id })} title="Import as an environment: separate selectable parts (floors, walls, furniture…), presets, ground level, scale, collision">
+                  Env
                 </Button>
               )}
               {(a.type === 'model' || a.type === 'splat' || a.type === 'hdri' || a.type === 'audio') && (
@@ -354,6 +360,11 @@ export function OnlinePanel() {
         {provider.credit}
         {health === null && provider.access === 'backend' && <div className="mt-1 text-amber-300">Backend not reachable — run `npm run server` (see docs/BACKEND.md).</div>}
       </div>
+      {pid === 'sketchfab' && (
+        <Button variant="primary" size="sm" className="w-full" onClick={() => openSketchfabBrowser()}>
+          Open Sketchfab browser — locations, filters, 3D preview
+        </Button>
+      )}
       {pid === 'sketchfab' && <SketchfabConnect onChange={() => void search(null)} />}
       {provider.access === 'link' ? (
         <div className="space-y-2">

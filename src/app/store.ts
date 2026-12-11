@@ -184,6 +184,9 @@ export interface EditorState {
   gizmoMode: GizmoMode;
   gizmoSpace: 'world' | 'local';
   snap: SnapSettings;
+  /** "Import as environment" dialog for a stored model asset */
+  envImport: { assetId: string } | null;
+  setEnvImport: (v: { assetId: string } | null) => void;
   /** live snap read-out while dragging (surface + contact), null when idle */
   snapHint: { kind: string; contact: string; valid: boolean } | null;
   viewMode: ViewMode;
@@ -218,7 +221,7 @@ export interface EditorState {
     timelineOpen: boolean;
     timelineHeight: number;
     storyboardOpen: boolean;
-    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview';
+    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview' | 'sketchfab';
     joysticks: boolean;
     sheet: null | 'inspector' | 'library' | 'timeline' | 'storyboard';
     /** Interface density: auto (finger-sized on touch screens), touch (always) or compact. */
@@ -374,6 +377,8 @@ export const useEditor = create<EditorState>()(
     gizmoSpace: 'world',
     snap: { ...DEFAULT_SNAP },
     snapHint: null,
+    envImport: null,
+    setEnvImport: (v) => set((st) => void (st.envImport = v)),
     viewMode: 'perspective',
     overlays: {
       grid: true,

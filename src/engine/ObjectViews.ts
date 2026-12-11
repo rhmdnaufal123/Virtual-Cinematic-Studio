@@ -6,6 +6,7 @@ import {
   Entity,
   Mesh,
   MeshInstance,
+  MorphInstance,
   PRIMITIVE_TRIANGLES,
   LIGHTFALLOFF_INVERSESQUARED,
   LIGHTFALLOFF_LINEAR,
@@ -786,7 +787,8 @@ export class ModelView extends ObjectView {
       destroyClones(this.matCache);
       if (this.heldId) this.ctx.containers.release(this.heldId);
       this.heldId = assetId;
-      this.model = resource.instantiateRenderEntity();
+      const d0 = this.obj.data as ModelData;
+      this.model = (d0.node !== undefined ? instantiatePart(resource, d0.node, !!d0.subtree) : null) ?? resource.instantiateRenderEntity();
       this.root.addChild(this.model);
       this.loadedId = assetId;
       let tris = 0;
@@ -835,6 +837,63 @@ export class ModelView extends ObjectView {
       }
     } else anim.playing = false;
   }
+}
+
+/** The parts of a loaded GLB container that instantiatePart reads (engine-internal, checked). */
+interface GlbData {
+  nodes: Entity[];
+  gltf: { nodes: Array<{ mesh?: number; skin?: number }> };
+  renders: Array<{ meshes: Array<Mesh | null> }>;
+  materials: StandardMaterial[];
+  meshDefaultMaterials: Record<number, number>;
+}
+
+/**
+ * One node of a loaded GLB (an environment part), optionally with its children, as a new entity
+ * at the origin (the object's transform places it). Meshes and materials are the container's own
+ * (shared, nothing copied), so a hundred parts of one environment cost one download and one set
+ * of GPU buffers. Skinned nodes return null (the caller shows the whole model instead).
+ */
+export function instantiatePart(resource: unknown, nodeIndex: number, subtree: boolean): Entity | null {
+  const r = resource as { data?: GlbData; renders?: Asset[]; _defaultMaterial?: StandardMaterial };
+  const glb = r.data;
+  if (!glb?.nodes?.[nodeIndex] || !glb.gltf?.nodes || !glb.renders) return null;
+  const index = new Map(glb.nodes.map((n, i) => [n, i]));
+  let ok = true;
+  const make = (node: Entity, deep: boolean, top: boolean): Entity => {
+    const e = new Entity(node.name);
+    if (!top) {
+      e.setLocalPosition(node.getLocalPosition());
+      e.setLocalRotation(node.getLocalRotation());
+      e.setLocalScale(node.getLocalScale());
+    }
+    const i = index.get(node);
+    const g = i !== undefined ? glb.gltf.nodes[i] : undefined;
+    if (g?.skin !== undefined) ok = false;
+    if (g?.mesh !== undefined && glb.renders[g.mesh]) {
+      const mis: MeshInstance[] = [];
+      for (const mesh of glb.renders[g.mesh].meshes) {
+        if (!mesh) continue;
+        const mi = glb.meshDefaultMaterials[mesh.id as number];
+        const inst = new MeshInstance(mesh, mi === undefined ? r._defaultMaterial ?? new StandardMaterial() : glb.materials[mi]);
+        if ((mesh as Mesh & { morph?: unknown }).morph) inst.morphInstance = new MorphInstance((mesh as Mesh & { morph: never }).morph);
+        mis.push(inst);
+      }
+      if (mis.length) {
+        e.addComponent('render', { type: 'asset', meshInstances: mis });
+        const ra = r.renders?.[g.mesh];
+        if (ra) e.render!.assignAsset(ra);
+      }
+    }
+    if (deep) for (const c of node.children as Entity[]) e.addChild(make(c, true, false));
+    return e;
+  };
+  const out = make(glb.nodes[nodeIndex], subtree, true);
+  if (!ok) {
+    out.destroy();
+    return null;
+  }
+  return out;
 }
 
 // ───────────────────── gaussian splat ─────────────────────

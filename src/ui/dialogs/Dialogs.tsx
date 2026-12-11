@@ -1,4 +1,6 @@
 import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
+import { SketchfabBrowser } from './SketchfabBrowser';
+import { EnvironmentImportDialog } from './EnvironmentImportDialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
@@ -690,6 +692,15 @@ export function AboutDialog() {
 }
 
 export function Dialogs() {
+  return (
+    <>
+      <MainDialog />
+      <EnvironmentImportDialog />
+    </>
+  );
+}
+
+function MainDialog() {
   const d = useEditor((s) => s.ui.dialog);
   switch (d) {
     case 'welcome':
@@ -715,6 +726,8 @@ export function Dialogs() {
       return <ProfileDialog />;
     case 'renderPreview':
       return <RenderPreviewDialog />;
+    case 'sketchfab':
+      return <SketchfabBrowser />;
     default:
       return null;
   }

@@ -36,6 +36,8 @@ export const NO_FILTERS: SearchFilters = { license: 'any', motion: 'any', poly: 
 
 export interface DownloadOptions {
   resolution: '1k' | '2k' | '4k';
+  /** models: open the environment import dialog instead of placing one object */
+  asEnvironment?: boolean;
   onProgress?: (p: number, label: string) => void;
   signal?: AbortSignal;
 }

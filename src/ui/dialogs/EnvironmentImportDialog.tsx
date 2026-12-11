@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useEditor } from '@/app/store';
+import { engine } from '@/app/engineRef';
+import { Storage } from '@/project/Storage';
+import { parseGlb } from '@/assets/GlbWriter';
+import { ENV_PRESETS, analyseEnvironment, partsForPreset, type EnvAnalysis, type EnvPreset, type PartRole } from '@/assets/EnvironmentAnalysis';
+import { buildEnvironmentObjects, defaultSetup, type EnvSetup } from '@/assets/EnvironmentImport';
+import { reduceGlbTextures } from '@/assets/GlbOptimizer';
+import { formatBytes } from '@/assets/SketchfabCatalog';
+import { deviceClass } from '@/engine/Engine';
+import { Button, Modal, NumberField, Select, Toggle, cx } from '../components/ui';
+import { LicenseInfo } from '../inspector/Inspector';
+
+const ROLE_LABELS: Record<PartRole, string> = { floor: 'Floors', wall: 'Walls', ceiling: 'Ceilings', door: 'Doors', window: 'Windows', stairs: 'Stairs', architecture: 'Structure', furniture: 'Furniture', prop: 'Props' };
+
+/** Texture cap suggested per device (iPad / phone GPU memory is shared with the system). */
+function suggestedTextureCap(): number {
+  const c = deviceClass();
+  return c === 'phone' ? 1024 : c === 'tablet' ? 2048 : 0;
+}
+
+/**
+ * Import a stored model as an environment: preset (full / editable / static / architecture /
+ * props), unit scale, ground level, centre, collision, locking, texture size. Shows what was
+ * detected (parts by role, size, triangles) before anything is added.
+ */
+export function EnvironmentImportDialog() {
+  const req = useEditor((s) => s.envImport);
+  const meta = useEditor((s) => (req ? s.project.assets.find((a) => a.id === req.assetId) ?? null : null));
+  const close = () => useEditor.getState().setEnvImport(null);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [a, setA] = useState<EnvAnalysis | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [setup, setSetup] = useState<EnvSetup | null>(null);
+  const [texCap, setTexCap] = useState(suggestedTextureCap());
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!req) return;
+    let live = true;
+    setBytes(null);
+    setA(null);
+    setErr(null);
+    void (async () => {
+      try {
+        const blob = await Storage.getBlob(req.assetId);
+        if (!blob) throw new Error('The asset file is not stored on this device.');
+        const b = new Uint8Array(await blob.arrayBuffer());
+        const an = analyseEnvironment(parseGlb(b).json as never);
+        if (!live) return;
+        setBytes(b);
+        setA(an);
+        setSetup(defaultSetup(an, an.parts.length > 1 ? 'full' : 'static'));
+      } catch (e) {
+        if (live) setErr(`Can't read this model as an environment: ${(e as Error).message}`);
+      }
+    })();
+    return () => void (live = false);
+  }, [req]);
+
+  const kept = useMemo(() => (a && setup ? partsForPreset(a, setup.preset) : []), [a, setup]);
+  if (!req) return null;
+  const size = a?.bounds && setup ? a.bounds.max.map((v, i) => (v - a.bounds!.min[i]) * setup.scale) : null;
+
+  const run = async () => {
+    if (!meta || !a || !setup || !bytes) return;
+    try {
+      if (texCap > 0) {
+        setBusy('Reducing textures…');
+        const rep = await reduceGlbTextures(bytes, texCap, (_p, label) => setBusy(label));
+        if (rep.resized) {
+          // the stored asset gets the smaller textures (every placement of it benefits)
+          await Storage.putBlob(meta.id, new Blob([rep.bytes as BlobPart], { type: 'model/gltf-binary' }));
+          useEditor.getState().updateAsset(meta.id, (m) => {
+            m.size = rep.sizeAfter;
+            m.tags = [...new Set([...(m.tags ?? []), `tex≤${texCap}`])];
+          });
+          engine()?.forgetAsset(meta.id);
+          useEditor.getState().toast(`${rep.resized} texture(s) reduced to ≤ ${texCap}px: ${formatBytes(rep.sizeBefore)} → ${formatBytes(rep.sizeAfter)}, ${Math.round((1 - rep.pixelsAfter / Math.max(1, rep.pixelsBefore)) * 100)}% fewer texels`, 'info');
+        }
+      }
+      setBusy('Adding parts…');
+      const objs = buildEnvironmentObjects(meta, a, setup, [0, 0, 0]);
+      const s = useEditor.getState();
+      s.addObjects(objs);
+      s.select([objs[0].id]);
+      s.toast(`${meta.name}: ${objs.filter((o) => o.kind === 'model').length} part(s) added (${ENV_PRESETS.find((p) => p.id === setup.preset)!.label})`, 'success');
+      close();
+    } catch (e) {
+      useEditor.getState().toast((e as Error).message, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const set = (p: Partial<EnvSetup>) => setSetup((s) => (s ? { ...s, ...p } : s));
+  return (
+    <Modal
+      title={`Import environment — ${meta?.name ?? ''}`}
+      onClose={close}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={close}>Cancel</Button>
+          <Button variant="primary" disabled={!a || !!busy} onClick={() => void run()}>
+            {busy ?? 'Import'}
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3 text-[12px]" data-testid="env-import-dialog">
+        {meta && <LicenseInfo license={meta.license} />}
+        {err && <div className="rounded bg-red-500/10 p-2 text-red-200">{err}</div>}
+        {!a && !err && <div className="text-ink-400">Reading the model…</div>}
+        {a && setup && (
+          <>
+            <div className="rounded-md bg-ink-900 p-2 text-[11px] text-ink-300">
+              <div>
+                {a.meshNodes} mesh node(s) · {a.triangles.toLocaleString()} triangles · {a.groups.length} group(s)
+                {size && ` · ${size[0].toFixed(1)} × ${size[1].toFixed(1)} × ${size[2].toFixed(1)} m`}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {(Object.keys(ROLE_LABELS) as PartRole[])
+                  .filter((r) => a.counts[r])
+                  .map((r) => (
+                    <span key={r} className="rounded bg-ink-800 px-1.5 py-0.5">
+                      {ROLE_LABELS[r]} {a.counts[r]}
+                    </span>
+                  ))}
+              </div>
+              {a.skinned && <div className="mt-1 text-amber-300">Contains skinned (rigged) meshes: those parts show the whole model.</div>}
+            </div>
+            <div>
+              <div className="mb-1 text-ink-300">Import as</div>
+              <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
+                {ENV_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.help}
+                    data-testid={`env-preset-${p.id}`}
+                    onClick={() => set({ preset: p.id as EnvPreset, lockArchitecture: p.id === 'full' })}
+                    className={cx('rounded-md border px-2 py-1.5 text-left', setup.preset === p.id ? 'border-accent bg-accent/15' : 'border-ink-700 bg-ink-800 hover:bg-ink-700')}
+                  >
+                    <div className="font-medium">{p.label}</div>
+                    <div className="text-[10px] text-ink-400">{p.id === 'static' ? '1 object' : `${partsForPreset(a, p.id as EnvPreset).length} parts`}</div>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1 text-[10px] text-ink-400">{ENV_PRESETS.find((p) => p.id === setup.preset)!.help}</div>
+            </div>
+            <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+              <span className="text-ink-300" title="Metres per model unit. Detected from the model's size">
+                Scale (m / unit)
+              </span>
+              <div className="flex items-center gap-2">
+                <NumberField value={setup.scale} min={0.0001} step={0.01} onChange={(v) => set({ scale: Math.max(0.0001, v) })} />
+                <span className="text-[10px] text-ink-400">detected: {a.unitLabel}</span>
+              </div>
+              <span className="text-ink-300" title="Downsizes embedded textures above this size (saves GPU memory on iPad / phones); materials stay as they are">
+                Texture size
+              </span>
+              <Select value={String(texCap)} onChange={(v) => setTexCap(Number(v))} options={[{ value: '0', label: 'Keep original' }, { value: '4096', label: '≤ 4096 px' }, { value: '2048', label: '≤ 2048 px' }, { value: '1024', label: '≤ 1024 px' }, { value: '512', label: '≤ 512 px' }]} />
+            </div>
+            <div className="grid gap-1 sm:grid-cols-2">
+              <Toggle label="Set ground level (floor at 0 m)" checked={setup.groundLevel} onChange={(v) => set({ groundLevel: v })} />
+              <Toggle label="Centre at the scene origin" checked={setup.center} onChange={(v) => set({ center: v })} />
+              <Toggle label="Generate collision (walls / furniture stop walk & fly)" checked={setup.collision} onChange={(v) => set({ collision: v })} />
+              <Toggle label="Lock floors, walls and ceilings" checked={setup.lockArchitecture} onChange={(v) => set({ lockArchitecture: v })} />
+            </div>
+            <div className="text-[10px] leading-4 text-ink-400">
+              {kept.length || setup.preset === 'static' ? '' : 'This preset keeps no parts of this model. '}
+              Each part stays its own object sharing one copy of the meshes and textures. Floors, walls and ceilings become snap surfaces; detected roles appear as tags (env:floor, env:wall…).
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

@@ -301,7 +301,7 @@ export function Badge({ children, tone = 'default', title }: { children: ReactNo
   );
 }
 
-export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, wide, huge, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; huge?: boolean; footer?: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -309,7 +309,7 @@ export function Modal({ title, onClose, children, wide, footer }: { title: strin
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-2 sm:p-6" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-label={title} className={cx('flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-ink-600 bg-ink-850 shadow-2xl', wide ? 'max-w-5xl' : 'max-w-xl')}>
+      <div role="dialog" aria-label={title} className={cx('flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-ink-600 bg-ink-850 shadow-2xl', huge ? 'max-w-7xl' : wide ? 'max-w-5xl' : 'max-w-xl')}>
         <div className="flex items-center justify-between border-b border-ink-700 px-4 py-2.5">
           <h2 className="text-[14px] font-semibold">{title}</h2>
           <IconButton icon="x" title="Close" onClick={onClose} />

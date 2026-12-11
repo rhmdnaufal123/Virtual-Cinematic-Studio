@@ -565,7 +565,8 @@ export class Engine {
   }
 
   /** Releases every GPU copy of a project asset that is no longer in the project. */
-  private forgetAsset(id: string) {
+  /** Drops the cached container / textures of an asset (deleted, or its file was replaced). */
+  forgetAsset(id: string) {
     this.containers.forget(id);
     for (const k of [...this.texCache.keys()])
       if (k.startsWith(`${id}:`)) {
@@ -801,6 +802,13 @@ export class Engine {
       if (!b) continue;
       const he = b.halfExtents;
       if (Math.max(he.x, he.z) < 0.25 || he.y < 0.3) continue;
+      if (v.obj.tags.includes('env-part')) {
+        // environment parts: only with collision on; floors / ceilings / room shells would box
+        // in the whole room, so only thin walls, doors and furniture-sized parts collide
+        const d = v.obj.data as { physics?: string; role?: string };
+        if (d.physics === 'none' || d.role === 'floor' || d.role === 'ceiling' || d.role === 'stairs') continue;
+        if (Math.min(he.x, he.z) > 0.6 && (d.role === 'architecture' || d.role === 'wall' || !d.role)) continue;
+      }
       const mn = b.getMin();
       const mx = b.getMax();
       extra.push({ min: [mn.x, mn.y, mn.z], max: [mx.x, mx.y, mx.z] });

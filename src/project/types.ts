@@ -262,8 +262,34 @@ export interface ModelData {
   material: MaterialOverride | null;
   /** Animation clip name inside the imported asset, if any. */
   clip: string | null;
+  /** Show only this glTF node of the asset (an environment part); the object's transform places it. */
+  node?: number;
+  /** with node: include the node's children */
+  subtree?: boolean;
+  /** with node: what the part is (floor, wall, ceiling, door, window, stairs, architecture, furniture, prop) */
+  role?: string;
   physics: PhysicsMode;
   body?: PhysicsBody;
+}
+
+/** An imported environment (set on the group that holds its parts). */
+export interface EnvironmentInfo {
+  assetId: string;
+  preset: 'full' | 'static' | 'editable' | 'architecture' | 'props';
+  /** glTF units → metres applied on the group's scale */
+  unitScale: number;
+  /** glTF-space ground level and centre the group's position cancels */
+  ground: number;
+  center: [number, number];
+  /** floor area relative to the group (metres): where people / cameras can walk */
+  navBounds: { min: [number, number]; max: [number, number] } | null;
+  counts: Record<string, number>;
+  /** parts get static collision (snap surfaces and walk / fly collision) */
+  collision: boolean;
+}
+
+export interface GroupData {
+  env?: EnvironmentInfo;
 }
 
 export interface SplatData {
@@ -307,7 +333,7 @@ export type SceneObject =
   | (SceneObjectBase & { kind: 'camera'; data: CameraData })
   | (SceneObjectBase & { kind: 'model'; data: ModelData })
   | (SceneObjectBase & { kind: 'splat'; data: SplatData })
-  | (SceneObjectBase & { kind: 'group'; data: Record<string, never> });
+  | (SceneObjectBase & { kind: 'group'; data: GroupData });
 
 export type ObjectOfKind<K extends ObjectKind> = Extract<SceneObject, { kind: K }>;
 

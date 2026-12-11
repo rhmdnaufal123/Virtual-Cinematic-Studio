@@ -5,6 +5,7 @@ import { saveProject, exportProjectJson, exportProjectZip } from '@/project/Proj
 import { quickScreenshot } from '@/export/Exporters';
 import { Menu, type MenuItem } from '../components/Menu';
 import { Icon } from '../components/Icon';
+import { openSketchfabBrowser } from '../dialogs/SketchfabBrowser';
 import { IconButton, cx } from '../components/ui';
 
 const OVERLAY_LABELS: Array<[keyof Overlays, string]> = [
@@ -96,6 +97,7 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Prop…', icon: 'box', onClick: () => s.setUi({ leftPanel: 'props', leftOpen: true }) },
     { label: 'Light…', icon: 'light', onClick: () => s.setUi({ leftPanel: 'lighting', leftOpen: true }) },
     { label: 'Environment…', icon: 'globe', onClick: () => s.setUi({ leftPanel: 'environments', leftOpen: true }) },
+    { label: 'Location / set from Sketchfab…', icon: 'globe', onClick: () => openSketchfabBrowser('studio-room') },
     { label: 'Empty group', icon: 'group', onClick: addGroup },
     { divider: true },
     { label: 'Storyboard shot from active camera', icon: 'storyboard', shortcut: 'Ctrl+Shift+S', onClick: () => void captureShot() }
