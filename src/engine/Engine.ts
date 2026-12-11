@@ -37,13 +37,14 @@ import {
   type GraphicsDevice,
   type TransformGizmo
 } from 'playcanvas';
-import { useEditor, SPEED_VALUES, type EditorState } from '@/app/store';
-import type { CameraData, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
+import { useEditor, navSpeed, type EditorState, type FocusUi } from '@/app/store';
+import type { CameraData, FocusSettings, Interpolation, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
 import { engineExposure, fromEngineIntensity, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
 import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
-import { cameraAtFrame, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
+import { cameraAtFrame, easeFor, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
+import { chooseSubject, focalPlaneDistance, focusSettings, FocusServo, samplePattern, type FocusSample } from '@/camera/Autofocus';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
 import { configureDecoders } from './Decoders';
@@ -62,9 +63,9 @@ import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVe
 import type { Keyframe, VegetationItem } from '@/project/types';
 import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } from './CharacterController';
 import { thinKeys } from './Physics';
-import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, type RigPose, type RigState } from '@/camera/RigConstraints';
+import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
 import { getLens } from '@/camera/LensDatabase';
-import { solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
+import { rayBox, solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
 
 import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
 export { preferredBackend, setPreferredBackend, type Backend } from './RendererHealth';
@@ -88,6 +89,9 @@ export interface EngineStats {
   vramMB: number;
   fpsLimit: number;
 }
+
+/** Animated camera properties that Manual mode keeps under the user's control. */
+const CAMERA_PROPS = new Set<TrackProperty>(['transform', 'focalLength', 'focusDistance', 'aperture']);
 
 /** Normalized gate rectangle of the active camera inside the viewport (top-left origin). */
 export interface GateRect {
@@ -188,9 +192,35 @@ export class Engine {
   private pilotDirty = false;
   private pilotIdle = 0;
   /** Piloted camera: target pose + rig state (from input) and the shown (stabilised) pose. */
-  private pilot: { id: string; rig: CameraData['rig']; pose: RigPose; shown: RigPose; state: RigState; sync: string } | null = null;
+  private pilot: { id: string; rig: CameraData['rig']; pose: RigPose; shown: RigPose; state: RigState; sync: string; src: 'stored' | 'anim' } | null = null;
+  /**
+   * Manual edits held over the animation at the current playhead (Keyframe Edit): id → animated
+   * properties that show the stored (manual) value instead of the track until the playhead moves,
+   * playback starts, or Add / Update Keyframe writes them.
+   */
+  private held = new Map<string, Set<TrackProperty>>();
+  /** Objects whose transform came from their track this frame. */
+  private animApplied = new Set<string>();
+  private lastAnimApplied = new Set<string>();
+  /** The next scene sync comes from undo / redo / load (not a manual edit). */
+  private syncFromHistory = false;
+  /** Eased Reset Camera Position in progress (cine camera on its rig, or the editor view). */
+  private resetAnim:
+    | { kind: 'camera'; id: string; from: RigPose; to: RigPose; fromSt: RigState; toSt: RigState; t: number; dur: number }
+    | { kind: 'view'; from: { p: Vec3; yaw: number; pitch: number; roll: number }; to: { p: Vec3; yaw: number; pitch: number; roll: number }; t: number; dur: number }
+    | null = null;
+  /** Autofocus servo per camera, last measurement and indicator state. */
+  private focusServos = new Map<string, FocusServo>();
+  private afTimer = 0;
+  private afMeasure: { d: number | null; subject: string | null; marker: [number, number] | null; lost: boolean } = { d: null, subject: null, marker: null, lost: false };
+  private focusUiAt = 0;
+  private focusUiKey = '';
+  /** Live focus pull preview. */
+  private pullAnim: { id: string; from: number; to: number; dur: number; interp: Interpolation; t: number } | null = null;
   private statsTimer = 0;
   private lastGate = '';
+  /** Gate of the active camera inside the canvas (fractions), for touch focus. */
+  private gateRect: GateRect | null = null;
   private overrides = new Map<string, Map<TrackProperty, number[]>>();
   private sunTimeOverride: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -587,7 +617,11 @@ export class Engine {
   // ─────────────────────────── store sync ───────────────────────────
   private onStore(s: EditorState, prev: EditorState | null) {
     const scene = s.scene();
+    // held manual edits end when the playhead moves, playback starts, the control mode changes or
+    // the scene is replaced (undo / redo / load)
+    if (prev && (prev.playback.frame !== s.playback.frame || (s.playback.playing && !prev.playback.playing) || prev.camControl.mode !== s.camControl.mode || prev.revision !== s.revision || prev.project.activeSceneId !== s.project.activeSceneId)) this.clearHolds();
     if (scene !== this.sceneRef || s.revision !== this.revision) {
+      this.syncFromHistory = !prev || s.revision !== this.revision;
       // full rebuild only when another project/scene is loaded; undo/redo diff by reference
       const loaded = s.project.id !== this.projectId || scene.id !== this.sceneRef?.id;
       this.projectId = s.project.id;
@@ -629,8 +663,12 @@ export class Engine {
         this.app.root.addChild(v.root);
         v.init();
         this.views.set(id, v);
-      } else if (v.obj !== o) v.update(o);
+      } else if (v.obj !== o) {
+        if (!full && !this.syncFromHistory) this.holdManualEdit(scene, v.obj, o);
+        v.update(o);
+      }
     }
+    this.syncFromHistory = false;
     // hierarchy
     for (const id of scene.order) {
       const o = scene.objects[id];
@@ -679,7 +717,7 @@ export class Engine {
   private syncNav(s: EditorState) {
     const n = s.nav;
     this.nav.mode = n.mode;
-    this.nav.speed = n.speed === 'custom' ? n.customSpeed : SPEED_VALUES[n.speed];
+    this.nav.speed = navSpeed(n);
     this.nav.sensitivityH = n.sensitivityH;
     this.nav.sensitivityV = n.sensitivityV;
     this.nav.invertY = n.invertY;
@@ -747,11 +785,14 @@ export class Engine {
     if (s.snap.surface && g === this.gizmos.translate) {
       this.waitFrameEnd().then(() => this.snapObjects(entries.map(([id]) => id), 'surface'));
     }
-    // auto-key objects that already have a transform track (otherwise the track would override the drag)
-    const scene = useEditor.getState().scene();
-    for (const [id, t] of entries) {
-      if (scene.timeline.tracks.some((tr) => tr.targetId === id && tr.property === 'transform'))
-        useEditor.getState().setKey(id, 'transform', Math.round(useEditor.getState().playback.frame), [...t.position, ...t.rotation, ...t.scale]);
+    // animated objects keep the drag: held over their keys at this playhead (written with Add /
+    // Update Keyframe), or keyed right away with Auto key — other keys never change
+    const ed = useEditor.getState();
+    if (ed.camControl.autoKey) {
+      for (const [id, t] of entries) {
+        ed.setKey(id, 'transform', Math.round(ed.playback.frame), [...t.position, ...t.rotation, ...t.scale]);
+        this.clearHold(id);
+      }
     }
   }
 
@@ -766,14 +807,22 @@ export class Engine {
     return null;
   }
 
-  /** Camera data with timeline overrides (focal / focus / aperture). */
+  /**
+   * Camera data as rendered: timeline values for focal length / focus / aperture (unless Manual
+   * mode or a held edit keeps the user's), and the live focus distance (autofocus, focus pull).
+   */
   private animatedCameraData(v: CameraView): CameraData {
     const d = v.data;
-    const o = this.overrides.get(v.obj.id);
-    if (!o) return d;
-    const fl = o.get('focalLength')?.[0];
-    const fd = o.get('focusDistance')?.[0];
-    const ap = o.get('aperture')?.[0];
+    const id = v.obj.id;
+    const s = useEditor.getState();
+    const o = this.overrides.get(id);
+    const pick = (prop: TrackProperty) => {
+      const val = o?.get(prop)?.[0];
+      return val !== undefined && !this.overrideBlocked(s, id, prop) ? val : undefined;
+    };
+    const fl = pick('focalLength');
+    const ap = pick('aperture');
+    const fd = this.liveFocus(s, v) ?? pick('focusDistance');
     if (fl === undefined && fd === undefined && ap === undefined) return d;
     return { ...d, settings: { ...d.settings, focalLengthMm: fl ?? d.settings.focalLengthMm, focusDistanceM: fd ?? d.settings.focusDistanceM, aperture: ap ?? d.settings.aperture } };
   }
@@ -866,6 +915,7 @@ export class Engine {
 
     // timeline evaluation → transient overrides on views
     this.overrides = evaluateTimeline(tl, frame);
+    this.animApplied.clear();
     this.sunTimeOverride = null;
     for (const [id, props] of this.overrides) {
       if (id === '__environment__') {
@@ -878,8 +928,9 @@ export class Engine {
       if (this.drive?.id === id) continue; // the controller places a driven character
       if (v instanceof CharacterView) v.gait = props.get('gait') ?? null;
       const tr = props.get('transform');
-      if (tr && !(this.gizmoDragging && this.activeGizmo?.nodes.includes(v.root))) {
+      if (tr && !(this.gizmoDragging && this.activeGizmo?.nodes.includes(v.root)) && !this.overrideBlocked(s, id, 'transform')) {
         applyTransform(v.root, { position: [tr[0], tr[1], tr[2]], rotation: [tr[3], tr[4], tr[5]], scale: [tr[6] ?? 1, tr[7] ?? 1, tr[8] ?? 1] });
+        this.animApplied.add(id);
       }
       if (v instanceof LightView) {
         v.animOutput = props.get('lightOutput')?.[0] ?? null;
@@ -887,6 +938,13 @@ export class Engine {
         v.applyLight();
       }
     }
+    // views whose animation stopped driving them (track removed, manual mode, held edit) return
+    // to their stored pose
+    for (const id of this.lastAnimApplied) {
+      const v = this.views.get(id);
+      if (v && !this.animApplied.has(id) && !(this.pilot?.id === id && (this.pilotDirty || this.resetAnim))) applyTransform(v.root, v.obj.transform);
+    }
+    this.lastAnimApplied = new Set(this.animApplied);
     // views that lost their animation return to stored values
     for (const v of this.views.values()) {
       if (!this.overrides.has(v.obj.id)) {
@@ -924,7 +982,8 @@ export class Engine {
     // navigation / camera pilot
     const camMode = s.viewMode === 'camera';
     const activeCam = this.activeCameraView();
-    if (camMode && s.nav.pilotCamera && activeCam && !s.playback.playing) {
+    this.stepReset(dt);
+    if (camMode && s.nav.pilotCamera && activeCam && !s.playback.playing && !this.capturing) {
       this.nav.ortho = null;
       this.pilotCamera(activeCam, dt);
     } else {
@@ -937,6 +996,7 @@ export class Engine {
       if (!camMode || this.drive) this.nav.update(dt); // in camera view this only feeds the drive input
     }
 
+    this.stepFocus(s, dt, activeCam);
     this.renderViews(s, scene, dt);
     this.drawHelpers(s, scene);
     this.env.followViewer(this.view.entity.getPosition());
@@ -1071,6 +1131,7 @@ export class Engine {
     }
     cam.nearClip = this.nav.ortho ? -500 : 0.05;
     this.grid.enabled = s.overlays.grid && !camMode && !this.capturingHideHelpers;
+    this.gateRect = gate;
     const gateKey = gate ? `${gate.x.toFixed(4)},${gate.y.toFixed(4)},${gate.w.toFixed(4)},${gate.h.toFixed(4)}` : 'none';
     if (gateKey !== this.lastGate) {
       this.lastGate = gateKey;
@@ -1618,6 +1679,10 @@ export class Engine {
         void this.pickAimTarget(e.clientX - rect.left, e.clientY - rect.top);
         return;
       }
+      if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging && useEditor.getState().viewMode === 'camera') {
+        this.touchFocus(e.clientX, e.clientY); // tap in camera view = touch focus
+        return;
+      }
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging) {
         const rect = c.getBoundingClientRect();
         void this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
@@ -1930,27 +1995,34 @@ export class Engine {
   }
 
   // ─────────────────────────── camera pilot on its rig ───────────────────────────
+  /** World pose (yaw / pitch / roll from the axes, so any parenting or euler order reads right). */
+  private worldPose(e: Entity): RigPose {
+    const wp = e.getPosition();
+    const f = e.forward;
+    const up = e.up;
+    const pitch = (Math.asin(Math.max(-1, Math.min(1, f.y))) * 180) / Math.PI;
+    const yaw = (Math.atan2(-f.x, -f.z) * 180) / Math.PI;
+    const roll = (Math.atan2(-e.right.y, up.y) * 180) / Math.PI;
+    return { position: [wp.x, wp.y, wp.z], yaw, pitch, roll };
+  }
+
+  /**
+   * The pilot's starting pose: what the camera shows right now — its animation at the playhead
+   * (Keyframe Edit / Preview) or its stored pose (Manual, or no animation) — re-read every frame
+   * while the user isn't moving it, so keys never "lock" the camera and moves start where it is.
+   */
   private pilotStart(cv: CameraView) {
     const o = cv.obj;
     if (o.kind !== 'camera') return null;
     const t = o.transform;
     const sync = JSON.stringify([t.position, t.rotation, o.data.rig, o.data.rigState ?? null, o.parentId]);
     const P = this.pilot;
-    if (P && P.id === o.id && P.rig === o.data.rig && (this.pilotDirty || P.sync === sync)) return P;
-    // world pose of the head (the camera may be parented)
-    const wp = cv.root.getPosition();
-    const pose: RigPose = o.parentId
-      ? (() => {
-          const f = cv.root.forward;
-          const up = cv.root.up;
-          const pitch = (Math.asin(Math.max(-1, Math.min(1, f.y))) * 180) / Math.PI;
-          const yaw = (Math.atan2(-f.x, -f.z) * 180) / Math.PI;
-          const roll = (Math.atan2(-cv.root.right.y, up.y) * 180) / Math.PI;
-          return { position: [wp.x, wp.y, wp.z], yaw, pitch, roll };
-        })()
-      : { position: [...t.position], pitch: t.rotation[0], yaw: t.rotation[1], roll: t.rotation[2] };
+    const anim = this.animApplied.has(o.id);
+    const busy = this.pilotDirty || (this.resetAnim?.kind === 'camera' && this.resetAnim.id === o.id);
+    if (P && P.id === o.id && P.rig === o.data.rig && (busy || (!anim && P.src === 'stored' && P.sync === sync))) return P;
+    const pose: RigPose = anim || o.parentId ? this.worldPose(cv.root) : { position: [...t.position], pitch: t.rotation[0], yaw: t.rotation[1], roll: t.rotation[2] };
     const state = settleArm(o.data.rig, rigState(o.data.rig, o.data.rigState), pose.position[1], this.groundBelow(pose.position[0], pose.position[1], pose.position[2]), pose.yaw);
-    this.pilot = { id: o.id, rig: o.data.rig, pose, shown: { ...pose, position: [...pose.position] }, state, sync };
+    this.pilot = { id: o.id, rig: o.data.rig, pose, shown: { ...pose, position: [...pose.position] }, state, sync, src: anim ? 'anim' : 'stored' };
     return this.pilot;
   }
 
@@ -1959,6 +2031,15 @@ export class Engine {
     const P = this.pilotStart(cv);
     if (!P) return;
     const raw = this.nav.consume(dt);
+    const s = useEditor.getState();
+    if (this.resetAnim?.kind === 'camera' && this.resetAnim.id === cv.obj.id) {
+      // a reset is easing the camera home; touching the controls stops it where it is
+      if (!this.nav.active) return;
+      this.resetAnim = null;
+      this.pilotDirty = true;
+    }
+    // moving the camera on a paused preview starts editing at this frame (never a dead control)
+    if (this.nav.active && s.camControl.mode === 'preview') s.setCamControl({ mode: 'keyframe' });
     const y = P.pose.position[1];
     const ground = (x: number, z: number) => this.groundBelow(x, y, z);
     const next = stepRig(P.rig, P.pose, P.state, { ...raw, dt }, ground);
@@ -1966,7 +2047,7 @@ export class Engine {
     P.state = next.state;
     cv.liveRig = P.state;
     // stabilisation: the shown pose eases toward the target (gimbal / steadicam smoother)
-    const a = 1 - Math.exp(-dt / Math.max(0.01, RIG_SPECS[P.rig].smooth * (0.4 + useEditor.getState().nav.smoothing)));
+    const a = 1 - Math.exp(-dt / Math.max(0.01, RIG_SPECS[P.rig].smooth * (0.4 + s.nav.smoothing)));
     const sh = P.shown;
     for (let i = 0; i < 3; i++) sh.position[i] += (P.pose.position[i] - sh.position[i]) * a;
     sh.yaw = math.lerpAngle(sh.yaw, P.pose.yaw, a);
@@ -1987,6 +2068,11 @@ export class Engine {
     }
   }
 
+  /**
+   * Saves the piloted pose to the camera. With an animation it is held over the keys at this
+   * playhead (Keyframe Edit) until Add / Update Keyframe writes it, or keyed right away with
+   * Auto key; in Manual mode it is simply the camera's pose.
+   */
   private commitPilot(cv: CameraView) {
     const P = this.pilot;
     if (!P) return;
@@ -2004,7 +2090,8 @@ export class Engine {
     }
     const st = P.state;
     const rs = { ...st, travel: round(st.travel), truck: round(st.truck), boom: round(st.boom, 2), swing: st.swing == null ? null : round(st.swing, 2), axis: st.axis == null ? null : round(st.axis, 2) };
-    useEditor.getState().mutateScene(
+    const ed = useEditor.getState();
+    ed.mutateScene(
       (sc) => {
         const ob = sc.objects[o.id];
         if (!ob || ob.kind !== 'camera') return;
@@ -2014,8 +2101,29 @@ export class Engine {
       { key: `pilot:${o.id}` }
     );
     cv.liveRig = null;
+    P.src = 'stored';
     const after = useEditor.getState().scene().objects[o.id];
-    if (after?.kind === 'camera') P.sync = JSON.stringify([after.transform.position, after.transform.rotation, after.data.rig, after.data.rigState ?? null, after.parentId]);
+    if (after?.kind === 'camera') {
+      P.sync = JSON.stringify([after.transform.position, after.transform.rotation, after.data.rig, after.data.rigState ?? null, after.parentId]);
+      if (ed.camControl.autoKey && !ed.playback.playing) {
+        ed.setKey(o.id, 'transform', Math.round(ed.playback.frame), [...after.transform.position, ...after.transform.rotation, ...after.transform.scale]);
+        this.clearHold(o.id);
+      }
+    }
+  }
+
+  /** Commits a camera move still settling (or a reset still easing) right now. */
+  flushPilot() {
+    const r = this.resetAnim;
+    if (r?.kind === 'camera') {
+      r.t = r.dur;
+      this.stepReset(0);
+    }
+    if (this.pilotDirty && this.pilot) {
+      const v = this.views.get(this.pilot.id);
+      if (v instanceof CameraView) this.commitPilot(v);
+      else this.pilotDirty = false;
+    }
   }
 
   /** Zooms a camera's lens within its focal range (primes don't zoom). steps > 0 = longer. */
@@ -2037,6 +2145,7 @@ export class Engine {
   resetActiveCameraRig() {
     const cv = this.activeCameraView();
     if (!cv || cv.obj.kind !== 'camera') return;
+    this.flushPilot();
     const P = this.pilotStart(cv);
     if (!P) return;
     const y = P.pose.position[1];
@@ -2050,6 +2159,492 @@ export class Engine {
   /** Current pilot rig state for the UI (null when not piloting). */
   pilotInfo(): { rig: CameraData['rig']; state: RigState } | null {
     return this.pilot ? { rig: this.pilot.rig, state: this.pilot.state } : null;
+  }
+
+  // ─────────────────────────── camera reset ───────────────────────────
+  /** World home pose of a camera: its saved home, else the pose it had when loaded. */
+  private cameraHome(cv: CameraView): { position: [number, number, number]; rotation: [number, number, number] } {
+    const d = cv.data;
+    const h = d.home ?? cv.initialPose;
+    const parent = cv.obj.parentId ? cv.root.parent : null;
+    if (!parent) return { position: [...h.position], rotation: [...h.rotation] };
+    const e = new Entity();
+    parent.addChild(e);
+    e.setLocalPosition(h.position[0], h.position[1], h.position[2]);
+    e.setLocalEulerAngles(h.rotation[0], h.rotation[1], h.rotation[2]);
+    const w = this.worldPose(e);
+    e.destroy();
+    return { position: w.position, rotation: [w.pitch, w.yaw, w.roll] };
+  }
+
+  /**
+   * Reset Camera Position: in camera view the active camera eases back to its home pose the way
+   * its rig allows (tripod: column + head only; slider / dolly: carriage to the track centre;
+   * jib / crane: arm level; free supports: home position), else the editor view returns to its
+   * default pose. Speed and other settings are untouched. Duration 0 = instant.
+   */
+  resetCameraPose(opts: { instant?: boolean; duration?: number } = {}): 'camera' | 'view' {
+    const s = useEditor.getState();
+    const cc = s.camControl;
+    const dur = (opts.instant ?? cc.resetInstant) ? 0 : Math.max(0, opts.duration ?? cc.resetDuration);
+    const cv = s.viewMode === 'camera' ? this.activeCameraView() : null;
+    if (cv && cv.obj.kind === 'camera') {
+      this.flushPilot();
+      const P = this.pilotStart(cv)!;
+      const y = P.pose.position[1];
+      const to = homeRig(P.rig, P.pose, P.state, this.cameraHome(cv), (x, z) => this.groundBelow(x, y, z));
+      this.resetAnim = { kind: 'camera', id: cv.obj.id, from: { ...P.pose, position: [...P.pose.position] }, to: to.pose, fromSt: { ...P.state }, toSt: to.state, t: 0, dur };
+      this.stepReset(0);
+      return 'camera';
+    }
+    const n = this.nav;
+    const h = NavigationController.HOME;
+    this.resetAnim = { kind: 'view', from: { p: n.position.clone(), yaw: n.yaw, pitch: n.pitch, roll: n.roll }, to: { p: new Vec3(h.position[0], h.position[1], h.position[2]), yaw: h.yaw, pitch: h.pitch, roll: h.roll }, t: 0, dur };
+    this.stepReset(0);
+    return 'view';
+  }
+
+  /** True while a reset is still easing. */
+  get resetting() {
+    return !!this.resetAnim;
+  }
+
+  private stepReset(dt: number) {
+    const r = this.resetAnim;
+    if (!r) return;
+    if (r.kind === 'view' && this.nav.active && r.t > 0) {
+      this.resetAnim = null; // the user took over
+      return;
+    }
+    r.t = Math.min(r.dur, r.t + dt);
+    const u = r.dur > 0 ? r.t / r.dur : 1;
+    const e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    const lerp = (a: number, b: number) => a + (b - a) * e;
+    if (r.kind === 'view') {
+      const p = new Vec3().lerp(r.from.p, r.to.p, e);
+      this.nav.setPose(p, math.lerpAngle(r.from.yaw, r.to.yaw, e), lerp(r.from.pitch, r.to.pitch), lerp(r.from.roll, r.to.roll));
+      if (u >= 1) this.resetAnim = null;
+      return;
+    }
+    const cv = this.views.get(r.id);
+    const P = this.pilot;
+    if (!(cv instanceof CameraView) || !P || P.id !== r.id) {
+      this.resetAnim = null;
+      return;
+    }
+    const pose: RigPose = {
+      position: [lerp(r.from.position[0], r.to.position[0]), lerp(r.from.position[1], r.to.position[1]), lerp(r.from.position[2], r.to.position[2])],
+      yaw: math.lerpAngle(r.from.yaw, r.to.yaw, e),
+      pitch: lerp(r.from.pitch, r.to.pitch),
+      roll: lerp(r.from.roll, r.to.roll)
+    };
+    const a = r.fromSt;
+    const b = r.toSt;
+    const ang = (x: number | null, y: number | null) => (x == null || y == null ? y : math.lerpAngle(x, y, e));
+    P.state = { ...b, travel: lerp(a.travel, b.travel), truck: lerp(a.truck, b.truck), boom: lerp(a.boom, b.boom), swing: ang(a.swing, b.swing), axis: u >= 1 ? b.axis : a.axis };
+    P.pose = pose;
+    P.shown = { ...pose, position: [...pose.position] };
+    cv.liveRig = P.state;
+    cv.root.setPosition(pose.position[0], pose.position[1], pose.position[2]);
+    cv.root.setEulerAngles(pose.pitch, pose.yaw, pose.roll);
+    if (u >= 1) {
+      this.resetAnim = null;
+      P.pose = { ...r.to, position: [...r.to.position] };
+      P.shown = { ...r.to, position: [...r.to.position] };
+      P.state = { ...b };
+      this.commitPilot(cv);
+    }
+  }
+
+  // ─────────────────────────── animation vs. manual control ───────────────────────────
+  /**
+   * Whether the animation must leave a property alone this frame: held manual edits (Keyframe
+   * Edit), and the active camera in Manual mode. Playback and renders always follow the keys.
+   */
+  private overrideBlocked(s: EditorState, id: string, prop: TrackProperty): boolean {
+    if (s.playback.playing || this.capturing) return false;
+    if (this.held.get(id)?.has(prop)) return true;
+    return s.camControl.mode === 'manual' && id === s.scene().activeCameraId && CAMERA_PROPS.has(prop);
+  }
+
+  /** A manual change to an animated object: hold it over its keys at this playhead. */
+  private holdManualEdit(scene: SceneDoc, before: SceneObject, after: SceneObject) {
+    const s = useEditor.getState();
+    if (s.playback.playing || this.capturing) return;
+    const props: TrackProperty[] = [];
+    for (const t of scene.timeline.tracks) {
+      if (t.targetId !== after.id || t.muted) continue;
+      if (t.property === 'transform' && before.transform !== after.transform) props.push('transform');
+      if (before.kind === 'camera' && after.kind === 'camera') {
+        const a = before.data.settings;
+        const b = after.data.settings;
+        if (t.property === 'focalLength' && a.focalLengthMm !== b.focalLengthMm) props.push('focalLength');
+        if (t.property === 'focusDistance' && a.focusDistanceM !== b.focusDistanceM) props.push('focusDistance');
+        if (t.property === 'aperture' && a.aperture !== b.aperture) props.push('aperture');
+      }
+    }
+    if (!props.length) return;
+    let h = this.held.get(after.id);
+    if (!h) this.held.set(after.id, (h = new Set()));
+    for (const p of props) h.add(p);
+    this.publishUnkeyed();
+  }
+
+  /** Forget held edits of one object (its keys were just written). */
+  clearHold(id: string) {
+    if (this.held.delete(id)) this.publishUnkeyed();
+  }
+
+  private clearHolds() {
+    if (!this.held.size) return;
+    this.held.clear();
+    this.publishUnkeyed();
+  }
+
+  private publishUnkeyed() {
+    const ids = [...this.held.keys()];
+    queueMicrotask(() => {
+      const cur = useEditor.getState().unkeyed;
+      if (cur.length !== ids.length || cur.some((x, i) => x !== ids[i])) useEditor.setState({ unkeyed: ids });
+    });
+  }
+
+  /**
+   * What a camera shows right now, for Add / Update Keyframe: its pose (pending moves committed;
+   * the animation at the playhead unless a manual edit is held or Manual mode is on) and its
+   * lens values including live autofocus.
+   */
+  cameraKeyState(id: string): { transform: Transform; focal: number; focus: number; aperture: number } | null {
+    const v = this.views.get(id);
+    if (!(v instanceof CameraView)) return null;
+    this.flushPilot();
+    const s = useEditor.getState();
+    const o = s.scene().objects[id];
+    if (o?.kind !== 'camera') return null;
+    let transform: Transform = o.transform;
+    const frame = s.playback.playing ? this.playFrame : s.playback.frame;
+    const tr = evaluateTimeline(s.scene().timeline, frame).get(id)?.get('transform');
+    if (tr && !this.overrideBlocked(s, id, 'transform')) {
+      transform = { position: [round(tr[0]), round(tr[1]), round(tr[2])], rotation: [round(tr[3], 2), round(tr[4], 2), round(tr[5], 2)], scale: [tr[6] ?? 1, tr[7] ?? 1, tr[8] ?? 1] };
+    }
+    const d = this.animatedCameraData(v);
+    return { transform, focal: d.settings.focalLengthMm, focus: round(d.settings.focusDistanceM, 3), aperture: d.settings.aperture };
+  }
+
+  // ─────────────────────────── autofocus ───────────────────────────
+  /** Lens focus distance driven live (focus pull preview or autofocus), or null. */
+  private liveFocus(s: EditorState, v: CameraView): number | null {
+    const id = v.obj.id;
+    if (this.pullAnim?.id === id) {
+      const p = this.pullAnim;
+      const u = p.dur > 0 ? Math.min(1, p.t / p.dur) : 1;
+      const e = easeFor(p.interp, u) ?? u * u * (3 - 2 * u);
+      return p.from + (p.to - p.from) * e;
+    }
+    // keyed focus plays back as keyed
+    if ((s.playback.playing || this.capturing) && this.overrides.get(id)?.has('focusDistance')) return null;
+    const f = focusSettings(v.data.focus);
+    if (f.mode === 'manual') return null;
+    return this.focusServos.get(id)?.distance ?? null;
+  }
+
+  private focusModes = new Map<string, FocusSettings['mode']>();
+
+  private stepFocus(s: EditorState, dt: number, cv: CameraView | null) {
+    if (this.pullAnim) {
+      const p = this.pullAnim;
+      p.t += dt;
+      if (p.t >= p.dur) {
+        this.pullAnim = null;
+        // a pull is a manual focus move: it ends in MF at the end distance
+        s.updateObject(p.id, (o) => {
+          if (o.kind !== 'camera') return;
+          o.data.settings.focusDistanceM = round(p.to, 3);
+          o.data.focus = { ...(o.data.focus ?? {}), mode: 'manual' };
+        });
+      }
+    }
+    if (!cv || cv.obj.kind !== 'camera') {
+      this.publishFocus(null);
+      return;
+    }
+    const id = cv.obj.id;
+    const d = cv.data;
+    const f = focusSettings(d.focus);
+    const prevMode = this.focusModes.get(id);
+    this.focusModes.set(id, f.mode);
+    if (f.mode === 'manual' || this.pullAnim?.id === id) {
+      this.publishFocus(this.focusUiFor(cv, f, this.pullAnim?.id === id ? 'focusing' : 'idle', this.liveFocus(s, cv) ?? this.animatedCameraData(cv).settings.focusDistanceM));
+      return;
+    }
+    let servo = this.focusServos.get(id);
+    const base = () => {
+      const tr = this.overrides.get(id)?.get('focusDistance')?.[0];
+      return tr !== undefined && !this.overrideBlocked(s, id, 'focusDistance') ? tr : d.settings.focusDistanceM;
+    };
+    if (!servo) {
+      servo = new FocusServo(base());
+      this.focusServos.set(id, servo);
+    }
+    if (prevMode !== f.mode) {
+      // entering AF from MF starts from where the lens is; AF-S focuses once more
+      if (!prevMode || prevMode === 'manual') servo.snap(base());
+      servo.trigger();
+      this.afTimer = 0;
+    }
+    if ((s.playback.playing || this.capturing) && this.overrides.get(id)?.has('focusDistance')) {
+      servo.snap(this.overrides.get(id)!.get('focusDistance')![0]);
+      this.publishFocus(this.focusUiFor(cv, f, 'idle', servo.distance));
+      return;
+    }
+    this.afTimer -= dt;
+    if (this.afTimer <= 0) {
+      this.afTimer = 1 / 15;
+      if ((!f.locked && servo.state !== 'locked') || f.mode !== 'af-s') this.afMeasure = this.measureFocus(cv, f, s);
+    }
+    const lens = getLens(d.lensId);
+    servo.step(this.afMeasure.d, dt, f, { min: lens.minFocusM ?? 0.1, max: 1000 });
+    this.publishFocus(this.focusUiFor(cv, f, servo.state, servo.distance));
+  }
+
+  /** Optical axes and gate tangents of a camera's head (render pose, shake included). */
+  private cameraRays(cv: CameraView) {
+    const opt = this.currentOptics && this.activeCameraView() === cv ? this.currentOptics : resolveOptics(this.animatedCameraData(cv), 1000);
+    const h = cv.head;
+    const c = h.getPosition().clone();
+    const fwd = h.forward.clone();
+    const right = h.right.clone();
+    const up = h.up.clone();
+    const tanH = Math.tan(((opt.fov.horizontal * Math.PI) / 180) / 2);
+    const tanV = Math.tan(((opt.fov.vertical * Math.PI) / 180) / 2);
+    return { c, fwd, right, up, tanH, tanV };
+  }
+
+  /** Boxes of every visible mesh part (objects and location props), tagged with their object. */
+  private focusBoxes(excludeId: string): Array<SnapBox & { id: string | null }> {
+    const out: Array<SnapBox & { id: string | null }> = [];
+    const allowed = new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id]);
+    const objects = useEditor.getState().scene().objects;
+    const push = (root: Entity, id: string | null) => {
+      for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; enabled: boolean; layers: number[]; meshInstances: readonly MeshInstance[] }>) {
+        if (!r.entity.enabled || !r.enabled || !r.layers.some((l) => allowed.has(l))) continue;
+        for (const mi of r.meshInstances) {
+          const b = mi.aabb;
+          out.push({ min: [b.getMin().x, b.getMin().y, b.getMin().z], max: [b.getMax().x, b.getMax().y, b.getMax().z], id });
+        }
+      }
+    };
+    for (const v of this.views.values()) {
+      if (!v.root.enabled || v.obj.id === excludeId) continue;
+      // skip what rides on the camera (its own parts / children)
+      let p = v.obj.parentId;
+      let skip = false;
+      while (p && !skip) {
+        if (p === excludeId) skip = true;
+        p = objects[p]?.parentId ?? null;
+      }
+      if (skip) continue;
+      // characters and groups name the top-level object the user knows
+      let top = v.obj.id;
+      while (objects[top]?.parentId && objects[objects[top].parentId!]?.kind === 'group') top = objects[top].parentId!;
+      push(v.root, top);
+    }
+    if (this.env.propRoot) push(this.env.propRoot, null);
+    return out;
+  }
+
+  /** Nearest surface along a ray: location geometry, ground, object parts (t along the ray). */
+  private castFocusRay(c: Vec3, dir: Vec3, boxes: Array<SnapBox & { id: string | null }>): { t: number; id: string | null } | null {
+    let best: { t: number; id: string | null } | null = null;
+    const g = this.env.snapGrid?.raycast(c.x, c.y, c.z, dir.x, dir.y, dir.z, 500);
+    if (g && g.t > 0.05) best = { t: g.t, id: null };
+    if (dir.y < -1e-4) {
+      const t = (this.env.heightAt(c.x, c.z) - c.y) / dir.y;
+      if (t > 0.05 && (!best || t < best.t)) best = { t, id: null };
+    }
+    for (const b of boxes) {
+      const h = rayBox(b, c.x, c.y, c.z, dir.x, dir.y, dir.z, best ? best.t : 500);
+      if (h && h.t > 0.05 && (!best || h.t < best.t)) best = { t: h.t, id: b.id };
+    }
+    return best;
+  }
+
+  /** One autofocus measurement: the subject distance (focal plane) for the focus area / target. */
+  private measureFocus(cv: CameraView, f: FocusSettings, s: EditorState): { d: number | null; subject: string | null; marker: [number, number] | null; lost: boolean } {
+    const { c, fwd, right, up, tanH, tanV } = this.cameraRays(cv);
+    const camId = cv.obj.id;
+    const selected = s.selection.find((x) => x !== camId) ?? null;
+    const target = f.track && f.targetId ? f.targetId : f.area === 'object' ? f.targetId ?? selected : null;
+    if (target || (f.area === 'object' && !selected)) {
+      const tv = target ? this.views.get(target) : null;
+      if (!tv || !tv.root.enabled) return { d: null, subject: target, marker: null, lost: !!target };
+      const p = tv.focusPoint();
+      const d = focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
+      if (d <= 0.05) return { d: null, subject: target, marker: null, lost: true };
+      const rel = p.clone().sub(c);
+      const marker: [number, number] = [rel.dot(right) / (d * tanH), rel.dot(up) / (d * tanV)];
+      // a target that has left the frame is lost: hold focus instead of chasing it off-screen
+      if (Math.abs(marker[0]) > 1.05 || Math.abs(marker[1]) > 1.05) return { d: null, subject: target, marker: null, lost: true };
+      return { d, subject: target, marker, lost: false };
+    }
+    const pts = samplePattern(f.area, f.areaSize, f.point, tanH / tanV);
+    const boxes = this.focusBoxes(camId);
+    const samples: FocusSample[] = pts.map(([gx, gy]) => {
+      const dir = fwd.clone().add(right.clone().mulScalar(gx * tanH)).add(up.clone().mulScalar(gy * tanV)).normalize();
+      const hit = this.castFocusRay(c, dir, boxes);
+      return { d: hit ? hit.t * dir.dot(fwd) : Infinity, objectId: hit?.id ?? null, gx, gy };
+    });
+    const centre: [number, number] = f.area === 'zone' || f.area === 'touch' ? f.point : [0, 0];
+    const subj = chooseSubject(samples, f.priority, f.targetId, centre);
+    return { d: subj ? subj.d : null, subject: subj?.objectId ?? null, marker: subj ? [subj.gx, subj.gy] : null, lost: false };
+  }
+
+  private focusUiFor(cv: CameraView, f: FocusSettings, state: FocusUi['state'], distance: number): FocusUi {
+    const m = this.afMeasure;
+    const auto = f.mode !== 'manual';
+    const tracking = auto && (f.track && !!f.targetId);
+    const asp = (() => {
+      const o = this.currentOptics;
+      return o ? o.gate.aspect : 1.78;
+    })();
+    let area: FocusUi['area'] = null;
+    if (auto && !tracking && f.area !== 'object') {
+      if (f.area === 'spot') area = { kind: 'circle', cx: 0, cy: 0, hx: 0.035 / asp, hy: 0.035 };
+      else if (f.area === 'center') area = { kind: 'box', cx: 0, cy: 0, hx: 0.09 / asp, hy: 0.09 };
+      else if (f.area === 'wide') area = { kind: 'box', cx: 0, cy: 0, hx: 0.85, hy: 0.85 };
+      else if (f.area === 'zone') area = { kind: 'box', cx: f.point[0], cy: f.point[1], hx: (f.areaSize * 0.55) / asp, hy: f.areaSize * 0.55 };
+      else area = { kind: 'circle', cx: f.point[0], cy: f.point[1], hx: 0.06 / asp, hy: 0.06 };
+    }
+    const subj = auto ? m.subject : null;
+    return {
+      cameraId: cv.obj.id,
+      mode: f.mode,
+      state,
+      distance,
+      area,
+      marker: auto ? m.marker : null,
+      subject: subj ? useEditor.getState().scene().objects[subj]?.name ?? null : null,
+      locked: auto && (f.locked || (f.mode === 'af-s' && state === 'locked')),
+      tracking,
+      lost: auto && m.lost
+    };
+  }
+
+  private publishFocus(ui: FocusUi | null) {
+    const now = performance.now();
+    const key = ui ? `${ui.cameraId}|${ui.mode}|${ui.state}|${ui.locked}|${ui.tracking}|${ui.lost}|${ui.subject}|${JSON.stringify(ui.area)}` : 'none';
+    if (key === this.focusUiKey && now - this.focusUiAt < 120) return;
+    if (key === this.focusUiKey && ui && Math.abs(ui.distance - (useEditor.getState().focusUi?.distance ?? 0)) < 0.005 && (ui.marker?.join() ?? '') === (useEditor.getState().focusUi?.marker?.map((x) => x).join() ?? '')) return;
+    this.focusUiKey = key;
+    this.focusUiAt = now;
+    useEditor.setState({ focusUi: ui });
+  }
+
+  /** AF button / re-trigger: AF-S focuses again; other AF modes re-acquire now. */
+  triggerAutofocus() {
+    const cv = this.activeCameraView();
+    if (!cv) return;
+    this.focusServos.get(cv.obj.id)?.trigger();
+    this.afTimer = 0;
+  }
+
+  /** Focus distance an autofocus would read for the active camera right now (one measurement). */
+  measureActiveFocus(): number | null {
+    const cv = this.activeCameraView();
+    if (!cv) return null;
+    return this.measureFocus(cv, focusSettings(cv.data.focus), useEditor.getState()).d;
+  }
+
+  /** Lens focus distance the active (or given) camera uses right now, AF included. */
+  liveFocusDistance(id: string): number | null {
+    const v = this.views.get(id);
+    return v instanceof CameraView ? this.animatedCameraData(v).settings.focusDistanceM : null;
+  }
+
+  /**
+   * Tap in camera view (touch focus). With autofocus on, the focus point moves there (AF-C also
+   * tracks the object tapped); in MF it is a one-shot "push AF": the lens pulls to what is there
+   * and stays manual. Returns false when the tap is outside the frame.
+   */
+  touchFocus(clientX: number, clientY: number): boolean {
+    const s = useEditor.getState();
+    const cv = this.activeCameraView();
+    const g = this.gateRect;
+    if (s.viewMode !== 'camera' || !cv || cv.obj.kind !== 'camera' || !g) return false;
+    const rect = this.canvas.getBoundingClientRect();
+    const fx = (clientX - rect.left) / Math.max(1, rect.width);
+    const fy = (clientY - rect.top) / Math.max(1, rect.height);
+    const gx = ((fx - g.x) / g.w) * 2 - 1;
+    const gy = -(((fy - g.y) / g.h) * 2 - 1);
+    if (Math.abs(gx) > 1 || Math.abs(gy) > 1) return false;
+    const f = focusSettings(cv.data.focus);
+    const probe = this.measureFocus(cv, { ...f, area: 'touch', point: [gx, gy], track: false }, s);
+    const id = cv.obj.id;
+    if (f.mode === 'manual') {
+      if (probe.d === null) {
+        s.toast('Nothing to focus on there', 'warning', 1500);
+        return true;
+      }
+      const lens = getLens(cv.data.lensId);
+      const to = Math.max(lens.minFocusM ?? 0.1, Math.max(f.minM, Math.min(f.maxM || Infinity, probe.d)));
+      const from = this.animatedCameraData(cv).settings.focusDistanceM;
+      this.pullAnim = { id, from, to, dur: Math.min(1.2, 0.25 + Math.abs(1 / from - 1 / to) * 0.15), interp: 'ease-in-out', t: 0 };
+      return true;
+    }
+    s.updateObject(
+      id,
+      (o) => {
+        if (o.kind !== 'camera') return;
+        const tracks = f.mode === 'af-c' && !!probe.subject;
+        o.data.focus = { ...(o.data.focus ?? {}), area: 'touch', point: [round(gx, 3), round(gy, 3)], locked: false, track: tracks, targetId: tracks ? probe.subject : (o.data.focus?.targetId ?? null) };
+      },
+      `focus-touch-${id}`
+    );
+    this.afMeasure = probe;
+    this.triggerAutofocus();
+    return true;
+  }
+
+  /** Live focus pull on the active camera (preview), ending in MF at `to`. */
+  previewFocusPull(id: string, from: number, to: number, seconds: number, interp: Interpolation) {
+    this.pullAnim = { id, from, to, dur: Math.max(0.05, seconds), interp, t: 0 };
+  }
+
+  /**
+   * Focal-plane distance from a camera to an object at a frame: the camera's (and the object's)
+   * animated pose at that frame when they are keyed, else where they are now.
+   */
+  focusDistanceTo(camId: string, targetId: string, frame?: number): number | null {
+    const cv = this.views.get(camId);
+    const tv = this.views.get(targetId);
+    if (!(cv instanceof CameraView) || !tv) return null;
+    const tl = useEditor.getState().scene().timeline;
+    const f = frame ?? useEditor.getState().playback.frame;
+    const posed = (v: ObjectView) => {
+      const tr = tl.tracks.find((t) => t.targetId === v.obj.id && t.property === 'transform' && !t.muted);
+      const val = tr ? evaluateTrack(tr, f) : null;
+      const e = new Entity();
+      (v.root.parent ?? this.app.root).addChild(e);
+      if (val) {
+        e.setLocalPosition(val[0], val[1], val[2]);
+        e.setLocalEulerAngles(val[3], val[4], val[5]);
+      } else {
+        e.setPosition(v.root.getPosition());
+        e.setRotation(v.root.getRotation());
+      }
+      return e;
+    };
+    const ce = posed(cv);
+    const te = posed(tv);
+    // the target's focus point keeps its offset from the object's origin
+    const off = tv.focusPoint().clone().sub(tv.root.getPosition());
+    const p = te.getPosition().clone().add(off);
+    const c = ce.getPosition();
+    const fwd = ce.forward;
+    const d = focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
+    ce.destroy();
+    te.destroy();
+    return d > 0.05 ? d : null;
   }
 
   // ─────────────────────────── snapping ───────────────────────────

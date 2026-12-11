@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { enableMapSet, type Draft } from 'immer';
-import type { AssetMeta, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform, VegetationKind } from '@/project/types';
+import type { AssetMeta, FocusSettings, Interpolation, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform, VegetationKind } from '@/project/types';
 import { createId, newProject, newScene, uniqueName } from '@/project/defaults';
 
 enableMapSet();
@@ -79,6 +79,54 @@ export interface NavSettings {
   pilotCamera: boolean;
 }
 
+/** Navigation defaults (Full Camera Reset restores these; Reset Speed restores the speed). */
+export const DEFAULT_NAV: NavSettings = { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false };
+
+/** Movement speed in m/s for the navigation settings — the one value every control reads. */
+export function navSpeed(n: Pick<NavSettings, 'speed' | 'customSpeed'>): number {
+  return n.speed === 'custom' ? n.customSpeed : SPEED_VALUES[n.speed];
+}
+
+/**
+ * How the active camera responds to the user and to its animation:
+ *  manual   – the user drives it; its own keyframes don't move it (Update Keyframe writes them)
+ *  preview  – it follows its animation at the playhead; manual moves are temporary
+ *  keyframe – it shows its animation at the playhead; manual moves hold until the playhead moves
+ *             or are written with Add / Update Keyframe
+ */
+export type CameraControlMode = 'manual' | 'preview' | 'keyframe';
+
+export interface CameraControlSettings {
+  mode: CameraControlMode;
+  /** Seconds for Reset Camera Position (eased in and out). */
+  resetDuration: number;
+  /** Reset jumps without a transition. */
+  resetInstant: boolean;
+  /** Interpolation given to new keys. */
+  defaultInterp: Interpolation;
+  /** Manual moves of animated objects write a key at the playhead right away. */
+  autoKey: boolean;
+}
+
+export const DEFAULT_CAM_CONTROL: CameraControlSettings = { mode: 'manual', resetDuration: 0.8, resetInstant: false, defaultInterp: 'smooth', autoKey: false };
+
+/** Live autofocus readout for the viewport indicator and the toolbar (runtime only). */
+export interface FocusUi {
+  cameraId: string;
+  mode: FocusSettings['mode'];
+  state: 'idle' | 'searching' | 'focusing' | 'locked' | 'failed';
+  distance: number;
+  /** Area rectangle / circle in gate coordinates (−1..1, y up). */
+  area: { kind: 'box' | 'circle'; cx: number; cy: number; hx: number; hy: number } | null;
+  /** Subject marker in gate coordinates, or null. */
+  marker: [number, number] | null;
+  subject: string | null;
+  locked: boolean;
+  tracking: boolean;
+  /** The tracked target disappeared (focus held). */
+  lost: boolean;
+}
+
 export interface Toast {
   id: string;
   kind: 'info' | 'success' | 'error' | 'warning';
@@ -118,6 +166,11 @@ export interface EditorState {
   playbackCameraId: string | null;
   /** Global-illumination bake status (engine/gi) — runtime only. */
   giStatus: { state: 'off' | 'waiting' | 'baking' | 'ready' | 'unsupported'; progress: number; probes: number; dims: [number, number, number] | null; bakeMs: number };
+  camControl: CameraControlSettings;
+  /** Autofocus status of the active camera (runtime only). */
+  focusUi: FocusUi | null;
+  /** Objects with manual changes not written to their keys at the playhead (runtime only). */
+  unkeyed: string[];
   ui: {
     leftPanel: LeftPanel;
     leftOpen: boolean;
@@ -163,6 +216,7 @@ export interface EditorState {
   setOverlay: (k: keyof Overlays, v: boolean) => void;
   setUi: (p: Partial<EditorState['ui']>) => void;
   setNav: (p: Partial<NavSettings>) => void;
+  setCamControl: (p: Partial<CameraControlSettings>) => void;
   setSnap: (p: Partial<EditorState['snap']>) => void;
   setFrame: (f: number) => void;
   setPlaying: (p: boolean) => void;
@@ -178,7 +232,8 @@ export interface EditorState {
   addAsset: (a: AssetMeta) => void;
   updateAsset: (id: string, recipe: (a: Draft<AssetMeta>) => void) => void;
   removeAsset: (id: string) => void;
-  setKey: (targetId: string, property: TrackProperty, frame: number, value: number[]) => void;
+  /** Writes (or overwrites) a key; new keys get `interp` or the default interpolation. */
+  setKey: (targetId: string, property: TrackProperty, frame: number, value: number[], interp?: Interpolation) => void;
   removeKey: (trackId: string, frame: number) => void;
   updateKey: (trackId: string, frame: number, recipe: (k: Draft<Keyframe>) => void) => void;
   removeTrack: (trackId: string) => void;
@@ -243,6 +298,26 @@ function saveUiPrefs(ui: EditorState['ui']) {
   }
 }
 
+const CAM_PREFS_KEY = 'vcs.camControl';
+function loadCamPrefs(): Partial<CameraControlSettings> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CAM_PREFS_KEY) : null;
+    const v = raw ? (JSON.parse(raw) as Partial<CameraControlSettings>) : {};
+    const { mode: _m, ...rest } = v;
+    return rest;
+  } catch {
+    return {};
+  }
+}
+function saveCamPrefs(c: CameraControlSettings) {
+  try {
+    const { mode: _m, ...rest } = c;
+    localStorage.setItem(CAM_PREFS_KEY, JSON.stringify(rest));
+  } catch {
+    /* not kept */
+  }
+}
+
 /** Finger-sized controls: density Touch, or Auto on a touch screen (iPad, phone, touch laptop in tablet use). */
 export function touchUi(density: UiDensity): boolean {
   if (density === 'touch') return true;
@@ -287,10 +362,13 @@ export const useEditor = create<EditorState>()(
     tod: { playing: false, speed: 15, target: null },
     aimPick: null,
     shading: 'lit',
-    nav: { mode: 'fly', speed: 'normal', customSpeed: 4, sensitivityH: 1, sensitivityV: 1, invertY: false, collision: false, smoothing: 0.5, pilotCamera: false },
+    nav: { ...DEFAULT_NAV },
     playback: { playing: false, frame: 0, speed: 1 },
     playbackCameraId: null,
     giStatus: { state: 'waiting', progress: 0, probes: 0, dims: null, bakeMs: 0 },
+    camControl: { ...DEFAULT_CAM_CONTROL, ...loadCamPrefs() },
+    focusUi: null,
+    unkeyed: [],
     ui: {
       leftPanel: 'hierarchy',
       leftOpen: true,
@@ -548,13 +626,26 @@ export const useEditor = create<EditorState>()(
       if (UI_PREF_FIELDS.some((k) => k in p)) saveUiPrefs(get().ui);
     },
     setNav: (p) => set((st) => void Object.assign(st.nav, p)),
+    setCamControl: (p) => {
+      set((st) => {
+        Object.assign(st.camControl, p);
+        // leaving the preview stops it: manual / keyframe editing happen on a still frame
+        if (p.mode && p.mode !== 'preview') st.playback.playing = false;
+      });
+      saveCamPrefs(get().camControl);
+    },
     setSnap: (p) => set((st) => void Object.assign(st.snap, p)),
     setFrame: (f) =>
       set((st) => {
         const tl = sceneOf(st.project).timeline;
         st.playback.frame = Math.max(0, Math.min(tl.durationFrames, f));
       }),
-    setPlaying: (p) => set((st) => void (st.playback.playing = p)),
+    setPlaying: (p) =>
+      set((st) => {
+        st.playback.playing = p;
+        // playing the timeline is the animation preview: the camera follows its keys
+        if (p) st.camControl.mode = 'preview';
+      }),
     setPlaybackSpeed: (s) => set((st) => void (st.playback.speed = s)),
 
     loadProject: (p) =>
@@ -642,7 +733,7 @@ export const useEditor = create<EditorState>()(
         st.dirty = true;
       }),
 
-    setKey: (targetId, property, frame, value) =>
+    setKey: (targetId, property, frame, value, interp) =>
       get().mutateScene((s) => {
         let track = s.timeline.tracks.find((t) => t.targetId === targetId && t.property === property);
         if (!track) {
@@ -652,7 +743,8 @@ export const useEditor = create<EditorState>()(
         const existing = track.keys.find((k) => k.frame === frame);
         if (existing) existing.value = [...value];
         else {
-          track.keys.push({ frame, value: [...value], interp: 'smooth' });
+          const it = interp ?? get().camControl.defaultInterp;
+          track.keys.push({ frame, value: [...value], interp: it, ...(it === 'bezier' ? { ease: [0.42, 0, 0.58, 1] as [number, number, number, number] } : {}) });
           track.keys.sort((a, b) => a.frame - b.frame);
         }
       }),

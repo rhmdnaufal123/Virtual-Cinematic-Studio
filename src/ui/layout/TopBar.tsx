@@ -147,8 +147,8 @@ export function TopBar({ compact }: { compact: boolean }) {
         {!compact && <IconButton icon="image" title="Screenshot — 1080p PNG from the active camera (F12)" onClick={() => void quickScreenshot()} />}
         {!compact && <IconButton icon="eye" title="Render preview — one frame at final quality" onClick={() => dialog('renderPreview')} />}
         <span className="mx-1 h-5 w-px bg-ink-700" />
-        <IconButton icon="storyboard" title="Storyboard" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
-        <IconButton icon="settings" title="Graphics settings" onClick={() => dialog('graphics')} />
+        <IconButton icon="storyboard" title="Storyboard" className="max-[479px]:hidden" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
+        <IconButton icon="settings" title="Graphics settings" className="max-[479px]:hidden" onClick={() => dialog('graphics')} />
         {!compact && <IconButton icon="layout" title="Project settings" onClick={() => dialog('projectSettings')} />}
         <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
         <button type="button" onClick={() => dialog('render')} className="ib ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">

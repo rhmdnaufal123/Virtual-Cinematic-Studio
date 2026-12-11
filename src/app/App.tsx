@@ -14,6 +14,7 @@ import { Storyboard } from '@/ui/storyboard/Storyboard';
 import { Dialogs } from '@/ui/dialogs/Dialogs';
 import { ModelPreviewDialog } from '@/ui/dialogs/ModelPreview';
 import { Joysticks } from '@/ui/mobile/Joysticks';
+import { CameraControlsBar } from '@/ui/camera/CameraControls';
 import { Icon } from '@/ui/components/Icon';
 import { IconButton, Select, cx } from '@/ui/components/ui';
 import { loadUiPrefs, touchUi, useEditor, type LeftPanel } from './store';
@@ -236,6 +237,7 @@ export function App() {
   return (
     <div className={cx('flex h-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', !phone && 'pb-[env(safe-area-inset-bottom)]', touch && 'touch-ui', compactUi && 'compact-ui')} data-layout={layout} data-dock={dock ? 'docked' : 'overlay'}>
       {!focus && <TopBar compact={layout !== 'desktop' || compactUi} />}
+      <CameraControlsBar layout={layout} />
       <div className="relative flex min-h-0 flex-1">
         {!phone && !focus && <LeftSidebar overlay={!dock} width={leftW} />}
         <main className="relative min-w-0 flex-1">

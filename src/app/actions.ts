@@ -194,14 +194,19 @@ export function snapSelection(mode: SnapAction) {
 /** Keyframe the transform of each selected object at the current frame. */
 export function keySelection() {
   const s = S();
-  const scene = s.scene();
   const frame = Math.round(s.playback.frame);
   let n = 0;
+  // a camera still settling after a joystick / keyboard move is committed first, and keyed as
+  // it is shown (its animation at the playhead or the held manual pose), so keying never jumps it
+  const e = engine();
+  e?.flushPilot();
   for (const id of s.selection) {
-    const o = scene.objects[id];
+    const o = S().scene().objects[id];
     if (!o) continue;
-    const t = o.transform;
+    const live = o.kind === 'camera' ? e?.cameraKeyState(id) : null;
+    const t = live?.transform ?? o.transform;
     s.setKey(id, 'transform', frame, [...t.position, ...t.rotation, ...t.scale]);
+    e?.clearHold(id);
     n++;
   }
   if (n) s.toast(`Keyed ${n} transform${n > 1 ? 's' : ''} at frame ${frame}`, 'success');

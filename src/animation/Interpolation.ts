@@ -1,9 +1,34 @@
-import type { Keyframe, Timeline, Track, TrackProperty } from '@/project/types';
+import type { Interpolation, Keyframe, Timeline, Track, TrackProperty } from '@/project/types';
 
 /** Indices of components that are angles in degrees, per property (unwrapped when blending). */
 const ANGLE_COMPONENTS: Partial<Record<TrackProperty, number[]>> = { transform: [3, 4, 5] };
 
 export const DEFAULT_EASE: [number, number, number, number] = [0.42, 0, 0.58, 1];
+
+/** Fixed curves of the named easings (CSS ease-in / ease-out / ease-in-out). */
+export const EASE_PRESETS: Record<'ease-in' | 'ease-out' | 'ease-in-out', [number, number, number, number]> = {
+  'ease-in': [0.42, 0, 1, 1],
+  'ease-out': [0, 0, 0.58, 1],
+  'ease-in-out': [0.42, 0, 0.58, 1]
+};
+
+export const INTERPOLATION_LABELS: Record<Interpolation, string> = {
+  linear: 'Linear',
+  'ease-in': 'Ease In',
+  'ease-out': 'Ease Out',
+  'ease-in-out': 'Ease In Out',
+  smooth: 'Smooth',
+  bezier: 'Bezier Curve',
+  step: 'Step (hold)'
+};
+
+/** 0..1 → 0..1 for a segment leaving a key with this interpolation (null = smooth / step). */
+export function easeFor(interp: Interpolation, u: number, handles?: [number, number, number, number]): number | null {
+  if (interp === 'linear') return u;
+  if (interp === 'bezier') return cubicBezierEase(u, handles ?? DEFAULT_EASE);
+  if (interp === 'ease-in' || interp === 'ease-out' || interp === 'ease-in-out') return cubicBezierEase(u, EASE_PRESETS[interp]);
+  return null;
+}
 
 /** Solves a CSS-style cubic-bezier easing curve for x → y. */
 export function cubicBezierEase(x: number, [x1, y1, x2, y2]: [number, number, number, number]): number {
@@ -70,12 +95,8 @@ export function evaluateTrack(track: Track, frame: number): number[] | null {
   const v2 = vals[i + 1];
   const n = Math.min(v1.length, v2.length);
   const out: number[] = new Array(n);
-  if (k1.interp === 'linear') {
-    for (let c = 0; c < n; c++) out[c] = v1[c] + (v2[c] - v1[c]) * u;
-    return out;
-  }
-  if (k1.interp === 'bezier') {
-    const e = cubicBezierEase(u, k1.ease ?? DEFAULT_EASE);
+  const e = easeFor(k1.interp, u, k1.ease);
+  if (e !== null) {
     for (let c = 0; c < n; c++) out[c] = v1[c] + (v2[c] - v1[c]) * e;
     return out;
   }

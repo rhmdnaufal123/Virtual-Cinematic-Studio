@@ -36,6 +36,9 @@ see below).
 
 ### Piloting a camera on its rig
 
+The Camera Controls bar under the top bar (modes, keyframes, resets, autofocus) is described in
+[CAMERA_CONTROLS.md](CAMERA_CONTROLS.md). Tap / click the frame in camera view for touch focus.
+
 Inspector → Camera → Rig & body → *Pilot this camera* (or the navigation popover toggle in
 camera view) drives the active camera with the same keys, mouse, sticks and gamepad, limited to
 what its support can do. The camera's transform stays its head position; the rig's base is
@@ -83,7 +86,7 @@ fullscreen. Esc (with nothing selected) or Shift+F leaves it.
 | Tap | Select |
 | Long press (550 ms, finger still) | Context menu for the object under the finger, which gets selected: Frame, Properties, Look through (cameras), Aim at… (lights), Snap to floor / onto surface, Keyframe transform, Duplicate, Hide / Show, Lock / Unlock, Delete. On empty space: Add camera from this view, Open library, Undo, Redo. Right-click without dragging opens the same menu with a mouse. |
 | Quick bar (left edge of the viewport, touch only) | Undo, Redo, Frame selection, Duplicate, Delete, Fullscreen viewport — within thumb reach. |
-| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), a speed slider and *Reset*. When piloting, the bar shows the rig and disabled buttons show what it can't do. Toggle from the *Sticks* tab or View → On-screen joysticks. |
+| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), a speed slider + number (the same value as the Camera Controls speed) and *Reset ▾* (Reset Speed / Reset Camera Position / Full Camera Reset, see [CAMERA_CONTROLS.md](CAMERA_CONTROLS.md)). When piloting, the bar shows the rig and disabled buttons show what it can't do. Toggle from the *Sticks* tab or View → On-screen joysticks. |
 
 A pen (Apple Pencil, Wacom) acts as a precise pointer: tap to select, drag gizmo handles,
 scrub the timeline and drag keys.

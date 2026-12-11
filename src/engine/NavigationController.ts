@@ -125,10 +125,26 @@ export class NavigationController {
     this.position.copy(this.pivot).sub(f.mulScalar(dist));
   }
 
+  /** Default editor-view pose (Reset Camera Position in the editor view). */
+  static readonly HOME = { position: [8, 3.2, 10] as [number, number, number], yaw: 38, pitch: -12, roll: 0 };
+
+  /** Places the view directly (no smoothing lag, no carried velocity). */
+  setPose(p: Vec3, yaw: number, pitch: number, roll: number) {
+    this.position.copy(p);
+    this.yaw = yaw;
+    this.pitch = Math.max(-89, Math.min(89, pitch));
+    this.roll = roll;
+    this.smoothedYaw = this.yaw;
+    this.smoothedPitch = this.pitch;
+    this.velocity.set(0, 0, 0);
+    if (this.mode === 'fly') this.pivot.copy(this.position).add(this.forward().mulScalar(6));
+  }
+
   reset() {
-    this.position.set(8, 3.2, 10);
-    this.yaw = 38;
-    this.pitch = -12;
+    const h = NavigationController.HOME;
+    this.position.set(h.position[0], h.position[1], h.position[2]);
+    this.yaw = h.yaw;
+    this.pitch = h.pitch;
     this.smoothedYaw = this.yaw;
     this.smoothedPitch = this.pitch;
     this.roll = 0;

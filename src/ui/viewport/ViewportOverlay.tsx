@@ -51,6 +51,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const camId = playbackCam ?? scene.activeCameraId;
   const camObj = camId ? scene.objects[camId] : null;
   const cam = camObj?.kind === 'camera' ? camObj : null;
+  const liveFocus = useEditor((s) => (cam && s.focusUi?.cameraId === cam.id && s.focusUi.mode !== 'manual' ? s.focusUi.distance : null));
   const g = camMode && gate ? gate : null;
   const roll = cam?.transform.rotation[2] ?? 0;
 
@@ -58,6 +59,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
     <div className="pointer-events-none absolute inset-0 select-none">
       <AimPickBanner />
       {g && <Mattes gate={g} opaque={overlays.letterbox} />}
+      {g && cam && <FocusIndicator gate={g} cameraId={cam.id} />}
       {g && (
         <svg className="absolute" style={{ left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` }} viewBox="0 0 1000 1000" preserveAspectRatio="none">
           <g stroke="rgba(255,255,255,0.55)" strokeWidth="1.2" fill="none" vectorEffect="non-scaling-stroke">
@@ -124,7 +126,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
             {cam.data.settings.ndStops > 0 && <span>ND {cam.data.settings.ndStops.toFixed(1)}</span>}
             <span>{cam.data.settings.fps} fps</span>
             <span>{cam.data.settings.aspectRatio}</span>
-            <span>⌀ {formatDistance(cam.data.settings.focusDistanceM)}</span>
+            <span title={liveFocus != null ? 'Autofocus distance' : 'Focus distance'}>⌀ {formatDistance(liveFocus ?? cam.data.settings.focusDistanceM)}{liveFocus != null ? ' AF' : ''}</span>
           </div>
         </div>
       )}
@@ -216,4 +218,61 @@ function GoldenSpiral() {
     }
   }
   return <path d={arcs.join(' ')} stroke="rgba(245,165,36,0.75)" strokeWidth="1.2" fill="none" vectorEffect="non-scaling-stroke" />;
+}
+
+const FOCUS_COLORS: Record<string, string> = { idle: 'rgba(255,255,255,0.55)', searching: 'rgba(229,231,235,0.9)', focusing: '#f5a524', locked: '#34d399', failed: '#f87171' };
+
+/**
+ * Autofocus indicator inside the gate: the focus area (box / circle), the subject marker,
+ * the lock symbol and a pulsing frame while hunting. Colour = state: searching (white),
+ * focusing (amber), locked (green), failed / target lost (red).
+ */
+function FocusIndicator({ gate, cameraId }: { gate: GateRect; cameraId: string }) {
+  const ui = useEditor((s) => s.focusUi);
+  if (!ui || ui.cameraId !== cameraId || ui.mode === 'manual') return null;
+  const state = ui.lost ? 'failed' : ui.state;
+  const c = FOCUS_COLORS[state] ?? FOCUS_COLORS.idle;
+  const X = (gx: number) => ((gx + 1) / 2) * 1000;
+  const Y = (gy: number) => ((1 - gy) / 2) * 1000;
+  const a = ui.area;
+  const hunting = state === 'searching' || state === 'focusing';
+  return (
+    <>
+    <svg className="absolute" style={{ left: `${gate.x * 100}%`, top: `${gate.y * 100}%`, width: `${gate.w * 100}%`, height: `${gate.h * 100}%` }} viewBox="0 0 1000 1000" preserveAspectRatio="none" data-testid="focus-indicator" data-state={state}>
+      <g fill="none" stroke={c} strokeWidth="2" vectorEffect="non-scaling-stroke" className={hunting ? 'animate-pulse' : undefined}>
+        {a && a.kind === 'box' && (
+          <g>
+            {/* corner brackets */}
+            {[
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1]
+            ].map(([sx, sy]) => {
+              const x = X(a.cx + sx * a.hx);
+              const y = Y(a.cy + sy * a.hy);
+              const lx = Math.min(40, (a.hx * 1000) / 2) * -sx;
+              const ly = Math.min(40, (a.hy * 1000) / 2) * sy;
+              return <path key={`${sx}${sy}`} d={`M${x + lx} ${y} L${x} ${y} L${x} ${y + ly}`} vectorEffect="non-scaling-stroke" />;
+            })}
+          </g>
+        )}
+        {a && a.kind === 'circle' && <ellipse cx={X(a.cx)} cy={Y(a.cy)} rx={a.hx * 500} ry={a.hy * 500} vectorEffect="non-scaling-stroke" />}
+        {ui.marker && (
+          <g>
+            <rect x={X(ui.marker[0]) - 14} y={Y(ui.marker[1]) - 14} width="28" height="28" vectorEffect="non-scaling-stroke" strokeWidth="2.5" data-testid="focus-marker" />
+            {ui.tracking && <rect x={X(ui.marker[0]) - 22} y={Y(ui.marker[1]) - 22} width="44" height="44" strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />}
+          </g>
+        )}
+      </g>
+    </svg>
+    <div className="absolute" style={{ left: `calc(${gate.x * 100}% + 8px)`, top: `calc(${(gate.y + gate.h) * 100}% - 64px)` }}>
+      <span className="rounded bg-black/55 px-1.5 py-0.5 font-mono text-[11px]" style={{ color: c }} data-testid="focus-hud">
+        {ui.mode.toUpperCase()} {ui.locked ? 'LOCK ' : ''}
+        {ui.lost ? 'TARGET LOST' : state === 'searching' ? 'SEARCHING' : state === 'focusing' ? 'FOCUSING' : state === 'failed' ? 'NO FOCUS' : 'FOCUSED'} · {formatDistance(ui.distance)}
+        {ui.subject ? ` · ${ui.subject}` : ''}
+      </span>
+    </div>
+    </>
+  );
 }

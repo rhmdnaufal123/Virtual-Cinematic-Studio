@@ -66,5 +66,6 @@ Production as one process: `npm run build && STATIC_DIR=dist npm run server`. Se
 | [docs/ASSETS.md](docs/ASSETS.md) | Import formats, online providers and licences, materials |
 | [docs/EXPORT_AND_STORYBOARD.md](docs/EXPORT_AND_STORYBOARD.md) | Stills, video, sequences, storyboard / shot list, project files |
 | [docs/CONTROLS.md](docs/CONTROLS.md) | Desktop, touch, gamepad and pen controls, layouts |
+| [docs/CAMERA_CONTROLS.md](docs/CAMERA_CONTROLS.md) | Camera Controls bar: Manual / Preview / Keyframe Edit, keyframe tools, resets, autofocus, focus pull |
 | [docs/BACKEND.md](docs/BACKEND.md) | REST API, configuration, storage layout, PostgreSQL / S3 deployment |
 | [docs/TESTING.md](docs/TESTING.md) | Automated tests and the manual QA checklist |

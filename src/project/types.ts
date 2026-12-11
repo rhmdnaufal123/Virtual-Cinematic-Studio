@@ -217,6 +217,44 @@ export interface CameraData {
   color: string;
   /** Support state for piloting on the rig (track travel, crane arm angles, roll lock); see RigConstraints. */
   rigState?: Partial<RigState>;
+  /** Focus system (manual / autofocus, area, tracking); see camera/Autofocus. Absent = manual. */
+  focus?: Partial<FocusSettings>;
+  /** Saved home pose for Reset Camera Position (absent = the pose the camera had when loaded). */
+  home?: { position: Vec3T; rotation: Vec3T } | null;
+}
+
+export type FocusMode = 'manual' | 'af' | 'af-c' | 'af-s';
+export type FocusArea = 'center' | 'wide' | 'zone' | 'spot' | 'object' | 'touch';
+export type FocusSpeed = 'slow' | 'normal' | 'fast' | 'custom';
+export type FocusTransition = 'smooth' | 'linear' | 'ease';
+export type FocusPriority = 'nearest' | 'center' | 'target';
+
+export interface FocusSettings {
+  /** manual = MF (focusDistanceM), af = automatic with hold / hysteresis, af-c = continuous, af-s = single then lock. */
+  mode: FocusMode;
+  area: FocusArea;
+  /** Zone / wide area size as a fraction of the frame height (0.1..1). */
+  areaSize: number;
+  /** Zone / touch point in gate coordinates, −1..1 (x right, y up). */
+  point: [number, number];
+  /** Focus target object (Track Selected Object / Selected Object area). */
+  targetId: string | null;
+  /** Keep the target in focus wherever it moves. */
+  track: boolean;
+  /** Focus locked: autofocus stops changing the distance. */
+  locked: boolean;
+  speed: FocusSpeed;
+  /** Transition time in seconds for speed = custom. */
+  customSeconds: number;
+  transition: FocusTransition;
+  /** 0..1: how small a change in subject distance makes the lens refocus. */
+  sensitivity: number;
+  /** Seconds a new subject (or a lost one) must persist before focus moves. */
+  hold: number;
+  priority: FocusPriority;
+  /** Focus limiter, m (the lens' minimum focus distance still applies). */
+  minM: number;
+  maxM: number;
 }
 
 export interface ModelData {
@@ -356,7 +394,12 @@ export interface EnvironmentSettings {
   exposure?: ViewExposure;
 }
 
-export type Interpolation = 'linear' | 'smooth' | 'bezier' | 'step';
+/**
+ * Key interpolation for the segment leaving a key. ease-in / ease-out / ease-in-out are fixed
+ * cubic-bezier curves; bezier uses the key's own handles; smooth is Catmull-Rom through the
+ * neighbouring keys; step holds the value.
+ */
+export type Interpolation = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'smooth' | 'bezier' | 'step';
 
 export interface Keyframe {
   frame: number;

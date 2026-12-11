@@ -1,6 +1,8 @@
 import { useRef, useState, type PointerEvent as RPE, type ReactNode } from 'react';
 import { engine } from '@/app/engineRef';
-import { useEditor, SPEED_VALUES } from '@/app/store';
+import { useEditor } from '@/app/store';
+import { SpeedControl } from '@/ui/camera/CameraControls';
+import { fullCameraReset, resetCameraPosition, resetSpeed } from '@/app/cameraActions';
 import { RIG_SPECS } from '@/camera/RigConstraints';
 import { RIG_LABELS } from '@/camera/CameraRig';
 
@@ -85,8 +87,6 @@ export function Joysticks() {
   const nav = () => engine()?.nav;
   const viewMode = useEditor((s) => s.viewMode);
   const pilot = useEditor((s) => s.nav.pilotCamera);
-  const navSet = useEditor((s) => s.nav);
-  const setNav = useEditor((s) => s.setNav);
   const cam = useEditor((s) => {
     const id = s.scene().activeCameraId;
     const o = id ? s.scene().objects[id] : null;
@@ -99,7 +99,6 @@ export function Joysticks() {
     const n = nav();
     if (n) n.input[k] = v;
   };
-  const speed = navSet.speed === 'custom' ? navSet.customSpeed : SPEED_VALUES[navSet.speed];
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-48" data-testid="joysticks">
       <Stick side="left" label={spec?.move === 'locked' ? 'locked' : spec?.move === 'arm' ? 'arm' : 'move'} onChange={(x, y) => nav() && (nav()!.input.joyMove = { x, y })} />
@@ -120,25 +119,46 @@ export function Joysticks() {
       </div>
       <div className="pointer-events-auto absolute bottom-[max(10.25rem,calc(env(safe-area-inset-bottom)+9.25rem))] left-4 flex items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1 text-[11px] text-white/80 backdrop-blur-sm" data-testid="joystick-bar">
         {piloting && <span className="font-medium text-accent">{RIG_LABELS[cam.data.rig]}</span>}
-        <label className="flex items-center gap-1">
-          Speed
-          <input type="range" aria-label="Movement speed" min={0.1} max={12} step={0.1} value={speed} onChange={(e) => setNav({ speed: 'custom', customSpeed: Number(e.target.value) })} className="h-6 w-24 accent-[var(--color-accent,#f5a524)]" />
-          <span className="w-12 tabular-nums">{speed.toFixed(1)} m/s</span>
-        </label>
-        <button
-          type="button"
-          className="h-[44px] rounded-full border border-white/20 px-4 active:bg-accent/40"
-          onClick={() => {
-            const e = engine();
-            if (!e) return;
-            if (piloting) e.resetActiveCameraRig();
-            else e.nav.reset();
-          }}
-          title={piloting ? 'Level the head (pan kept), roll 0, centre the carriage / level the arm' : 'Reset the view camera'}
-        >
-          Reset
-        </button>
+        <span className="text-white/70">Speed</span>
+        <SpeedControl compact />
+        <ResetMenu piloting={piloting} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * Reset choices next to the speed: Reset Speed (speed only), Reset Camera Position (pose only,
+ * on its rig) and Full Camera Reset (both, plus the control settings).
+ */
+function ResetMenu({ piloting }: { piloting: boolean }) {
+  const [open, setOpen] = useState(false);
+  const item = (label: string, hint: string, run: () => void, testid: string) => (
+    <button
+      type="button"
+      data-testid={testid}
+      className="block w-full rounded-lg px-3 py-2 text-left hover:bg-white/10 active:bg-accent/30"
+      onClick={() => {
+        setOpen(false);
+        run();
+      }}
+    >
+      <div className="text-[12px] text-white">{label}</div>
+      <div className="text-[10px] text-white/55">{hint}</div>
+    </button>
+  );
+  return (
+    <div className="relative">
+      <button type="button" className="h-[44px] rounded-full border border-white/20 px-4 active:bg-accent/40" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="Reset speed, camera position or both" data-testid="joystick-reset">
+        Reset ▾
+      </button>
+      {open && (
+        <div role="menu" className="absolute bottom-full left-0 mb-2 w-64 rounded-xl border border-white/15 bg-black/80 p-1 shadow-2xl backdrop-blur" data-testid="joystick-reset-menu">
+          {item('Reset Speed', 'Speed back to Normal (4 m/s) — the camera stays put', resetSpeed, 'jr-speed')}
+          {item('Reset Camera Position', piloting ? 'Camera back home on its rig — speed stays' : 'View back to its start — speed stays', () => resetCameraPosition(), 'jr-position')}
+          {item('Full Camera Reset', 'Position, rotation, speed and control settings', () => fullCameraReset(), 'jr-full')}
+        </div>
+      )}
     </div>
   );
 }

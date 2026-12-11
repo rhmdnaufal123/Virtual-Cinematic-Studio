@@ -13,6 +13,8 @@ and `useCameraCuts`.
   `aperture`, `lightOutput`, `lightKelvin`, `opacity`, `sunTime` (time of day).
 * **Keyframe** = `{ frame, value[], interp, ease? }`, with `interp` one of:
   * `linear`;
+  * `ease-in`, `ease-out`, `ease-in-out`: cubic-Bézier presets (`0.42,0,1,1`, `0,0,0.58,1`,
+    `0.42,0,0.58,1`) on the outgoing segment;
   * `bezier`: cubic-Bézier easing on the outgoing segment, handles `[x1, y1, x2, y2]`
     (default ease-in-out `0.42, 0, 0.58, 1`), editable in the curve view;
   * `smooth`: Catmull-Rom through neighbouring keys (non-uniform spacing aware), giving C1
@@ -22,6 +24,10 @@ and `useCameraCuts`.
 * Evaluation is pure (`evaluateTimeline(tl, frame)`); the engine applies the result as
   overrides, so scrubbing never changes the document. **K** (or the key buttons in the
   inspector) writes the current value at the playhead.
+* Manual edits of an animated object (gizmo, inspector, camera pilot) are *held* over its
+  animation until they are keyed or the frame / mode changes, instead of being overwritten the
+  next frame or silently changing keys. Camera modes, the keyframe buttons and the default
+  interpolation for new keys: [CAMERA_CONTROLS.md](CAMERA_CONTROLS.md).
 
 ### Timeline UI
 

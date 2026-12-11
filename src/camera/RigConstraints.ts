@@ -299,3 +299,35 @@ export function resetRig(rig: RigType, pose: RigPose, state: RigState, ground: (
   }
   return { pose: { position: p, yaw: pose.yaw, pitch: 0, roll: 0 }, state: st };
 }
+
+/**
+ * Pose for "Reset Camera Position": the camera's home (saved or initial) pose, reached only in
+ * the ways its support allows, so the camera never leaves its mount:
+ *  - tripod: legs stay; the column returns to the home height (within its range), the head to
+ *    the home pan / tilt
+ *  - slider / dolly: the carriage returns to the track centre (truck 0); head to home pan / tilt
+ *  - jib / crane: the arm returns level about the same pivot; head to home pan / tilt
+ *  - walking / flying / driving supports: the home position and orientation (kept within the
+ *    support's height range above the ground)
+ * Roll returns to the home roll, or 0 when the head's roll is locked.
+ */
+export function homeRig(rig: RigType, pose: RigPose, state: RigState, home: { position: [number, number, number]; rotation: [number, number, number] }, ground: (x: number, z: number) => number): { pose: RigPose; state: RigState } {
+  const spec = RIG_SPECS[rig];
+  const [hp, hy, hr] = home.rotation;
+  const pitch = Math.max(spec.pitch[0], Math.min(spec.pitch[1], hp));
+  const roll = state.rollLock || spec.roll === 0 ? 0 : Math.max(-spec.roll, Math.min(spec.roll, hr));
+  if (spec.move === 'locked') {
+    const g = ground(pose.position[0], pose.position[2]);
+    const y = Math.max(g + spec.height[0], Math.min(g + spec.height[1], home.position[1]));
+    return { pose: { position: [pose.position[0], y, pose.position[2]], yaw: hy, pitch, roll }, state: { ...state } };
+  }
+  if (spec.move === 'rail' || spec.move === 'track' || spec.move === 'arm') {
+    const r = resetRig(rig, pose, state, ground);
+    return { pose: { ...r.pose, yaw: hy, pitch, roll }, state: r.state };
+  }
+  const p: [number, number, number] = [...home.position];
+  const g = ground(p[0], p[2]);
+  if (spec.move === 'walk' || spec.move === 'drive') p[1] = Math.max(g + spec.height[0], Math.min(g + spec.height[1], p[1]));
+  else p[1] = Math.max(g + spec.height[0], p[1]);
+  return { pose: { position: p, yaw: hy, pitch, roll }, state: { ...state } };
+}

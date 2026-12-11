@@ -9,10 +9,31 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/camera-control.test.ts` | Autofocus sample patterns, subject choice (objects before the set; nearest / centre / target), focal-plane distance; the focus servo: MF never moves, AF-S locks and holds until re-triggered, AF-C follows a moving subject, AF waits for the hold time, lost subject → failed after the hold, lock and min / max clamps, diopter transitions without overshoot; Ease In / Out / In Out / Step key interpolation; rig-aware *Reset Camera Position* (tripod legs stay, slider carriage centred, free supports within their height range). |
 
 `npm run build` runs `tsc -b` (strict TypeScript over `src` and `tests`) before the Vite build.
 
 ## Browser checks performed (headless Chromium, WebGL 2 fallback)
+
+Camera Controls (scripts drive the real toolbar buttons and read the store and engine):
+
+* Desktop 1440 × 900: the bar is full width under the top bar (canvas starts below it, no
+  overlap, nothing cut off). Reset Speed changed only the speed (7.5 → Normal, sensitivity and
+  pose unchanged); Reset Camera Position eased the tripod head back to its home pan / tilt
+  (exactly) with the legs in place and the custom speed kept; Full Camera Reset restored pose,
+  speed and sensitivity. Add Keyframe then panning in Manual mode moved the camera without
+  touching the key; Previous key → Keyframe Edit showed the keyed pose; a tilt there was held,
+  Update Keyframe wrote it (only that key changed), Preview played and Manual moved freely again.
+* Autofocus: AF-C found the Interviewee (DOF readout followed the AF distance), followed them
+  1.5 m further away, AF-S locked and held while the camera panned away, a tap on the subject
+  started AF-C tracking, MF kept the distance it was at and ignored subject moves, a tracked
+  target outside the frame or hidden was reported lost / failed with focus held, a recorded
+  focus pull keyed 1.5 m → 6 m and evaluated 1.5 / 3.75 / 6 m at start / middle / end.
+* iPad 11 landscape (1194 × 834) and portrait, iPhone 13 (390 × 844), touch: all toolbar
+  controls ≥ 44 × 44 px, horizontal scroll on the phone with the ⋯ More panel, floating panels
+  above the joysticks, joystick Reset ▾ menu (Reset Speed from Very fast 20 → 4 with the slider
+  in sync), no page errors.
+
 
 Done with Playwright during development; screenshots were inspected, not only saved.
 

@@ -559,6 +559,8 @@ export class CameraView extends ObjectView {
   private bodyKey = '';
   /** Rig state while the camera is being piloted (ahead of the saved one). */
   liveRig: RigState | null = null;
+  /** Pose the camera had when it was loaded / created: the home for Reset Camera Position when none is saved. */
+  readonly initialPose: { position: [number, number, number]; rotation: [number, number, number] };
   private groundBelow(x: number, y: number, z: number) {
     return this.ctx.groundBelow(x, y, z);
   }
@@ -567,6 +569,7 @@ export class CameraView extends ObjectView {
   renderRotation = new Vec3();
   constructor(ctx: ViewContext, obj: SceneObject) {
     super(ctx, obj);
+    this.initialPose = { position: [...obj.transform.position], rotation: [...obj.transform.rotation] };
     this.head = new Entity('head');
     this.root.addChild(this.head);
     this.rigFrame = new Entity('rig-frame');

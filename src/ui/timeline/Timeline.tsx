@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { createId } from '@/project/defaults';
-import { evaluateTrack, frameToTimecode } from '@/animation/Interpolation';
+import { INTERPOLATION_LABELS, evaluateTrack, frameToTimecode } from '@/animation/Interpolation';
 import { AudioManager } from '@/audio/AudioManager';
 import { keySelection } from '@/app/actions';
 import { simulatePhysics } from '@/engine/Physics';
@@ -113,6 +113,12 @@ export function Timeline({ compact }: { compact?: boolean }) {
       window.removeEventListener('pointerup', up);
       if (!delta) {
         S().setFrame(key.frame);
+        // a camera key opens Keyframe Edit: the camera shows that key and can be adjusted
+        const o = S().scene().objects[track.targetId];
+        if (o?.kind === 'camera') {
+          if (S().scene().activeCameraId !== o.id) S().setActiveCamera(o.id);
+          if (S().camControl.mode !== 'keyframe') S().setCamControl({ mode: 'keyframe' });
+        }
         return;
       }
       S().mutateScene((s) => {
@@ -244,7 +250,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
           <>
             <div className="mx-1 h-5 w-px bg-ink-700" />
             <span className="text-ink-400">{selKeys.length} key(s)</span>
-            <Select className="w-24" value={selectedKey?.interp ?? 'smooth'} onChange={(v) => setInterp(v as Interpolation)} options={(['linear', 'smooth', 'bezier', 'step'] as Interpolation[]).map((i) => ({ value: i, label: i[0].toUpperCase() + i.slice(1) }))} />
+            <Select className="w-28" value={selectedKey?.interp ?? 'smooth'} onChange={(v) => setInterp(v as Interpolation)} options={(Object.keys(INTERPOLATION_LABELS) as Interpolation[]).map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
           </>
         )}
         <div className="ml-auto flex items-center gap-1">

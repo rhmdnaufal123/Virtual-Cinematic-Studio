@@ -22,6 +22,8 @@ import { applyBody, applyLens, focusOnObject, keyProperty, keySelection, lookThr
 import { Badge, Button, ColorField, Empty, KeyButton, NumberField, Row, Section, Select, Slider, TextField, Toggle, Vec3Field, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { MaterialEditor } from './MaterialEditor';
+import { ObjectPicker } from '../components/ObjectPicker';
+import { FocusPanel, FocusPullPanel } from '../camera/CameraControls';
 import { EnvironmentEditor } from './EnvironmentEditor';
 import { VerificationBadge } from '../panels/CameraDbPanels';
 
@@ -93,16 +95,11 @@ function CommonSection({ obj }: { obj: SceneObject }) {
         </div>
       </Row>
       <SnapButtons />
-      {k.tracked && <div className="text-[10px] text-accent">Transform is animated — edits at a keyed frame update that key when auto-key is on (key button).</div>}
+      {k.tracked && <div className="text-[10px] text-accent">Transform is animated — your edits hold at this frame until the playhead moves; key them with the key button (or turn on Auto key in Camera Controls → keyframes).</div>}
     </Section>
   );
 }
 
-function ObjectPicker({ value, onChange, exclude, kinds, placeholder = 'None' }: { value: string | null; onChange: (v: string | null) => void; exclude?: string; kinds?: SceneObject['kind'][]; placeholder?: string }) {
-  const scene = useScene();
-  const opts = scene.order.map((id) => scene.objects[id]).filter((o) => o && o.id !== exclude && (!kinds || kinds.includes(o.kind)));
-  return <Select value={value ?? ''} onChange={(v) => onChange(v || null)} options={[{ value: '', label: placeholder }, ...opts.map((o) => ({ value: o.id, label: `${o.name} (${o.kind})` }))]} />;
-}
 
 // ─────────────────────────── camera ───────────────────────────
 function Readout({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
@@ -280,6 +277,13 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
           <Readout label="Hyperfocal" value={formatDistance(opt.dof.hyperfocalM)} />
           <Readout label="CoC" value={`${(opt.coc * 1000).toFixed(0)} µm`} />
           <Readout label="35mm eq." value={`${(st.focalLengthMm * opt.crop).toFixed(0)} mm`} />
+        </div>
+      </Section>
+
+      <Section title="Focus & autofocus" defaultOpen={false}>
+        <FocusPanel cam={obj} />
+        <div className="border-t border-ink-700 pt-2">
+          <FocusPullPanel camId={obj.id} />
         </div>
       </Section>
 
