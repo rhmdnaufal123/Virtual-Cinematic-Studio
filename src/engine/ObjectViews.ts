@@ -18,6 +18,7 @@ import {
   type Texture
 } from 'playcanvas';
 import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData, PropData, SceneObject, SplatData, Transform } from '@/project/types';
+import { destroyClones, type ContainerCache } from './ResourceManager';
 import { getProp } from './PropLibrary';
 import { hexColor, type Kit } from './Kit';
 import { Mannequin } from '@/characters/Mannequin';
@@ -50,6 +51,8 @@ export interface ViewContext {
   bodyLayerId: number;
   /** Height of the location's floor / stage / terrain under a world point at or below y. */
   groundBelow: (x: number, y: number, z: number) => number;
+  /** Shared, reference-counted glTF containers (see ResourceManager). */
+  containers: ContainerCache;
 }
 
 export interface TickInfo {
@@ -235,9 +238,13 @@ export class PropView extends ObjectView {
       this.root.addChild(this.model);
       if (def) def.build(this.ctx.kit, this.model, d.color ?? def.color);
       else this.ctx.kit.part(this.model, 'box', { pos: [0, 0.5, 0], size: [1, 1, 1], mat: this.ctx.kit.mat({ color: '#888' }) });
-      this.matCache.clear();
+      destroyClones(this.matCache);
     }
     applyMaterialOverride(this.model!, d.material, this.matCache, this.ctx);
+  }
+  destroy() {
+    super.destroy();
+    destroyClones(this.matCache);
   }
 }
 
@@ -761,22 +768,24 @@ export class ModelView extends ObjectView {
       this.placeholder = null;
     }
   }
+  /** Asset this view holds a container reference for (released on switch / destroy). */
+  private heldId: string | null = null;
+  private destroyed = false;
   private async load(assetId: string) {
     this.loading = true;
     this.showPlaceholder(true);
     try {
-      const res = await this.ctx.resolveAsset(assetId);
-      if (!res) throw new Error('Asset not found in project storage');
-      const asset = new Asset(res.fileName, 'container', { url: res.url, filename: res.fileName });
-      this.ctx.app.assets.add(asset);
-      await new Promise<void>((resolve, reject) => {
-        asset.once('load', () => resolve());
-        asset.once('error', (e: unknown) => reject(new Error(String(e))));
-        this.ctx.app.assets.load(asset);
-      });
-      if (this.root.parent === null && !this.root.enabled) return;
+      const { resource } = await this.ctx.containers.acquire(assetId);
+      if (this.destroyed) {
+        this.ctx.containers.release(assetId);
+        return;
+      }
+      // drop the previous model and its container reference
       this.model?.destroy();
-      const resource = asset.resource as { instantiateRenderEntity: () => Entity; animations: Asset[] };
+      this.model = null;
+      destroyClones(this.matCache);
+      if (this.heldId) this.ctx.containers.release(this.heldId);
+      this.heldId = assetId;
       this.model = resource.instantiateRenderEntity();
       this.root.addChild(this.model);
       this.loadedId = assetId;
@@ -799,11 +808,19 @@ export class ModelView extends ObjectView {
       applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
       this.playClip();
     } catch (e) {
-      this.ctx.onError(`Could not load model "${this.obj.name}": ${(e as Error).message}`);
+      if (!this.destroyed) this.ctx.onError(`Could not load model "${this.obj.name}": ${(e as Error).message}`);
     } finally {
       this.loading = false;
-      this.showPlaceholder(false);
+      if (!this.destroyed) this.showPlaceholder(false);
     }
+  }
+  destroy() {
+    this.destroyed = true;
+    super.destroy(); // the model entity: its mesh instances drop their mesh references
+    this.model = null;
+    destroyClones(this.matCache);
+    if (this.heldId) this.ctx.containers.release(this.heldId);
+    this.heldId = null;
   }
   private playClip() {
     const d = this.obj.data as ModelData;
@@ -824,6 +841,20 @@ export class ModelView extends ObjectView {
 export class SplatView extends ObjectView {
   private splat: Entity | null = null;
   private loadedId = '';
+  private asset: Asset | null = null;
+  private destroyed = false;
+  private dropAsset() {
+    if (!this.asset) return;
+    this.ctx.app.assets.remove(this.asset);
+    this.asset.unload();
+    this.asset = null;
+  }
+  destroy() {
+    this.destroyed = true;
+    super.destroy();
+    this.splat = null;
+    this.dropAsset();
+  }
   protected updateData() {
     const d = this.obj.data as SplatData;
     if (d.assetId !== this.loadedId) void this.load(d.assetId);
@@ -840,7 +871,14 @@ export class SplatView extends ObjectView {
         asset.once('error', (e: unknown) => reject(new Error(String(e))));
         this.ctx.app.assets.load(asset);
       });
+      if (this.destroyed || this.loadedId !== assetId) {
+        this.ctx.app.assets.remove(asset);
+        asset.unload();
+        return;
+      }
       this.splat?.destroy();
+      this.dropAsset();
+      this.asset = asset;
       this.splat = new Entity('gsplat');
       this.splat.addComponent('gsplat', { asset });
       this.root.addChild(this.splat);

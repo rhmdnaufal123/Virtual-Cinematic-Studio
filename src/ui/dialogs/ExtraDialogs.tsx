@@ -143,14 +143,20 @@ export function RenderPreviewDialog() {
   const [busy, setBusy] = useState(false);
   const [blur, setBlur] = useState(1);
   const [ms, setMs] = useState(0);
+  // closing the dialog cancels a render still running (the editor's quality comes back at once)
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
   const run = async () => {
     const e = engine();
     if (!e || !scene.activeCameraId) return;
     setBusy(true);
+    abort.current?.abort();
+    const ctl = (abort.current = new AbortController());
     try {
       const { width, height } = sizeForCamera(1280);
       const t0 = performance.now();
-      const b = await e.screenshot(width, height, 'image/png', 0.92, null, { quality: 'final', motionBlur: blur });
+      const b = await e.screenshot(width, height, 'image/png', 0.92, null, { quality: 'final', motionBlur: blur, signal: ctl.signal });
+      if (ctl.signal.aborted) return;
       setMs(performance.now() - t0);
       setBlob(b);
       setUrl((old) => {
@@ -158,9 +164,9 @@ export function RenderPreviewDialog() {
         return URL.createObjectURL(b);
       });
     } catch (err) {
-      S().toast((err as Error).message, 'error');
+      if (!ctl.signal.aborted) S().toast((err as Error).message, 'error');
     } finally {
-      setBusy(false);
+      if (!ctl.signal.aborted) setBusy(false);
     }
   };
   const started = useRef(false);

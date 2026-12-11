@@ -65,6 +65,7 @@ import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } f
 import { thinKeys } from './Physics';
 import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
 import { getLens } from '@/camera/LensDatabase';
+import { ContainerCache } from './ResourceManager';
 import { rayBox, solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
 
 import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
@@ -230,6 +231,8 @@ export class Engine {
   private capturing = false;
   /** Probe global illumination (engine/gi). */
   gi!: GlobalIllumination;
+  /** Shared glTF containers (reference counted, unloaded when unused). */
+  containers!: ContainerCache;
   /** Off-screen model previews for the import previewer and asset thumbnails. */
   preview!: AssetPreview;
   private thumbRenderer: ThumbnailRenderer | null = null;
@@ -295,6 +298,7 @@ export class Engine {
     app.scene.ambientLight = new Color(0, 0, 0);
     app.scene.lighting.shadowsEnabled = true;
     this.kit = new Kit(app);
+    this.containers = new ContainerCache(app, (id) => this.resolveAsset(id));
 
     // layers: helpers (grid, icons, wire overlays) render after world, editor-only
     const layers = app.scene.layers;
@@ -466,6 +470,7 @@ export class Engine {
   }
 
   private texCache = new Map<string, Promise<Texture | null>>();
+  private texAssets = new Map<string, Asset>();
   /** Loads (once) an image asset as a repeating, mipmapped texture. */
   private loadTexture(id: string, srgb: boolean): Promise<Texture | null> {
     const key = `${id}:${srgb ? 's' : 'l'}`;
@@ -476,6 +481,7 @@ export class Engine {
         if (!res) return null;
         const asset = new Asset(`${res.fileName}:${key}`, 'texture', { url: res.url, filename: res.fileName }, { srgb } as never);
         this.app.assets.add(asset);
+        this.texAssets.set(key, asset);
         await new Promise<void>((resolve, reject) => {
           asset.once('load', () => resolve());
           asset.once('error', (e: unknown) => reject(new Error(String(e))));
@@ -494,6 +500,24 @@ export class Engine {
       this.texCache.set(key, p);
     }
     return p;
+  }
+
+  /** Releases every GPU copy of a project asset that is no longer in the project. */
+  private forgetAsset(id: string) {
+    this.containers.forget(id);
+    for (const k of [...this.texCache.keys()])
+      if (k.startsWith(`${id}:`)) {
+        const p = this.texCache.get(k)!;
+        this.texCache.delete(k);
+        void p.then(() => {
+          const a = this.texAssets.get(k);
+          this.texAssets.delete(k);
+          if (a) {
+            this.app.assets.remove(a);
+            a.unload(); // destroys the texture
+          }
+        });
+      }
   }
 
   private luts = new Map<string, Texture | null | 'loading'>();
@@ -539,6 +563,7 @@ export class Engine {
       bodyLayerId: this.bodyLayer.id,
       groundBelow: (x, y, z) => this.groundBelow(x, y, z),
       resolveAsset: (id) => this.resolveAsset(id),
+      containers: this.containers,
       onAssetLoaded: (objectId, info) => {
         this.gi.markDirty();
         const st = useEditor.getState();
@@ -610,13 +635,20 @@ export class Engine {
     this.preview?.destroy();
     this.thumbRenderer?.destroy();
     this.gi?.destroy();
-    this.preview?.destroy();
+    this.containers?.destroy();
+    this.texCache.clear();
+    this.texAssets.clear(); // the app's asset registry is torn down with the app
     this.app?.destroy();
   }
 
   // ─────────────────────────── store sync ───────────────────────────
   private onStore(s: EditorState, prev: EditorState | null) {
     const scene = s.scene();
+    // assets deleted from the project: free their GPU copies (containers, textures) right away
+    if (prev && prev.project.assets !== s.project.assets) {
+      const keep = new Set(s.project.assets.map((a) => a.id));
+      for (const a of prev.project.assets) if (!keep.has(a.id)) this.forgetAsset(a.id);
+    }
     // held manual edits end when the playhead moves, playback starts, the control mode changes or
     // the scene is replaced (undo / redo / load)
     if (prev && (prev.playback.frame !== s.playback.frame || (s.playback.playing && !prev.playback.playing) || prev.camControl.mode !== s.camControl.mode || prev.revision !== s.revision || prev.project.activeSceneId !== s.project.activeSceneId)) this.clearHolds();
@@ -3171,6 +3203,10 @@ export class Engine {
 
   private async renderSequenceNow(opts: Parameters<Engine['renderSequence']>[0]) {
     const samples = Math.max(1, Math.min(32, Math.round(opts.motionBlur ?? 1)));
+    // finish any pending global-illumination bake first (with the editor's quality: the bake does
+    // not depend on it), so every frame has the same lighting; a cancelled render stops waiting
+    await this.waitForGi(opts.signal);
+    if (opts.signal?.aborted) return;
     const editorQuality = this.quality;
     if (opts.quality === 'final') {
       this.quality = { ...QUALITY_PRESETS.cinematic, preset: 'cinematic', renderScale: 1, adaptive: false, fpsLimit: 0 };
@@ -3214,6 +3250,24 @@ export class Engine {
     }
   }
 
+  /** Waits for a pending GI bake (at most 2 min), or until the render is cancelled. */
+  private async waitForGi(signal?: AbortSignal) {
+    this.giForce = true;
+    try {
+      await Promise.race([
+        this.gi.whenReady(),
+        new Promise((r) => setTimeout(r, 120_000)),
+        new Promise<void>((r) => {
+          if (!signal) return;
+          if (signal.aborted) r();
+          else signal.addEventListener('abort', () => r(), { once: true });
+        })
+      ]);
+    } finally {
+      this.giForce = false;
+    }
+  }
+
   /** Exposure time of the camera that renders `frame`, in timeline frames. */
   private shutterFrames(frame: number, cameraId: string | null, tlFps: number): number {
     const scene = useEditor.getState().scene();
@@ -3231,10 +3285,8 @@ export class Engine {
     const prevFrame = s.playback.frame;
     const wasPlaying = s.playback.playing;
     if (wasPlaying) s.setPlaying(false);
-    // finish any pending global-illumination bake first, so every frame has the same lighting
-    this.giForce = true;
-    await Promise.race([this.gi.whenReady(), new Promise((r) => setTimeout(r, 120_000))]);
-    this.giForce = false;
+    await this.waitForGi(opts.signal);
+    if (opts.signal?.aborted) return;
     this.capturing = true;
     this.applyShadowCap(); // full-size shadow maps while capturing
     this.capturingHideHelpers = true;
@@ -3278,7 +3330,7 @@ export class Engine {
   }
 
   /** Still frame from the active camera at the given size → PNG/JPEG blob. */
-  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null, render: { motionBlur?: number; quality?: 'preview' | 'final' } = {}): Promise<Blob> {
+  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null, render: { motionBlur?: number; quality?: 'preview' | 'final'; signal?: AbortSignal } = {}): Promise<Blob> {
     let out: Blob | null = null;
     await this.renderSequence({
       width,
@@ -3295,6 +3347,7 @@ export class Engine {
         return new Promise<void>((resolve) => copy.toBlob((b) => ((out = b), resolve()), type, quality));
       }
     });
+    if (render.signal?.aborted) throw new DOMException('Render cancelled', 'AbortError');
     if (!out) throw new Error('Screenshot failed');
     return out;
   }

@@ -273,6 +273,7 @@ export class EnvironmentManager {
       this.sky.lighting = q.skyLighting;
       scene.fog.type = FOG_NONE;
       scene.skybox = null;
+      this.releaseHdri();
       this.sunLux = (s.sunLux * Math.min(1, sunUp / 0.1)) * (1 - clouds * 0.6);
       this.skyLux = skyIlluminance(s.sunLux, s.skyBrightness, sunPos.elevation) * ambient;
       // the sky's environment lighting (ambient + reflections) scales with the ambient setting
@@ -296,6 +297,7 @@ export class EnvironmentManager {
         const c = hexColor(s.color);
         scene.envAtlas = null;
         scene.skybox = null;
+        this.releaseHdri();
         const k = s.skyBrightness * 0.02 * ambient;
         scene.ambientLight = new Color(c.r * k, c.g * k, c.b * k);
         this.sunLux = 0;
@@ -347,16 +349,28 @@ export class EnvironmentManager {
     }
   }
 
+  /** Frees the HDRI cubemap and lighting atlas when the sky no longer uses them. */
+  private releaseHdri() {
+    for (const t of this.hdriTextures) t.destroy();
+    this.hdriTextures = [];
+    this.hdriKey = '';
+  }
+
   private async loadHdri(env: EnvironmentSettings) {
     const id = env.sky.hdriAssetId;
-    const key = `${id}|${env.sky.hdriRotation}|${env.sky.hdriIntensity}`;
+    // rotation and intensity apply directly; only a different HDRI rebuilds the cubemap and the
+    // lighting atlas (rebuilding on every slider step was expensive on iPad GPUs)
+    const key = `${id}`;
     const scene = this.app.scene;
     if (key === this.hdriKey) {
       scene.skyboxIntensity = env.sky.hdriIntensity * viewExposure(env).ambient;
+      if (id) scene.skyboxRotation = new Quat().setFromEulerAngles(0, env.sky.hdriRotation, 0);
       return;
     }
     this.hdriKey = key;
     if (!id) {
+      for (const t of this.hdriTextures) t.destroy();
+      this.hdriTextures = [];
       scene.skybox = null;
       scene.envAtlas = null;
       return;
@@ -372,12 +386,18 @@ export class EnvironmentManager {
       this.app.assets.load(asset);
     }).catch(() => null);
     const tex = asset.resource as Texture | undefined;
-    if (!tex) return;
+    const dropSource = () => {
+      // the equirect source is only needed to build the cubemap and the lighting atlas
+      this.app.assets.remove(asset);
+      asset.unload();
+    };
+    if (!tex || this.hdriKey !== key) return dropSource(); // failed, or another HDRI was chosen meanwhile
     for (const t of this.hdriTextures) t.destroy();
     const skybox = EnvLighting.generateSkyboxCubemap(tex);
     const lighting = EnvLighting.generateLightingSource(tex);
     const atlas = EnvLighting.generateAtlas(lighting);
     lighting.destroy();
+    dropSource();
     this.hdriTextures = [skybox, atlas];
     scene.skybox = skybox;
     scene.envAtlas = atlas;
