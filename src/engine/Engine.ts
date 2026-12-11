@@ -1,4 +1,7 @@
 import {
+  SHADOWUPDATE_NONE,
+  SHADOWUPDATE_REALTIME,
+  SHADOWUPDATE_THISFRAME,
   math,
   Quat,
   ADDRESS_CLAMP_TO_EDGE,
@@ -787,6 +790,34 @@ export class Engine {
     this.lastGate = '';
   }
 
+  private shadowSceneRef: unknown = null;
+  private shadowAt = 0;
+  private shadowFrame = 0;
+
+  /**
+   * Spot / point light shadow maps don't depend on the view, so they are re-rendered only when
+   * the scene changed, while something moves (playback, animation, drive, gizmo drag — every 2nd
+   * / 3rd frame at adaptive levels 3 / 5) and at least twice a second: orbiting a static set costs
+   * no local shadow passes. Captures render them every frame.
+   */
+  private throttleShadows(s: EditorState, scene: SceneDoc) {
+    const now = performance.now();
+    const moving = s.playback.playing || !!this.drive || this.gizmoDragging || this.sceneAnimating(scene);
+    const every = this.governor.level >= 5 ? 3 : this.governor.level >= 3 ? 2 : 1;
+    this.shadowFrame++;
+    const update = this.capturing || scene.objects !== this.shadowSceneRef || now - this.shadowAt > 2000 || (moving && this.shadowFrame % every === 0);
+    if (update) {
+      this.shadowSceneRef = scene.objects;
+      this.shadowAt = now;
+    }
+    const mode = this.capturing ? SHADOWUPDATE_REALTIME : update ? SHADOWUPDATE_THISFRAME : SHADOWUPDATE_NONE;
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView)) continue;
+      const l = v.emitter.light;
+      if (l && l.castShadows && l.type !== 'directional') l.shadowUpdateMode = mode;
+    }
+  }
+
   /** Vertex / index buffers alive on the device (a Set in the engine). */
   private bufferCount(): number {
     const b = (this.device as unknown as { buffers?: Set<unknown> | unknown[] }).buffers;
@@ -1311,6 +1342,7 @@ export class Engine {
       this.applyAnisotropy();
     }
     this.limitFrameRate(dt, s, scene);
+    this.throttleShadows(s, scene);
     this.worstFrameMs = Math.max(this.worstFrameMs, dt * 1000);
 
     // stats + adaptive quality

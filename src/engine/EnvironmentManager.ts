@@ -144,7 +144,7 @@ export class EnvironmentManager {
   }
 
   /** Rebuilds geometry when preset/seed/params change; returns true if rebuilt. */
-  sync(env: EnvironmentSettings, quality: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean }) {
+  sync(env: EnvironmentSettings, quality: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean; shadowCascades?: number }) {
     this.envSettings = env;
     const key = `${env.presetId}|${env.seed}|${JSON.stringify(env.params)}|${env.groundColor}`;
     let rebuilt = false;
@@ -239,7 +239,7 @@ export class EnvironmentManager {
     this.baseHeightAt = this.sculptable ? (x, z) => heightFn(x, z) - sampleGrid(grid, x, z) : heightFn;
   }
 
-  private applySky(env: EnvironmentSettings, q: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean }) {
+  private applySky(env: EnvironmentSettings, q: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean; shadowCascades?: number }) {
     const s = env.sky;
     const sunPos = s.useTimeOfDay ? sunFromTime(s.timeOfDay) : { elevation: s.elevation, azimuth: s.azimuth };
     const ambient = viewExposure(env).ambient;
@@ -247,6 +247,7 @@ export class EnvironmentManager {
     const light = this.sun.light!;
     light.castShadows = s.castShadows && q.shadows;
     light.shadowResolution = q.shadowResolution;
+    light.numCascades = Math.max(1, Math.min(4, q.shadowCascades ?? 3));
     this.nightAmount = s.mode === 'dynamic' ? nightFactor(sunPos.elevation) : s.mode === 'color' ? 1 : 0;
     const elevRad = (sunPos.elevation * Math.PI) / 180;
     const sunUp = Math.max(0, Math.sin(elevRad));

@@ -58,6 +58,8 @@ export interface QualitySettings {
    * Absent = on.
    */
   dynamicResolution?: boolean;
+  /** Sun shadow cascades (absent = 3); adaptive quality lowers it. */
+  shadowCascades?: number;
   /** Render on demand: an idle view (nothing moving, no input) draws a keep-alive frame only. Absent = on. */
   onDemand?: boolean;
 }
