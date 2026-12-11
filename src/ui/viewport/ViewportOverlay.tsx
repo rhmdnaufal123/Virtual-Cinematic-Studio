@@ -31,6 +31,17 @@ function AimPickBanner() {
   );
 }
 
+/** Live surface-snap read-out while dragging: surface type, contact, valid / not applied. */
+function SnapHint() {
+  const h = useEditor((s) => s.snapHint);
+  if (!h) return null;
+  return (
+    <div data-testid="snap-hint" className={cx('absolute bottom-10 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 font-mono text-[11px] shadow', h.valid ? 'bg-emerald-600/85 text-white' : 'bg-red-600/85 text-white')}>
+      {h.valid ? `Snap → ${h.kind}${h.contact ? ` · ${h.contact}` : ''}` : `${h.kind === 'No surface' ? 'No surface under the pointer' : h.kind.startsWith('No headroom') ? `${h.kind} (would go through what is above)` : `${h.kind}: beyond snap distance`} — not snapped`}
+    </div>
+  );
+}
+
 export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; gate: GateRect | null }) {
   const overlays = useEditor((s) => s.overlays);
   const viewMode = useEditor((s) => s.viewMode);
@@ -58,6 +69,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   return (
     <div className="pointer-events-none absolute inset-0 select-none">
       <AimPickBanner />
+      <SnapHint />
       {g && <Mattes gate={g} opaque={overlays.letterbox} />}
       {g && cam && <FocusIndicator gate={g} cameraId={cam.id} />}
       {g && (

@@ -140,12 +140,52 @@ interface History {
   lastTime: number;
 }
 
+export type SnapModeId = 'auto' | 'surface' | 'grid' | 'vertex' | 'edge' | 'center' | 'object' | 'floor' | 'wall' | 'ceiling';
+
+export interface SnapSettings {
+  /** gizmo increments (position = gridSize, rotation = angle, scale) */
+  grid: boolean;
+  gridSize: number;
+  angle: number;
+  scale: number;
+  /** live surface snapping while moving objects */
+  surface: boolean;
+  /** Auto | Surface, plus target filters (floor / wall / ceiling / object) and point refinements (vertex / edge / center / grid) */
+  modes: SnapModeId[];
+  /** furthest the snapped position may be from where the gizmo would put the object (m) */
+  distance: number;
+  /** gap kept between the contact and the surface (m) */
+  offset: number;
+  /** turn the object to suit the surface (face out of walls, stay upright on floors) */
+  alignRotation: boolean;
+  /** tilt with the surface normal (slopes, angled faces) instead of staying upright */
+  alignNormal: boolean;
+  /** 0 = sticky (holds a surface past its edge), 1 = switches surfaces at once */
+  sensitivity: number;
+}
+
+export const DEFAULT_SNAP: SnapSettings = {
+  grid: false,
+  gridSize: 0.25,
+  angle: 15,
+  scale: 0.1,
+  surface: false,
+  modes: ['auto'],
+  distance: 3,
+  offset: 0,
+  alignRotation: true,
+  alignNormal: false,
+  sensitivity: 0.6
+};
+
 export interface EditorState {
   project: ProjectDoc;
   selection: string[];
   gizmoMode: GizmoMode;
   gizmoSpace: 'world' | 'local';
-  snap: { grid: boolean; gridSize: number; angle: number; scale: number; surface: boolean };
+  snap: SnapSettings;
+  /** live snap read-out while dragging (surface + contact), null when idle */
+  snapHint: { kind: string; contact: string; valid: boolean } | null;
   viewMode: ViewMode;
   overlays: Overlays;
   multiView: boolean;
@@ -332,7 +372,8 @@ export const useEditor = create<EditorState>()(
     selection: [],
     gizmoMode: 'translate',
     gizmoSpace: 'world',
-    snap: { grid: false, gridSize: 0.25, angle: 15, scale: 0.1, surface: false },
+    snap: { ...DEFAULT_SNAP },
+    snapHint: null,
     viewMode: 'perspective',
     overlays: {
       grid: true,

@@ -66,7 +66,34 @@ import { thinKeys } from './Physics';
 import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
 import { getLens } from '@/camera/LensDatabase';
 import { ContainerCache } from './ResourceManager';
-import { rayBox, solveSnap, type SnapBox, type SnapMode, type SnapQuery } from './SnapWorld';
+import { rayBox, type SnapBox, type SnapMode } from './SnapWorld';
+import { SurfaceRaycaster, type RaycastWorld, type SceneHit } from './SurfaceRaycaster';
+import {
+  SnapStabilizer,
+  acceptsSurface,
+  add as v3add,
+  contactFootprint,
+  featurePoint,
+  gridOnSurface,
+  qConj,
+  qMul,
+  qRotate,
+  qYaw,
+  solvePlacement,
+  stickiness,
+  sub as v3sub,
+  yawOf,
+  CONTACT_LABELS,
+  SURFACE_LABELS,
+  type AlignMode,
+  type Bounds,
+  type ContactInput,
+  type ContactKind,
+  type Orientation,
+  type Placement,
+  type Q,
+  type V3
+} from './SurfaceSnap';
 
 import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
 export { preferredBackend, setPreferredBackend, type Backend } from './RendererHealth';
@@ -162,7 +189,33 @@ export function saveQuality(q: QualitySettings) {
 const AUTO_BASE_EXPOSURE = 1;
 
 const tmpV = new Vec3();
+interface SnapMark {
+  corners: V3[];
+  contact: V3;
+  normal: V3;
+  from: V3;
+  valid: boolean;
+  until: number;
+}
+
+interface LiveSnap {
+  obj: SceneObject;
+  root: Entity;
+  frame: { pos: V3; R0: Q; F0: Q; tilt: Q };
+  bounds: Bounds;
+  others: Array<{ root: Entity; pos: V3; rot: Q }>;
+  stab: SnapStabilizer;
+  lastHit: SceneHit | null;
+  applied: boolean;
+}
+
 const tmpBox = new BoundingBox();
+/** corner index pairs of a box from boxCorners (bit 0 = x, 1 = y, 2 = z) */
+const BOX_EDGES: Array<[number, number]> = [
+  [0, 1], [2, 3], [4, 5], [6, 7],
+  [0, 2], [1, 3], [4, 6], [5, 7],
+  [0, 4], [1, 5], [2, 6], [3, 7]
+];
 
 export class Engine {
   app!: Application;
@@ -348,9 +401,18 @@ export class Engine {
     };
     for (const g of Object.values(this.gizmos)) {
       g.size = 1.1;
-      g.on('transform:start', () => (this.gizmoDragging = true));
+      g.on('transform:start', () => {
+        this.gizmoDragging = true;
+        if (g === this.gizmos.translate) this.beginLiveSnap();
+      });
+      // fired after the gizmo has moved its nodes: surface snap then places them on what the
+      // pointer is over (x, y = canvas CSS pixels)
+      g.on('transform:move', (_p: Vec3, x: number, y: number) => {
+        if (this.live && g === this.gizmos.translate) this.liveSnapMove(x, y);
+      });
       g.on('transform:end', () => {
         this.gizmoDragging = false;
+        this.endLiveSnap();
         this.commitGizmo();
       });
     }
@@ -812,11 +874,8 @@ export class Engine {
       entries.push([id, t]);
     }
     if (!entries.length) return;
+    // (surface snap already placed the objects during the drag: the gizmo nodes hold the result)
     s.setTransforms(entries);
-    // snap to surface: rest the moved objects' real shape (bounds) on whatever is below
-    if (s.snap.surface && g === this.gizmos.translate) {
-      this.waitFrameEnd().then(() => this.snapObjects(entries.map(([id]) => id), 'surface'));
-    }
     // animated objects keep the drag: held over their keys at this playhead (written with Add /
     // Update Keyframe), or keyed right away with Auto key — other keys never change
     const ed = useEditor.getState();
@@ -1009,7 +1068,8 @@ export class Engine {
     for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView) v.tick(tick);
     this.updateAim(dt);
     this.updateLeds(s.playback.playing || this.capturing ? this.time : now);
-    for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.groundBelow(x, y, z));
+    if (this.standCache.size > this.views.size + 16) this.standCache.clear();
+    for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.standGround(v.obj.id, x, y, z));
 
     // navigation / camera pilot
     const camMode = s.viewMode === 'camera';
@@ -1533,27 +1593,31 @@ export class Engine {
         }
       }
     }
-    // snap feedback: contact outline + travel line
-    if (this.snapMarks.length) {
+    // snap feedback: placed bounds, contact point, surface normal, guide line (green = valid,
+    // red = no surface / too far: the object stays where the gizmo put it)
+    if (this.snapMarks.length || this.snapPreview) {
       const now = performance.now();
       this.snapMarks = this.snapMarks.filter((m) => m.until > now);
-      const sc = new Color(0.25, 1, 0.5);
-      for (const m of this.snapMarks) {
-        const n = m.normal;
-        if (Math.abs(n.y) > 0.5) {
-          const y = n.y > 0 ? m.min.y + 0.004 : m.max.y - 0.004;
-          const c = [new Vec3(m.min.x, y, m.min.z), new Vec3(m.max.x, y, m.min.z), new Vec3(m.max.x, y, m.max.z), new Vec3(m.min.x, y, m.max.z)];
-          for (let i = 0; i < 4; i++) line(c[i], c[(i + 1) % 4], sc);
-          line(c[0], c[2], sc);
-          line(c[1], c[3], sc);
-        } else {
-          // wall: cross on the wall at the contact
-          const t = new Vec3(-n.z, 0, n.x).mulScalar(0.3);
-          const p = m.contact;
-          line(p.clone().add(t), p.clone().sub(t), sc);
-          line(new Vec3(p.x, p.y - 0.3, p.z), new Vec3(p.x, p.y + 0.3, p.z), sc);
-        }
-        line(m.from, m.from.clone().add(new Vec3((m.min.x + m.max.x) / 2 - m.from.x, 0, 0)).add(new Vec3(0, m.contact.y - m.from.y, (m.min.z + m.max.z) / 2 - m.from.z)), new Color(0.25, 1, 0.5, 0.5));
+      const V = (p: V3) => new Vec3(p[0], p[1], p[2]);
+      for (const m of this.snapPreview ? [...this.snapMarks, this.snapPreview] : this.snapMarks) {
+        const c = m.valid ? new Color(0.25, 1, 0.5) : new Color(1, 0.3, 0.25);
+        const faint = new Color(c.r, c.g, c.b, 0.55);
+        const k = m.corners.map(V);
+        for (const [a, b] of BOX_EDGES) line(k[a], k[b], c);
+        const p = V(m.contact);
+        const n = V(m.normal);
+        // contact cross in the surface plane + normal arrow
+        const t1 = Math.abs(n.y) > 0.9 ? new Vec3(1, 0, 0) : new Vec3().cross(n, Vec3.UP).normalize();
+        const t2 = new Vec3().cross(n, t1).normalize();
+        const r = 0.12;
+        line(p.clone().add(t1.clone().mulScalar(r)), p.clone().sub(t1.clone().mulScalar(r)), c);
+        line(p.clone().add(t2.clone().mulScalar(r)), p.clone().sub(t2.clone().mulScalar(r)), c);
+        const tip = p.clone().add(n.clone().mulScalar(0.35));
+        line(p, tip, c);
+        line(tip, tip.clone().sub(n.clone().mulScalar(0.08)).add(t1.clone().mulScalar(0.05)), c);
+        line(tip, tip.clone().sub(n.clone().mulScalar(0.08)).sub(t1.clone().mulScalar(0.05)), c);
+        // guide line: from where the pointer / object was to the contact
+        line(V(m.from), p, faint);
       }
     }
     // terrain brush cursor
@@ -2681,7 +2745,39 @@ export class Engine {
 
   // ─────────────────────────── snapping ───────────────────────────
   /** Recent snaps, drawn as contact markers for a moment (visual feedback). */
-  private snapMarks: Array<{ min: Vec3; max: Vec3; contact: Vec3; normal: Vec3; from: Vec3; until: number }> = [];
+  private snapMarks: SnapMark[] = [];
+  /** Live preview while dragging with surface snap on. */
+  private snapPreview: SnapMark | null = null;
+  private raycaster = new SurfaceRaycaster(() => this.raycastWorld());
+  private live: LiveSnap | null = null;
+
+  private standRay = new SurfaceRaycaster(() => this.raycastWorld());
+  private standCache = new Map<string, { key: string; objects: unknown; y: number }>();
+
+  /**
+   * Where a light stand's feet go: the location floor, or the top of a table / desk / platform
+   * under the light (a lamp snapped onto a desk stands on it). Recomputed only when the light
+   * moves or the scene changes.
+   */
+  private standGround(id: string, x: number, y: number, z: number): number {
+    const objects = useEditor.getState().scene().objects;
+    const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+    const c = this.standCache.get(id);
+    if (c && c.key === key && c.objects === objects) return c.y;
+    const g = this.groundBelow(x, y, z);
+    let out = g;
+    if (y > g + 0.05) {
+      this.standRay.prepare([id]);
+      const h = this.standRay.cast([x, y, z], [0, -1, 0], y - g, {
+        location: false,
+        accept: (h) => h.orient === 'up' && h.source.type === 'object' && h.source.custom !== 'none' && !['light', 'camera', 'character'].includes(h.source.kind ?? '')
+      });
+      this.standRay.release();
+      if (h) out = Math.max(g, h.point[1]);
+    }
+    this.standCache.set(id, { key, objects, y: out });
+    return out;
+  }
 
   /** Height of the location's surface under (x, z) at or below y: floors, stages, terrain. */
   groundBelow(x: number, y: number, z: number): number {
@@ -2691,98 +2787,326 @@ export class Engine {
     return g;
   }
 
-  private snapQuery(exclude: Set<string>, withLocation = true): SnapQuery {
-    const boxes: SnapBox[] = [];
-    const push = (root: Entity) => {
-      for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; meshInstances: readonly MeshInstance[] }>) {
-        if (!r.entity.enabled) continue;
-        for (const mi of r.meshInstances) {
-          const b = mi.aabb;
-          boxes.push({ min: [b.getMin().x, b.getMin().y, b.getMin().z], max: [b.getMax().x, b.getMax().y, b.getMax().z] });
-        }
-      }
-    };
+  private raycastWorld(): RaycastWorld {
+    const objects = useEditor.getState().scene().objects;
+    const list: RaycastWorld['objects'] = [];
     for (const v of this.views.values()) {
-      if (exclude.has(v.obj.id) || !v.root.enabled) continue;
-      // skip children of excluded objects (they move with them)
-      let p = v.obj.parentId;
-      let skip = false;
-      const objects = useEditor.getState().scene().objects;
-      while (p && !skip) {
-        if (exclude.has(p)) skip = true;
-        p = objects[p]?.parentId ?? null;
-      }
-      if (!skip) push(v.root);
+      let top = v.obj.id;
+      while (objects[top]?.parentId && objects[objects[top].parentId!]?.kind === 'group') top = objects[top].parentId!;
+      list.push({ id: v.obj.id, root: v.root, obj: v.obj, top });
     }
-    if (withLocation && this.env.propRoot) push(this.env.propRoot);
-    return { grid: withLocation ? this.env.snapGrid : null, boxes, ground: this.env.heightAt };
+    return {
+      grid: this.env.snapGrid,
+      heightAt: this.env.heightAt,
+      terrain: this.env.sculptable,
+      propRoot: this.env.propRoot,
+      objects: list,
+      layers: new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id])
+    };
   }
 
   /**
-   * Snaps objects by their real shape (world bounds of every part: stand feet, tripod legs, table
-   * legs), not their pivot. Modes: floor (location floor / terrain), surface (floor or the top of
-   * whatever is below), object (top of another object), ceiling, wall (against the nearest wall,
-   * turned to face away from it), grid (pivot X/Z to the grid). An object's snap reference can
-   * be its pivot or a custom offset instead (Inspector → Snap).
+   * The frame an object snaps in: its world position and heading (yaw) only. Tilt (a light's
+   * pitch, a leaning prop) stays inside the object, so standing upright never strips it.
+   */
+  private snapFrame(root: Entity) {
+    const p = root.getPosition();
+    const r = root.getRotation();
+    const R0: Q = [r.x, r.y, r.z, r.w];
+    const F0 = qYaw(yawOf(R0));
+    return { pos: [p.x, p.y, p.z] as V3, R0, F0, tilt: qMul(qConj(F0), R0) };
+  }
+
+  /** Bounds of an object's real geometry (body meshes, stand included) in its snap frame. */
+  private frameBounds(root: Entity, pos: V3, F0: Q): Bounds | null {
+    const allowed = new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id]);
+    const inv = qConj(F0);
+    const min: V3 = [Infinity, Infinity, Infinity];
+    const max: V3 = [-Infinity, -Infinity, -Infinity];
+    const addPoint = (w: Vec3) => {
+      const l = qRotate(inv, [w.x - pos[0], w.y - pos[1], w.z - pos[2]]);
+      for (let a = 0; a < 3; a++) {
+        if (l[a] < min[a]) min[a] = l[a];
+        if (l[a] > max[a]) max[a] = l[a];
+      }
+    };
+    const c = new Vec3();
+    const w = new Vec3();
+    for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; enabled: boolean; layers: number[]; meshInstances: readonly MeshInstance[] }>) {
+      if (!r.entity.enabled || !r.enabled || !r.layers.some((l) => allowed.has(l))) continue;
+      for (const mi of r.meshInstances) {
+        const lb = mi.mesh?.aabb;
+        if (!lb || mi.skinInstance) {
+          const b = mi.aabb;
+          for (let k = 0; k < 8; k++) addPoint(c.set(k & 1 ? b.getMax().x : b.getMin().x, k & 2 ? b.getMax().y : b.getMin().y, k & 4 ? b.getMax().z : b.getMin().z));
+          continue;
+        }
+        const W = mi.node.getWorldTransform();
+        const lo = lb.getMin();
+        const hi = lb.getMax();
+        for (let k = 0; k < 8; k++) {
+          c.set(k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z);
+          addPoint(W.transformPoint(c, w));
+        }
+      }
+    }
+    if (min[0] === Infinity) {
+      // splats and other non-mesh content: their world bounds
+      const b = entityBounds(root, new BoundingBox());
+      if (!b) return null;
+      for (let k = 0; k < 8; k++) addPoint(c.set(k & 1 ? b.getMax().x : b.getMin().x, k & 2 ? b.getMax().y : b.getMin().y, k & 4 ? b.getMax().z : b.getMin().z));
+    }
+    return { min, max };
+  }
+
+  /** Contact settings of an object (Inspector → Snap), with per-kind defaults. */
+  private contactInput(o: SceneObject, bounds: Bounds, orient: Orientation): ContactInput {
+    const sn = o.snap;
+    const contact: ContactKind = sn?.contact ?? (sn?.ref === 'pivot' ? 'pivot' : sn?.ref === 'custom' ? 'custom' : 'auto');
+    const custom = sn?.point ? { point: sn.point as V3, axis: (sn.axis ?? [0, -1, 0]) as V3 } : sn?.ref === 'custom' ? { point: [0, -(sn.offset ?? 0), 0] as V3, axis: [0, -1, 0] as V3 } : null;
+    const cx = (bounds.min[0] + bounds.max[0]) / 2;
+    const cz = (bounds.min[2] + bounds.max[2]) / 2;
+    // mounting point: the bracket / yoke on top of a light, the base plate of everything else
+    const mount = o.kind === 'light' ? { point: [cx, bounds.max[1], cz] as V3, axis: [0, 1, 0] as V3 } : { point: [cx, bounds.min[1], cz] as V3, axis: [0, -1, 0] as V3 };
+    return { orient, bounds, contact, facesMinusZ: o.kind === 'light' || o.kind === 'camera', custom, mount: contact === 'mount' ? mount : null };
+  }
+
+  private snapAlign(): AlignMode {
+    const st = useEditor.getState().snap;
+    if (!st.alignRotation) return 'none';
+    return st.alignNormal || st.modes.includes('surface') ? 'normal' : 'auto';
+  }
+
+  /** Whether a hit is a surface the current snap modes allow. */
+  private snapAccepts(h: SceneHit): boolean {
+    if (h.source.custom === 'none') return false;
+    return acceptsSurface(useEditor.getState().snap.modes, h.kind, h.source.type === 'object');
+  }
+
+  /**
+   * Feet / base on an upward surface: the contact face's footprint rests on the highest support
+   * a small step above the contact (a rug, a stage lip), so nothing sinks into it. Bigger steps
+   * are left to the user (that's a different surface).
+   */
+  private footprintLift(p: Placement, bounds: Bounds, orient: Orientation): number {
+    if (orient !== 'up' || p.align === 'normal' || p.contact.axis[1] > -0.7) return 0;
+    const height = bounds.max[1] - bounds.min[1];
+    const step = Math.min(0.25, height * 0.5);
+    let lift = 0;
+    for (const q of contactFootprint(bounds, p.contact, p.position, p.rotation)) {
+      const from: V3 = [q[0], q[1] + step, q[2]];
+      const h = this.raycaster.cast(from, [0, -1, 0], step + 0.002, { accept: (x) => x.orient === 'up' && this.snapAccepts(x) });
+      if (h) lift = Math.max(lift, step - h.t);
+    }
+    return lift > 0.001 ? lift : 0;
+  }
+
+  /** Stand-mounted light whose stand grows / shrinks with its height (it can be shortened to fit). */
+  private adjustableStand(o: SceneObject) {
+    return o.kind === 'light' && o.data.showFixture && o.data.type !== 'directional' && !o.parentId && getFixture(o.data.fixtureId).stand;
+  }
+
+  /**
+   * Headroom on an upward surface: how far the object must come down so its top stays under a
+   * ceiling / shelf above it. Stand lights shorten their stand (down to 0.6 m); anything else
+   * that would poke through returns null (no fit).
+   */
+  private headroomFit(o: SceneObject, p: Placement, b: Bounds, orient: Orientation): number | null {
+    if (orient !== 'up' || p.align === 'normal') return 0;
+    const height = b.max[1] - b.min[1];
+    const from: V3 = [p.contactWorld[0], p.contactWorld[1] + 0.02, p.contactWorld[2]];
+    const h = this.raycaster.cast(from, [0, 1, 0], height + 0.05, { accept: (x) => x.orient === 'down' && x.source.custom !== 'none' });
+    if (!h) return 0;
+    const top = p.position[1] + b.max[1];
+    const over = top - (h.point[1] - 0.02);
+    if (over <= 0) return 0;
+    if (this.adjustableStand(o) && p.position[1] - over >= p.contactWorld[1] + 0.6) return over;
+    return null;
+  }
+
+  private beginLiveSnap() {
+    const s = useEditor.getState();
+    this.live = null;
+    this.snapPreview = null;
+    if (!s.snap.surface || !this.activeGizmo) return;
+    const nodes = this.activeGizmo.nodes as Entity[];
+    const ids = nodes.map((n) => objectIdOf(n)).filter((x): x is string => !!x);
+    const primaryNode = nodes[0];
+    const primaryId = ids[0];
+    const o = primaryId ? s.scene().objects[primaryId] : null;
+    if (!o || !primaryNode) return;
+    const f = this.snapFrame(primaryNode);
+    const bounds = this.frameBounds(primaryNode, f.pos, f.F0);
+    if (!bounds) return;
+    this.raycaster.prepare(ids);
+    this.live = {
+      obj: o,
+      root: primaryNode,
+      frame: f,
+      bounds,
+      others: nodes.slice(1).map((n) => {
+        const p = n.getPosition();
+        const r = n.getRotation();
+        return { root: n, pos: [p.x, p.y, p.z] as V3, rot: [r.x, r.y, r.z, r.w] as Q };
+      }),
+      stab: new SnapStabilizer(stickiness(s.snap.sensitivity)),
+      lastHit: null,
+      applied: false
+    };
+  }
+
+  private liveSnapMove(x: number, y: number) {
+    const L = this.live!;
+    const s = useEditor.getState();
+    const st = s.snap;
+    const cam = this.view.camera;
+    const a = cam.screenToWorld(x, y, cam.nearClip);
+    const b = cam.screenToWorld(x, y, Math.min(cam.farClip, 2000));
+    const dir = b.clone().sub(a).normalize();
+    const o: V3 = [a.x, a.y, a.z];
+    const d: V3 = [dir.x, dir.y, dir.z];
+    const raw = this.raycaster.cast(o, d, 1000, { accept: (h) => this.snapAccepts(h) });
+    L.stab.margin = stickiness(st.sensitivity);
+    const held = L.stab.update(o, d, raw ? { key: raw.key, point: raw.point, normal: raw.normal, t: raw.t, part: raw.part } : null);
+    let hit: SceneHit | null = raw;
+    if (held && raw && held.key !== raw.key && L.lastHit && L.lastHit.key === held.key) hit = { ...L.lastHit, point: held.point, t: held.t };
+    if (hit) L.lastHit = hit;
+    const free = L.root.getPosition();
+    const freePos: V3 = [free.x, free.y, free.z];
+    if (!hit) {
+      L.applied = false;
+      this.snapPreview = { corners: this.boxCorners(L.bounds, freePos, L.frame.F0), contact: freePos, normal: [0, 1, 0], from: freePos, valid: false, until: Infinity };
+      this.setSnapHint({ kind: 'No surface', contact: '', valid: false });
+      return;
+    }
+    // point refinements: vertex > edge > centre > grid (on the surface plane)
+    let point = hit.point;
+    const radius = 0.06 + 0.24 * st.sensitivity;
+    let feature = '';
+    for (const m of ['vertex', 'edge', 'center'] as const) {
+      if (!st.modes.includes(m)) continue;
+      const f = featurePoint(m, point, hit.normal, hit.tri, hit.part, radius);
+      if (f) {
+        point = f;
+        feature = m;
+        break;
+      }
+    }
+    if (!feature && st.modes.includes('grid')) point = gridOnSurface(point, hit.normal, st.gridSize);
+    const ci = this.contactInput(L.obj, L.bounds, hit.orient);
+    const place = solvePlacement({ ...ci, point, normal: hit.normal, rotation: L.frame.F0, align: this.snapAlign(), offset: st.offset });
+    const lift = this.footprintLift(place, L.bounds, hit.orient);
+    if (lift) {
+      place.position[1] += lift;
+      place.contactWorld[1] += lift;
+    }
+    const fit = this.headroomFit(L.obj, place, L.bounds, hit.orient);
+    if (fit) place.position[1] -= fit;
+    const valid = fit !== null && Math.hypot(place.position[0] - freePos[0], place.position[1] - freePos[1], place.position[2] - freePos[2]) <= st.distance;
+    this.snapPreview = { corners: this.boxCorners(L.bounds, place.position, place.rotation), contact: place.contactWorld, normal: hit.normal, from: hit.point, valid, until: Infinity };
+    this.setSnapHint({ kind: (fit === null ? 'No headroom on ' : '') + SURFACE_LABELS[hit.kind] + (feature ? ` · ${feature}` : '') + (hit.approx ? ' (bounds)' : ''), contact: CONTACT_LABELS[ci.contact === 'auto' ? (hit.orient === 'up' ? 'bottom' : hit.orient === 'side' ? 'back' : 'top') : ci.contact].split(' (')[0], valid });
+    L.applied = valid;
+    if (!valid) return; // too far from where the gizmo puts it: leave the free move, show red
+    // primary: frame rotation from the solver, tilt kept
+    const Rw = qMul(place.rotation, L.frame.tilt);
+    L.root.setPosition(place.position[0], place.position[1], place.position[2]);
+    L.root.setRotation(new Quat(Rw[0], Rw[1], Rw[2], Rw[3]));
+    // the rest of the selection moves rigidly with it
+    const D = qMul(place.rotation, qConj(L.frame.F0));
+    for (const other of L.others) {
+      const off = qRotate(D, v3sub(other.pos, L.frame.pos));
+      const p = v3add(place.position, off);
+      const r = qMul(D, other.rot);
+      other.root.setPosition(p[0], p[1], p[2]);
+      other.root.setRotation(new Quat(r[0], r[1], r[2], r[3]));
+    }
+    const g = this.activeGizmo as unknown as { _updatePosition?: () => void; _updateRotation?: () => void } | null;
+    g?._updatePosition?.();
+    g?._updateRotation?.();
+  }
+
+  private endLiveSnap() {
+    const L = this.live;
+    this.live = null;
+    this.raycaster.release();
+    if (L && this.snapPreview?.valid && L.applied) this.snapMarks.push({ ...this.snapPreview, until: performance.now() + 1200 });
+    this.snapPreview = null;
+    this.setSnapHint(null);
+  }
+
+  private setSnapHint(h: EditorState['snapHint']) {
+    const cur = useEditor.getState().snapHint;
+    if (cur === h || (cur && h && cur.kind === h.kind && cur.contact === h.contact && cur.valid === h.valid)) return;
+    useEditor.setState({ snapHint: h });
+  }
+
+  private boxCorners(b: Bounds, pos: V3, R: Q): V3[] {
+    const out: V3[] = [];
+    for (let k = 0; k < 8; k++) out.push(v3add(pos, qRotate(R, [k & 1 ? b.max[0] : b.min[0], k & 2 ? b.max[1] : b.min[1], k & 4 ? b.max[2] : b.min[2]])));
+    return out;
+  }
+
+  /**
+   * Snaps objects from the menu / shortcuts by their real shape, against real triangles.
+   * floor (location floor / terrain), surface (the top of whatever is below: floor, table,
+   * shelf…), object (the top of another object), ceiling (hung by its top / mount), wall (back
+   * against the nearest wall within the snap distance, turned to face out), grid (pivot X/Z).
+   * Contact point and alignment follow the object's snap settings (Inspector → Snap).
    */
   snapObjects(ids: string[], mode: SnapMode | 'grid'): number {
     const s = useEditor.getState();
+    const st = s.snap;
     const scene = s.scene();
     const entries: Array<[string, Transform]> = [];
     const exclude = new Set(ids);
     let failed = 0;
-    for (const id of ids) {
-      const o = scene.objects[id];
-      const v = this.views.get(id);
-      if (!o || !v || o.locked) continue;
-      // a child of another snapped object moves with its parent
-      if (o.parentId && exclude.has(o.parentId)) continue;
-      const t = o.transform;
-      if (mode === 'grid') {
-        const g = s.snap.gridSize;
-        entries.push([id, { ...t, position: [round(Math.round(t.position[0] / g) * g), t.position[1], round(Math.round(t.position[2] / g) * g)] }]);
-        continue;
+    this.raycaster.prepare(ids);
+    try {
+      for (const id of ids) {
+        const o = scene.objects[id];
+        const v = this.views.get(id);
+        if (!o || !v || o.locked) continue;
+        // a child of another snapped object moves with its parent
+        if (o.parentId && exclude.has(o.parentId)) continue;
+        const t = o.transform;
+        if (mode === 'grid') {
+          const g = st.gridSize;
+          entries.push([id, { ...t, position: [round(Math.round(t.position[0] / g) * g), t.position[1], round(Math.round(t.position[2] / g) * g)] }]);
+          continue;
+        }
+        const f = this.snapFrame(v.root);
+        const bounds = this.frameBounds(v.root, f.pos, f.F0);
+        if (!bounds) continue;
+        const target = this.menuTarget(mode, f.pos, f.F0, bounds, Math.max(8, st.distance));
+        if (!target) {
+          failed++;
+          continue;
+        }
+        const ci = this.contactInput(o, bounds, target.orient);
+        const place = solvePlacement({ ...ci, point: target.point, normal: target.normal, rotation: f.F0, align: this.snapAlign(), offset: st.offset });
+        const lift = mode === 'ceiling' || mode === 'wall' ? 0 : this.footprintLift(place, bounds, 'up');
+        if (lift) {
+          place.position[1] += lift;
+          place.contactWorld[1] += lift;
+        }
+        const fit = mode === 'ceiling' || mode === 'wall' ? 0 : this.headroomFit(o, place, bounds, 'up');
+        if (fit) place.position[1] -= fit;
+        const Rw = qMul(place.rotation, f.tilt);
+        // into the parent's space
+        const parent = o.parentId ? this.views.get(o.parentId)?.root : null;
+        const world = new Vec3(...place.position);
+        const local = world.clone();
+        const q = new Quat(Rw[0], Rw[1], Rw[2], Rw[3]);
+        if (parent) {
+          parent.getWorldTransform().clone().invert().transformPoint(world, local);
+          q.copy(parent.getRotation().clone().invert().mul(q));
+        }
+        const e = q.getEulerAngles();
+        entries.push([id, { position: [round(local.x), round(local.y, 4), round(local.z)], rotation: [round(e.x, 2), round(e.y, 2), round(e.z, 2)], scale: t.scale }]);
+        this.snapMarks.push({ corners: this.boxCorners(bounds, place.position, place.rotation), contact: place.contactWorld, normal: target.normal, from: f.pos, valid: true, until: performance.now() + 1600 });
       }
-      const b = entityBounds(v.root, new BoundingBox());
-      if (!b) continue;
-      const ref = o.snap?.ref ?? 'bounds';
-      const pos = v.root.getPosition().clone();
-      let min = b.getMin().clone();
-      let max = b.getMax().clone();
-      if (ref !== 'bounds' && mode !== 'wall') {
-        // the pivot (plus a custom offset) is the contact point
-        const off = ref === 'custom' ? o.snap?.offset ?? 0 : 0;
-        const py = mode === 'ceiling' ? pos.y + off : pos.y - off;
-        min = new Vec3(pos.x - 0.01, mode === 'ceiling' ? py - 1 : py, pos.z - 0.01);
-        max = new Vec3(pos.x + 0.01, mode === 'ceiling' ? py : py + 1, pos.z + 0.01);
-      }
-      const q = this.snapQuery(exclude, mode !== 'object');
-      const r = solveSnap(q, mode, [min.x, min.y, min.z], [max.x, max.y, max.z]);
-      if (!r) {
-        failed++;
-        continue;
-      }
-      const world = new Vec3(pos.x + r.dx, pos.y + r.dy, pos.z + r.dz);
-      let rot: [number, number, number] = [...t.rotation];
-      if (r.yaw !== null) {
-        // face away from the wall: lights and cameras look along −Z, everything else faces +Z
-        const facesMinusZ = o.kind === 'light' || o.kind === 'camera';
-        rot = [0, round(facesMinusZ ? r.yaw + 180 : r.yaw, 2), 0];
-        if (o.kind === 'light' || o.kind === 'camera') rot[0] = t.rotation[0];
-      }
-      // into the parent's space
-      const parent = o.parentId ? this.views.get(o.parentId)?.root : null;
-      const local = world.clone();
-      if (parent) parent.getWorldTransform().clone().invert().transformPoint(world, local);
-      entries.push([id, { position: [round(local.x), round(local.y, 4), round(local.z)], rotation: rot, scale: t.scale }]);
-      this.snapMarks.push({
-        min: new Vec3(min.x + r.dx, min.y + r.dy, min.z + r.dz),
-        max: new Vec3(max.x + r.dx, max.y + r.dy, max.z + r.dz),
-        contact: new Vec3(...r.contact),
-        normal: new Vec3(...r.normal),
-        from: pos,
-        until: performance.now() + 1600
-      });
+    } finally {
+      this.raycaster.release();
     }
     if (entries.length) {
       s.setTransforms(entries);
@@ -2791,8 +3115,52 @@ export class Engine {
       for (const [id, tr] of entries)
         if (sc.timeline.tracks.some((k) => k.targetId === id && k.property === 'transform')) useEditor.getState().setKey(id, 'transform', Math.round(useEditor.getState().playback.frame), [...tr.position, ...tr.rotation, ...tr.scale]);
     }
-    if (failed) s.toast(mode === 'ceiling' ? 'No ceiling above the selection.' : mode === 'wall' ? 'No wall within 8 m of the selection.' : mode === 'object' ? 'No object below the selection.' : 'Nothing to snap to below the selection.', 'warning');
+    if (failed)
+      s.toast(
+        mode === 'ceiling' ? 'No ceiling above the selection.' : mode === 'wall' ? `No wall within ${Math.max(8, st.distance)} m of the selection.` : mode === 'object' ? 'No object below the selection.' : 'Nothing to snap to below the selection.',
+        'warning'
+      );
     return entries.length;
+  }
+
+  /** The surface point a menu snap puts an object on (rays from its own footprint / centre). */
+  private menuTarget(mode: SnapMode, pos: V3, F0: Q, b: Bounds, reach: number): { point: V3; normal: V3; orient: Orientation } | null {
+    const world = (l: V3) => v3add(pos, qRotate(F0, l));
+    const cy = (b.min[1] + b.max[1]) / 2;
+    const centre = world([(b.min[0] + b.max[0]) / 2, cy, (b.min[2] + b.max[2]) / 2]);
+    if (mode === 'wall') {
+      let best: SceneHit | null = null;
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const h = this.raycaster.cast(centre, [Math.sin(a), 0, Math.cos(a)], Math.max(0.5, reach), { accept: (x) => x.orient === 'side' && x.source.custom !== 'none' && (x.kind === 'wall' || x.source.type !== 'object') });
+        if (h && (!best || h.t < best.t)) best = h;
+      }
+      if (!best) return null;
+      const nl = Math.hypot(best.normal[0], best.normal[2]) || 1;
+      const n: V3 = [best.normal[0] / nl, 0, best.normal[2] / nl];
+      // the object keeps its place along the wall: the centre projected onto the wall plane
+      const dist = (centre[0] - best.point[0]) * n[0] + (centre[2] - best.point[2]) * n[2];
+      return { point: [centre[0] - n[0] * dist, centre[1], centre[2] - n[2] * dist], normal: n, orient: 'side' };
+    }
+    const up = mode === 'ceiling';
+    const accept = (h: SceneHit) => {
+      if (h.source.custom === 'none' || h.orient !== (up ? 'down' : 'up')) return false;
+      if (mode === 'floor') return h.source.type !== 'object' || h.kind === 'floor';
+      if (mode === 'object') return h.source.type === 'object';
+      return true;
+    };
+    let found: { y: number; n: V3 } | null = null;
+    for (const sx of [0.08, 0.5, 0.92])
+      for (const sz of [0.08, 0.5, 0.92]) {
+        const p = world([b.min[0] + (b.max[0] - b.min[0]) * sx, cy, b.min[2] + (b.max[2] - b.min[2]) * sz]);
+        const h = this.raycaster.cast(p, [0, up ? 1 : -1, 0], up ? 60 : 300, { accept, location: mode !== 'object' });
+        if (!h) continue;
+        const y = h.point[1];
+        if (!found || (up ? y < found.y : y > found.y)) found = { y, n: h.normal };
+      }
+    if (!found) return null;
+    const c = world([(b.min[0] + b.max[0]) / 2, up ? b.max[1] : b.min[1], (b.min[2] + b.max[2]) / 2]);
+    return { point: [c[0], found.y, c[2]], normal: this.snapAlign() === 'normal' ? found.n : [0, up ? -1 : 1, 0], orient: up ? 'down' : 'up' };
   }
 
   // ─────────────────────────── character drive ───────────────────────────

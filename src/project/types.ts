@@ -271,6 +271,23 @@ export interface SplatData {
   quality: 'low' | 'medium' | 'high';
 }
 
+export type SnapContactKind = 'auto' | 'bottom' | 'back' | 'top' | 'mount' | 'pivot' | 'custom';
+export type SnapSurfaceKind = 'floor' | 'wall' | 'ceiling' | 'table' | 'desk' | 'shelf' | 'cabinet' | 'furniture' | 'prop' | 'object' | 'terrain' | 'custom';
+
+export interface ObjectSnap {
+  /** legacy (≤ v0.9): bounds = auto contact, pivot, custom = pivot with a vertical offset */
+  ref?: 'bounds' | 'pivot' | 'custom';
+  offset?: number;
+  /** which part of the object touches the surface */
+  contact?: SnapContactKind;
+  /** custom snap point, metres, in the object's frame (heading only, before tilt) */
+  point?: [number, number, number];
+  /** outward direction of the custom point's face (e.g. [0,-1,0] = it rests on it) */
+  axis?: [number, number, number];
+  /** what kind of surface this object offers to others ('none' = never a snap target) */
+  surface?: SnapSurfaceKind | 'auto' | 'none';
+}
+
 export interface SceneObjectBase {
   id: string;
   name: string;
@@ -279,8 +296,8 @@ export interface SceneObjectBase {
   visible: boolean;
   locked: boolean;
   tags: string[];
-  /** Snap reference: the object's real shape (bounds, default), its pivot, or the pivot with an offset (m). */
-  snap?: { ref: 'bounds' | 'pivot' | 'custom'; offset?: number };
+  /** How this object snaps (Inspector → Snap). */
+  snap?: ObjectSnap;
 }
 
 export type SceneObject =

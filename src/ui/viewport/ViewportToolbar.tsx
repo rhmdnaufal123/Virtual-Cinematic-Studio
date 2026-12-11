@@ -1,4 +1,5 @@
-import { useEditor, SPEED_VALUES, type SpeedPreset, type ViewMode } from '@/app/store';
+import { useEditor, SPEED_VALUES, type SnapModeId, type SpeedPreset, type ViewMode } from '@/app/store';
+import { ALIGN_MODES, FEATURE_MODES, SNAP_MODE_LABELS, TARGET_MODES, normaliseModes } from '@/engine/SurfaceSnap';
 import { addCamera, captureShot, focusSelection, snapSelection, toggleFocusView, type SnapAction } from '@/app/actions';
 import { Menu } from '../components/Menu';
 import { Icon } from '../components/Icon';
@@ -82,10 +83,10 @@ export function SnapButtons() {
   const has = useEditor((s) => s.selection.length > 0);
   const items: Array<[SnapAction, string, string]> = [
     ['floor', 'Floor', 'Rest the bottom of the object (feet, stand base, legs) on the floor or terrain — J'],
-    ['surface', 'Surface', 'Rest it on whatever is directly below: a table, a stage or the floor — Shift+J'],
+    ['surface', 'Surface', 'Rest it on whatever is directly below: a table, a shelf, a stage or the floor — Shift+J'],
     ['object', 'Object', 'Rest it on top of the object below (not the floor)'],
-    ['wall', 'Wall', 'Push it against the nearest wall and turn it to face away from the wall'],
-    ['ceiling', 'Ceiling', 'Raise it until its top touches the ceiling'],
+    ['wall', 'Wall', 'Back against the nearest wall (within 8 m, or the snap distance if larger), facing out of it'],
+    ['ceiling', 'Ceiling', 'Hang it from the ceiling above by its top / mounting point'],
     ['grid', 'Grid', 'Round the X / Z position to the move step']
   ];
   return (
@@ -102,26 +103,86 @@ export function SnapButtons() {
   );
 }
 
+const SNAP_MODE_HELP: Record<SnapModeId, string> = {
+  auto: 'Auto: reads the surface (floor, wall, ceiling, table, shelf…) and turns the object to suit it: upright on floors and tables, back against walls, hung from ceilings',
+  surface: 'Surface: lies flat on any face, following its normal (slopes, angled faces)',
+  floor: 'Only floors and terrain (passes through tables and props)',
+  wall: 'Only walls',
+  ceiling: 'Only ceilings',
+  object: 'Only other objects (tables, shelves, props…)',
+  vertex: 'Pull the contact to the nearest corner of the face under the pointer',
+  edge: 'Pull the contact to the nearest edge of the face under the pointer',
+  center: 'Pull the contact to the centre of the part under the pointer',
+  grid: 'Round the contact to the move step on the surface'
+};
+
+function ModeChip({ m, on, toggle }: { m: SnapModeId; on: boolean; toggle: (m: SnapModeId) => void }) {
+  return (
+    <button type="button" title={SNAP_MODE_HELP[m]} aria-pressed={on} data-testid={`snap-mode-${m}`} onClick={() => toggle(m)} className={cx('chip rounded px-1.5 py-1 text-[11px]', on ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
+      {SNAP_MODE_LABELS[m]}
+    </button>
+  );
+}
+
 function SnapPopover() {
   const snap = useEditor((s) => s.snap);
   const setSnap = useEditor((s) => s.setSnap);
+  const toggle = (m: SnapModeId) => {
+    const has = snap.modes.includes(m);
+    const next = ALIGN_MODES.includes(m) ? [...snap.modes.filter((x) => !ALIGN_MODES.includes(x)), m] : has ? snap.modes.filter((x) => x !== m) : [...snap.modes, m];
+    setSnap({ modes: normaliseModes(next as never, m) as SnapModeId[] });
+  };
+  const row = 'grid grid-cols-[104px_1fr] items-center gap-2';
   return (
     <Popover icon="magnet" title="Snapping" active={snap.grid || snap.surface}>
       <div className="font-semibold text-ink-200">Snapping</div>
-      <Toggle label="Grid / increment snap (hold Ctrl while dragging)" checked={snap.grid} onChange={(v) => setSnap({ grid: v })} />
-      <label className="grid grid-cols-[90px_1fr] items-center gap-2">
-        <span className="text-ink-300">Move step</span>
+      <Toggle label="Surface snap while moving (places the object on what the pointer / finger is over)" checked={snap.surface} onChange={(v) => setSnap({ surface: v })} />
+      <div className="text-ink-300">Mode</div>
+      <div className="grid grid-cols-2 gap-1">
+        {ALIGN_MODES.map((m) => (
+          <ModeChip key={m} m={m as SnapModeId} on={snap.modes.includes(m as SnapModeId)} toggle={toggle} />
+        ))}
+      </div>
+      <div className="text-ink-300">Only snap to <span className="text-ink-500">(none = any surface)</span></div>
+      <div className="grid grid-cols-4 gap-1">
+        {TARGET_MODES.map((m) => (
+          <ModeChip key={m} m={m as SnapModeId} on={snap.modes.includes(m as SnapModeId)} toggle={toggle} />
+        ))}
+      </div>
+      <div className="text-ink-300">Point</div>
+      <div className="grid grid-cols-4 gap-1">
+        {FEATURE_MODES.map((m) => (
+          <ModeChip key={m} m={m as SnapModeId} on={snap.modes.includes(m as SnapModeId)} toggle={toggle} />
+        ))}
+      </div>
+      <label className={row} title="Furthest the snapped spot may be from where the gizmo would put the object; further = shown red and not applied. Snap → Wall searches at least 8 m">
+        <span className="text-ink-300">Snap distance</span>
+        <NumberField value={snap.distance} min={0.1} step={0.5} unit="m" onChange={(v) => setSnap({ distance: Math.max(0.1, v) })} />
+      </label>
+      <label className={row} title="Gap kept between the contact point and the surface (negative sinks it in)">
+        <span className="text-ink-300">Position offset</span>
+        <NumberField value={snap.offset} step={0.005} unit="m" onChange={(v) => setSnap({ offset: v })} />
+      </label>
+      <label className={row} title="Low = sticky: holds a surface a little past its edge (no flicker between a table edge and the floor). High = switches surfaces at once; also widens vertex / edge pull">
+        <span className="text-ink-300">Sensitivity</span>
+        <Slider value={snap.sensitivity} min={0} max={1} step={0.05} onChange={(v) => setSnap({ sensitivity: v })} />
+      </label>
+      <Toggle label="Rotation alignment (face out of walls, hang from ceilings)" checked={snap.alignRotation} onChange={(v) => setSnap({ alignRotation: v })} />
+      <Toggle label="Surface normal alignment (tilt with slopes and angled faces)" checked={snap.alignNormal} onChange={(v) => setSnap({ alignNormal: v })} />
+      <div className="mt-1 border-t border-ink-800 pt-1 font-semibold text-ink-200">Increments</div>
+      <Toggle label="Grid / increment snap for the gizmo (hold Ctrl while dragging)" checked={snap.grid} onChange={(v) => setSnap({ grid: v })} />
+      <label className={row}>
+        <span className="text-ink-300">Position step</span>
         <NumberField value={snap.gridSize} min={0.01} step={0.05} unit="m" onChange={(v) => setSnap({ gridSize: Math.max(0.01, v) })} />
       </label>
-      <label className="grid grid-cols-[90px_1fr] items-center gap-2">
-        <span className="text-ink-300">Rotate step</span>
+      <label className={row}>
+        <span className="text-ink-300">Rotation step</span>
         <NumberField value={snap.angle} min={1} step={1} unit="°" onChange={(v) => setSnap({ angle: Math.max(1, v) })} />
       </label>
-      <label className="grid grid-cols-[90px_1fr] items-center gap-2">
+      <label className={row}>
         <span className="text-ink-300">Scale step</span>
         <NumberField value={snap.scale} min={0.01} step={0.05} onChange={(v) => setSnap({ scale: Math.max(0.01, v) })} />
       </label>
-      <Toggle label="Auto-snap to surface after moving (rests the object's real shape on what is below)" checked={snap.surface} onChange={(v) => setSnap({ surface: v })} />
       <SnapButtons />
     </Popover>
   );

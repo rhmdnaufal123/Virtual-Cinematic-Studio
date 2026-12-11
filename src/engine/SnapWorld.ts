@@ -11,6 +11,8 @@ export interface Hit {
   nx: number;
   ny: number;
   nz: number;
+  /** triangle index (TriGrid hits) */
+  tri?: number;
 }
 
 export interface SnapBox {
@@ -65,7 +67,7 @@ export class TriGrid {
             if (seen.has(i)) continue;
             seen.add(i);
             const h = rayTri(this.tris, i * 9, ox, oy, oz, dx, dy, dz);
-            if (h && h.t <= maxT && (!best || h.t < best.t)) best = h;
+            if (h && h.t <= maxT && (!best || h.t < best.t)) best = { ...h, tri: i };
           }
         }
       if (best && best.t < (maxT * s) / steps - CELL) break;

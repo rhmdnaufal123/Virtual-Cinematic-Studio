@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import type { Draft } from 'immer';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
-import type { CameraData, CharacterData, LightData, ObjectOfKind, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, TrackProperty, Transform, Vec3T } from '@/project/types';
+import type { CameraData, CharacterData, LightData, ObjectOfKind, ObjectSnap, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, SnapContactKind, SnapSurfaceKind, TrackProperty, Transform, Vec3T } from '@/project/types';
+import { CONTACT_LABELS, SURFACE_LABELS } from '@/engine/SurfaceSnap';
 import { DEFAULT_BODY } from '@/engine/Physics';
 import { SnapButtons } from '../viewport/ViewportToolbar';
 import { AimSection } from './AimSection';
@@ -80,26 +81,84 @@ function CommonSection({ obj }: { obj: SceneObject }) {
         <Toggle label="Visible" checked={obj.visible} onChange={(v) => S().updateObject(obj.id, (o) => void (o.visible = v))} />
         <Toggle label="Locked" checked={obj.locked} onChange={(v) => S().updateObject(obj.id, (o) => void (o.locked = v))} />
       </div>
-      <Row label="Snap by" hint="What touches the surface when snapping: the object's real shape (default: feet, stand base, legs), its pivot, or the pivot raised by an offset">
-        <div className="flex gap-1">
-          <Select
-            value={obj.snap?.ref ?? 'bounds'}
-            onChange={(v) => S().updateObject(obj.id, (o) => void (o.snap = v === 'bounds' ? undefined : { ref: v, offset: o.snap?.offset ?? 0 }))}
-            options={[
-              { value: 'bounds', label: 'Shape (bounds)' },
-              { value: 'pivot', label: 'Pivot' },
-              { value: 'custom', label: 'Custom pivot offset' }
-            ]}
-          />
-          {obj.snap?.ref === 'custom' && <NumberField value={obj.snap.offset ?? 0} step={0.01} unit="m" onChange={(v) => S().updateObject(obj.id, (o) => void (o.snap = { ref: 'custom', offset: v }), `snapoff-${obj.id}`)} />}
-        </div>
-      </Row>
+      <SnapSettingsRows obj={obj} />
       <SnapButtons />
       {k.tracked && <div className="text-[10px] text-accent">Transform is animated — your edits hold at this frame until the playhead moves; key them with the key button (or turn on Auto key in Camera Controls → keyframes).</div>}
     </Section>
   );
 }
 
+
+// ─────────────────────────── snap (per object) ───────────────────────────
+const AXES: Array<{ value: string; label: string; v: [number, number, number] }> = [
+  { value: '-y', label: 'Rests on it (−Y)', v: [0, -1, 0] },
+  { value: '+y', label: 'Hangs from it (+Y)', v: [0, 1, 0] },
+  { value: '-z', label: 'Back (−Z)', v: [0, 0, -1] },
+  { value: '+z', label: 'Front (+Z)', v: [0, 0, 1] },
+  { value: '-x', label: 'Left (−X)', v: [-1, 0, 0] },
+  { value: '+x', label: 'Right (+X)', v: [1, 0, 0] }
+];
+
+function SnapSettingsRows({ obj }: { obj: SceneObject }) {
+  const sn = obj.snap;
+  const contact: SnapContactKind = sn?.contact ?? (sn?.ref === 'pivot' ? 'pivot' : sn?.ref === 'custom' ? 'custom' : 'auto');
+  const point = sn?.point ?? (sn?.ref === 'custom' ? [0, -(sn.offset ?? 0), 0] : [0, 0, 0]);
+  const axis = sn?.axis ?? [0, -1, 0];
+  const axisKey = AXES.find((a) => a.v.every((x, i) => x === axis[i]))?.value ?? '-y';
+  const set = (patch: Partial<ObjectSnap>, key?: string) =>
+    S().updateObject(
+      obj.id,
+      (o) => {
+        const next: ObjectSnap = { ...(o.snap ?? {}), ...patch };
+        delete next.ref;
+        delete next.offset;
+        o.snap = next;
+      },
+      key
+    );
+  return (
+    <>
+      <Row label="Snap contact" hint="What touches the surface: Auto picks by surface (feet / stand base / tripod legs on floors and tables, back on walls, top or bracket on ceilings)">
+        <Select
+          value={contact}
+          onChange={(v) => set({ contact: v as SnapContactKind, ...(v === 'custom' && !sn?.point ? { point: point as [number, number, number], axis: axis as [number, number, number] } : {}) })}
+          options={(Object.keys(CONTACT_LABELS) as SnapContactKind[]).map((k) => ({ value: k, label: CONTACT_LABELS[k] }))}
+        />
+      </Row>
+      {contact === 'custom' && (
+        <>
+          <Row label="Snap point" hint="Custom snap point / pivot in metres, in the object's own frame (X right, Y up, Z forward), relative to its pivot">
+            <div className="grid grid-cols-3 gap-1">
+              {[0, 1, 2].map((i) => (
+                <NumberField
+                  key={i}
+                  value={point[i]}
+                  step={0.01}
+                  unit="m"
+                  onChange={(v) => {
+                    const p = [...point] as [number, number, number];
+                    p[i] = v;
+                    set({ point: p, axis: axis as [number, number, number] }, `snappt-${obj.id}-${i}`);
+                  }}
+                />
+              ))}
+            </div>
+          </Row>
+          <Row label="Point faces" hint="Which way the snap point's face points: it is turned into the surface">
+            <Select value={axisKey} onChange={(v) => set({ point: point as [number, number, number], axis: AXES.find((a) => a.value === v)!.v })} options={AXES.map(({ value, label }) => ({ value, label }))} />
+          </Row>
+        </>
+      )}
+      <Row label="As a surface" hint="What other objects see when they snap onto this one (Auto reads it from the name / category); None = never a snap target">
+        <Select
+          value={sn?.surface ?? 'auto'}
+          onChange={(v) => set({ surface: v as ObjectSnap['surface'] })}
+          options={[{ value: 'auto', label: 'Auto' }, { value: 'none', label: 'None (not a snap target)' }, ...(Object.keys(SURFACE_LABELS) as SnapSurfaceKind[]).map((k) => ({ value: k, label: SURFACE_LABELS[k] }))]}
+        />
+      </Row>
+    </>
+  );
+}
 
 // ─────────────────────────── camera ───────────────────────────
 function Readout({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
