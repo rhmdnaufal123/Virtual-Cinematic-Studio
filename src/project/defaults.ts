@@ -17,7 +17,7 @@ import type {
   Transform,
   Vec3T
 } from './types';
-import { DEFAULT_GI } from './types';
+import { DEFAULT_BOKEH, DEFAULT_GI } from './types';
 
 let counter = 0;
 export function createId(prefix = 'obj'): string {
@@ -63,7 +63,7 @@ export function defaultCameraData(bodyId = 'arri-alexa-mini-lf', lensId = 'zeiss
     rig: 'tripod',
     showBody: true,
     accessories: { matteBox: true, followFocus: true, rails: true, topHandle: true, monitor: true, battery: true },
-    optics: { dof: true, bokehQuality: 'high', breathing: 0.25, distortion: 0, vignetting: 0.2, chromaticAberration: 0, lensFlare: false, anamorphicStreaks: 0 },
+    optics: { dof: true, bokehQuality: 'high', dofQuality: 'auto', bokeh: { ...DEFAULT_BOKEH }, breathing: 0.25, distortion: 0, vignetting: 0.2, chromaticAberration: 0, lensFlare: false, anamorphicStreaks: 0 },
     post: { ...DEFAULT_POST },
     targetId: null,
     shake: 0,

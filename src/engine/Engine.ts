@@ -303,6 +303,9 @@ export class Engine {
   private pullAnim: { id: string; from: number; to: number; dur: number; interp: Interpolation; t: number } | null = null;
   private statsTimer = 0;
   private lastGate = '';
+  /** Shot identity for TAA history resets: camera, view mode, FOV and render size. */
+  private historyKey = '';
+  private historyPos = new Vec3();
   /** Gate of the active camera inside the canvas (fractions), for touch focus. */
   private gateRect: GateRect | null = null;
   private overrides = new Map<string, Map<TrackProperty, number[]>>();
@@ -1517,7 +1520,7 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
+      this.view.apply(q, camData, optics, { dof: true, post: true, gateH: gate.h, final: this.capturing, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;
@@ -1537,6 +1540,19 @@ export class Engine {
     cam.nearClip = this.nav.ortho ? -500 : 0.05;
     this.grid.enabled = s.overlays.grid && !camMode && !this.capturingHideHelpers;
     this.gateRect = gate;
+    // temporal AA history belongs to one shot: discard it on a cut, a jump of the camera or the FOV,
+    // or a new render size (focus changes need nothing: DOF is applied after the TAA resolve)
+    {
+      const fovKey = Math.round(cam.fov * 4);
+      const hk = `${camMode ? (activeCam?.obj.id ?? 'none') : 'editor'}|${this.nav.ortho ? 'o' : 'p'}|${fovKey}|${this.app.graphicsDevice.width}x${this.app.graphicsDevice.height}|${q.renderScale}`;
+      const pos = ve.getPosition();
+      const jumped = this.historyPos.distance(pos) > 1.5;
+      if (hk !== this.historyKey || jumped) {
+        if (this.historyKey) this.view.resetHistory();
+        this.historyKey = hk;
+      }
+      this.historyPos.copy(pos);
+    }
     const gateKey = gate ? `${gate.x.toFixed(4)},${gate.y.toFixed(4)},${gate.w.toFixed(4)},${gate.h.toFixed(4)}` : 'none';
     if (gateKey !== this.lastGate) {
       this.lastGate = gateKey;

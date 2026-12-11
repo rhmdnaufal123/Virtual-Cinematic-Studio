@@ -40,7 +40,7 @@ describe('adaptive quality ladder', () => {
     expect(drsMode(fixed)).toBe('80');
     expect(effectiveQuality(fixed, 3).renderScale).toBeCloseTo(0.8);
     expect(effectiveQuality(fixed, 3).bloom).toBe(false);
-    expect(ladderNotes(fixed, 2)).toEqual(['Ambient occlusion off']);
+    expect(ladderNotes(fixed, 2)).toEqual(['Ambient occlusion off · depth of field at Performance quality']);
     expect(drsMode({ ...base, ...withDrsMode(base, 'auto') } as QualitySettings)).toBe('auto');
     expect(
       drsMode({

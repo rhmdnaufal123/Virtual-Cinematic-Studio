@@ -23,6 +23,8 @@ import {
 import type { CameraData, PostFxSettings } from '@/project/types';
 import { ExposureEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
 import { DEFAULT_POST } from '@/rendering/Looks';
+import { CinematicDofEffect, resolveDofQuality, type DofQuality } from '@/rendering/CinematicDof';
+import { DEFAULT_BOKEH } from '@/project/types';
 import type { ResolvedOptics } from '@/camera/CameraOptics';
 import { hexColor } from './Kit';
 
@@ -62,23 +64,25 @@ export interface QualitySettings {
   shadowCascades?: number;
   /** Render on demand: an idle view (nothing moving, no input) draws a keep-alive frame only. Absent = on. */
   onDemand?: boolean;
+  /** Depth-of-field quality (kernel size and maximum blur); absent = balanced. A camera can override it. */
+  dofQuality?: DofQuality;
 }
 
 export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'tablet-high' | 'tablet-balanced' | 'tablet-performance' | 'mobile' | 'custom';
 
 export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, Omit<QualitySettings, 'preset'>> = {
   // render scale above 1 supersamples: the canvas is rendered larger than the screen and scaled down
-  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16, ledLights: 48 },
-  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16, ledLights: 48 },
-  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8, ledLights: 32 },
-  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4, ledLights: 24 },
-  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2, ledLights: 12 },
+  cinematic: { renderScale: 1.25, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 24, fpsLimit: 0, anisotropy: 16, ledLights: 48 , dofQuality: 'ultra' },
+  ultra: { renderScale: 1, msaa: 1, taa: true, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 4096, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 2, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 16, ledLights: 48 , dofQuality: 'ultra' },
+  high: { renderScale: 1, msaa: 4, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'volumetric', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: false, targetFps: 30, fpsLimit: 0, anisotropy: 8, ledLights: 32 , dofQuality: 'cinematic' },
+  medium: { renderScale: 1, msaa: 2, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 4, ledLights: 24 , dofQuality: 'balanced' },
+  low: { renderScale: 0.75, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 0, anisotropy: 2, ledLights: 12 , dofQuality: 'performance' },
   // tablets (iPad 11" class, Retina 2× screens): pixel ratio capped, adaptive resolution and
   // adaptive shadows on, 60 fps cap for battery and heat; Performance holds 30 fps on older chips
-  'tablet-high': { renderScale: 1, msaa: 2, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: true, targetFps: 40, fpsLimit: 60, anisotropy: 8, ledLights: 24 },
-  'tablet-balanced': { renderScale: 0.85, msaa: 1, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 60, anisotropy: 4, ledLights: 16 },
-  'tablet-performance': { renderScale: 0.7, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 2, ledLights: 8 },
-  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1, ledLights: 8 }
+  'tablet-high': { renderScale: 1, msaa: 2, taa: false, ssao: true, bloom: true, dof: true, shadows: true, shadowResolution: 2048, clouds: 'flat', skyLighting: true, lensFlares: true, grain: true, maxPixelRatio: 1.5, adaptive: true, targetFps: 40, fpsLimit: 60, anisotropy: 8, ledLights: 24 , dofQuality: 'balanced' },
+  'tablet-balanced': { renderScale: 0.85, msaa: 1, taa: false, ssao: false, bloom: true, dof: true, shadows: true, shadowResolution: 1024, clouds: 'flat', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1.25, adaptive: true, targetFps: 30, fpsLimit: 60, anisotropy: 4, ledLights: 16 , dofQuality: 'performance' },
+  'tablet-performance': { renderScale: 0.7, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: true, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 2, ledLights: 8 , dofQuality: 'performance' },
+  mobile: { renderScale: 0.6, msaa: 1, taa: false, ssao: false, bloom: false, dof: false, shadows: true, shadowResolution: 1024, clouds: 'none', skyLighting: false, lensFlares: false, grain: false, maxPixelRatio: 1, adaptive: true, targetFps: 30, fpsLimit: 30, anisotropy: 1, ledLights: 8 , dofQuality: 'performance' }
 };
 
 const TONEMAPS: Record<PostFxSettings['toneMapping'], number> = {
@@ -91,6 +95,10 @@ const TONEMAPS: Record<PostFxSettings['toneMapping'], number> = {
 };
 
 const tmpColor = new Color();
+
+/** Previous view-projection that sends every pixel off screen: the TAA resolve then ignores history. */
+const OFFSCREEN_VIEWPROJ = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0, 1]);
+
 
 /**
  * A rendering camera with its CameraFrame post stack: exposure, auto exposure, DOF, bloom,
@@ -108,6 +116,8 @@ export class CineView {
   readonly flares: LensFlareEffect;
   readonly peaking: FocusPeakingEffect;
   readonly zebras: ZebraEffect;
+  /** Physically based depth of field with bokeh (replaces the engine DofEffect). */
+  readonly dof: CinematicDofEffect;
   private sunFlare: LensFlare | null = null;
   private anamorphicFlare: LensFlare | null = null;
 
@@ -138,8 +148,10 @@ export class CineView {
     this.flares = new LensFlareEffect(device);
     this.flares.shapes = flareShapes as never;
     this.flares.intensity = 0;
+    this.dof = new CinematicDofEffect(device, this.entity.camera!);
     this.frame.addEffect(this.exposure);
     this.frame.addEffect(this.autoExposure);
+    this.frame.addEffect(this.dof);
     this.frame.addEffect(this.distortion);
     this.frame.addEffect(this.flares);
     this.frame.addEffect(this.grain);
@@ -153,6 +165,31 @@ export class CineView {
 
   get camera() {
     return this.entity.camera!;
+  }
+
+  /** Frames whose TAA history was discarded (for tests and the Performance Monitor). */
+  historyResets = 0;
+
+  /**
+   * Discards the temporal AA history for the next frame (camera cut, jump of position or field of
+   * view, new resolution), so no ghost of the previous shot blends in. The engine TAA has no reset:
+   * its resolve takes only the current frame where the reprojected history falls off screen, so for
+   * one frame the previous view-projection is replaced with one that maps everything off screen.
+   * Depth of field is applied after the TAA resolve and never enters the history.
+   */
+  resetHistory() {
+    const taa = this.frame.taa as unknown as { enabled: boolean; _pass?: { before: () => void; viewProjPrevId: { setValue(v: Float32Array): void } } | null };
+    const pass = taa._pass;
+    if (!taa.enabled || !pass || (pass as { __vcsReset?: boolean }).__vcsReset) return;
+    const orig = pass.before;
+    (pass as { __vcsReset?: boolean }).__vcsReset = true;
+    pass.before = function (this: typeof pass) {
+      orig.call(this);
+      this.viewProjPrevId.setValue(OFFSCREEN_VIEWPROJ);
+      this.before = orig;
+      (this as { __vcsReset?: boolean }).__vcsReset = false;
+    };
+    this.historyResets++;
   }
 
   /** Sun flare follows the sun light; created lazily. */
@@ -208,7 +245,7 @@ export class CineView {
   }
 
   /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
-  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; autoExposure: boolean; manualExposure: number; compensation?: number; wbGains?: [number, number, number]; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; gateH?: number; final?: boolean; autoExposure: boolean; manualExposure: number; compensation?: number; wbGains?: [number, number, number]; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
     const f = this.frame;
     const post = data?.post ?? DEFAULT_POST;
     const optics = data?.optics;
@@ -250,18 +287,30 @@ export class CineView {
     this.grain.intensity = q.grain && usePost ? post.grain : 0;
     this.distortion.amount = optics && editor.dof ? optics.distortion : 0;
     this.distortion.aspect = opt?.gate.aspect ?? 16 / 9;
-    // depth of field
+    // depth of field: the engine DofEffect stays off (linear CoC ramp, sparse ring kernel, halos -
+    // see rendering/CinematicDof); the physical effect takes its place
     const dofOn = !!(q.dof && editor.dof && optics?.dof && opt);
-    f.dof.enabled = dofOn;
+    f.dof.enabled = false;
+    const d = this.dof;
     if (dofOn && opt) {
-      f.dof.focusDistance = opt.engineDof.focusDistance;
-      f.dof.focusRange = opt.engineDof.focusRange;
-      f.dof.blurRadius = opt.engineDof.blurRadiusPx;
-      f.dof.nearBlur = true;
-      f.dof.highQuality = optics!.bokehQuality === 'high';
-      f.dof.blurRings = optics!.bokehQuality === 'high' ? 4 : 3;
-      f.dof.blurRingPoints = optics!.bokehQuality === 'high' ? 6 : 4;
+      const b = optics!.bokeh ?? DEFAULT_BOKEH;
+      d.focusDistance = opt.physicalDof.focusM;
+      // the CoC is a fraction of the gate height; the gate covers gateH of the rendered height
+      d.cocInfinity = opt.physicalDof.cocInfinity * (editor.gateH ?? 1);
+      d.intensity = b.intensity;
+      d.quality = resolveDofQuality(q.dofQuality, optics!.dofQuality, optics!.bokehQuality, editor.final);
+      d.nearBlur = true;
+      d.bokeh = b.enabled;
+      d.shape = b.shape;
+      d.blades = b.blades;
+      d.rotation = b.rotation;
+      d.squeeze = opt.squeeze;
+      d.highlightThreshold = b.highlightThreshold;
+      d.highlightBoost = b.highlightBoost;
+      d.catEye = b.catEye;
     }
+    // below a quarter pixel of blur at infinity there is nothing to blur: no passes run
+    d.enabled = dofOn && d.cocInfinity * d.intensity * 1080 > 0.25;
     // exposure
     this.exposure.scale = editor.manualExposure;
     this.autoExposure.enabled = editor.autoExposure;
@@ -304,6 +353,7 @@ export class CineView {
 
   destroy() {
     this.frame.destroy();
+    this.dof.destroy();
     this.entity.destroy();
   }
 }

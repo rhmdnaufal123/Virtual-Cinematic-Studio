@@ -166,9 +166,37 @@ export interface LedFx {
   spread: number;
 }
 
+export type BokehShape = 'circular' | 'hexagonal' | 'octagonal' | 'oval' | 'anamorphic' | 'custom';
+export type DofQualityLevel = 'performance' | 'balanced' | 'cinematic' | 'ultra';
+
+/** Bokeh of the lens' depth of field (see rendering/CinematicDof). */
+export interface BokehSettings {
+  /** Off = smooth blur without hard-edged bokeh discs and highlight boost. */
+  enabled: boolean;
+  shape: BokehShape;
+  /** Aperture blades for the custom shape (3..16, 0 = round). */
+  blades: number;
+  /** Rotation of the aperture shape (degrees). */
+  rotation: number;
+  /** Multiplier on the physical blur (1 = what the lens gives). */
+  intensity: number;
+  /** Display-referred luminance above which highlights bloom into bright discs. */
+  highlightThreshold: number;
+  /** Extra weight of highlights in the blur (0 = none). */
+  highlightBoost: number;
+  /** Cat-eye (mechanical vignetting) towards the frame edge, 0..1. */
+  catEye: number;
+}
+
+export const DEFAULT_BOKEH: BokehSettings = { enabled: true, shape: 'circular', blades: 9, rotation: 0, intensity: 1, highlightThreshold: 1, highlightBoost: 0.6, catEye: 0.25 };
+
 export interface OpticalFx {
   dof: boolean;
+  /** Legacy: 'high' maps to a quality at least Cinematic when dofQuality is auto. */
   bokehQuality: 'low' | 'high';
+  /** Depth-of-field quality for this camera; 'auto' (absent) follows the graphics settings. */
+  dofQuality?: 'auto' | DofQualityLevel;
+  bokeh?: BokehSettings;
   breathing: number;
   distortion: number;
   vignetting: number;

@@ -25,7 +25,7 @@ const half = (n: number, min = 512) => Math.max(min, Math.round(n / 2));
 export const ADAPTIVE_LADDER: LadderStep[] = [
   { scale: 1, label: 'Full quality', apply: () => ({}) },
   { scale: 0.9, label: 'Resolution 90 %', apply: () => ({}) },
-  { scale: 0.8, label: 'Ambient occlusion off', apply: () => ({ ssao: false }) },
+  { scale: 0.8, label: 'Ambient occlusion off · depth of field at Performance quality', apply: () => ({ ssao: false, dofQuality: 'performance' }) },
   { scale: 0.75, label: 'Bloom, flares, grain off · LED lights halved · moving light shadows every 2nd frame', apply: (q) => ({ bloom: false, lensFlares: false, grain: false, ledLights: Math.max(4, Math.round((q.ledLights ?? 24) / 2)) }) },
   { scale: 0.7, label: 'Shadow maps halved · MSAA off · anisotropy 2×', apply: (q) => ({ shadowResolution: half(q.shadowResolution), msaa: 1, anisotropy: Math.min(2, q.anisotropy ?? 1) }) },
   { scale: 0.6, label: 'Depth of field preview off · flat clouds · 2 sun shadow cascades · moving light shadows every 3rd frame', apply: (q) => ({ dof: false, clouds: q.clouds === 'volumetric' ? 'flat' : q.clouds, shadowCascades: Math.min(2, q.shadowCascades ?? 3) }) },

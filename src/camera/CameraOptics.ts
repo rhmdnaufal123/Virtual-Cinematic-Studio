@@ -44,6 +44,12 @@ export interface ResolvedOptics {
   wbGains: [number, number, number];
   /** Depth of field parameters mapped to the engine DofEffect. */
   engineDof: { focusDistance: number; focusRange: number; blurRadiusPx: number; nearBlur: boolean };
+  /**
+   * Thin-lens blur of the physical DOF effect: focus distance (m) and the blur-disc radius of a
+   * point at infinity as a fraction of the gate height. A point at depth d has a CoC radius of
+   * cocInfinity · (1 − focusM / d): negative in front of the focus plane, positive behind it.
+   */
+  physicalDof: { focusM: number; cocInfinity: number };
   /** Lens supports the requested aperture / focal etc. */
   warnings: string[];
 }
@@ -75,6 +81,10 @@ export function resolveOptics(data: CameraData, imageWidthPx = 1920): ResolvedOp
   const focusDistance = dof.nearM + focusRange / 2;
   const discInfMm = blurDiscMm(nominal, s.aperture, s.focusDistanceM, 1e5);
   const blurRadiusPx = Math.max(0, Math.min(40, ((discInfMm / (gate.widthMm * squeeze)) * imageWidthPx) / 2));
+  // physical CoC: f² / (N (s − f)) is the disc diameter at infinity on the sensor; the gate height
+  // is unaffected by an anamorphic squeeze
+  const focusMm = Math.max(s.focusDistanceM * 1000, nominal * 1.01);
+  const cocInfinity = (nominal * nominal) / (s.aperture * (focusMm - nominal)) / 2 / gate.heightMm;
 
   const warnings: string[] = [];
   const maxT = lens.tStopMax ?? lens.fStopMax ?? 1;
@@ -104,6 +114,7 @@ export function resolveOptics(data: CameraData, imageWidthPx = 1920): ResolvedOp
     exposure,
     wbGains,
     engineDof: { focusDistance, focusRange, blurRadiusPx, nearBlur: true },
+    physicalDof: { focusM: focusMm / 1000, cocInfinity },
     warnings
   };
 }

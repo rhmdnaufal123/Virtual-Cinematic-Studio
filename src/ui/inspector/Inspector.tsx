@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Draft } from 'immer';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
+import { DEFAULT_BOKEH, type BokehSettings, type BokehShape } from '@/project/types';
 import type { CameraData, CharacterData, LightData, ObjectOfKind, ObjectSnap, PhysicsBody, PhysicsMode, PhysicsShape, SceneObject, SnapContactKind, SnapSurfaceKind, TrackProperty, Transform, Vec3T } from '@/project/types';
 import { CONTACT_LABELS, SURFACE_LABELS } from '@/engine/SurfaceSnap';
 import { DEFAULT_BODY } from '@/engine/Physics';
@@ -237,6 +238,53 @@ function RigSettings({ obj, set }: { obj: ObjectOfKind<'camera'>; set: (recipe: 
   );
 }
 
+/** Aperture shape and bokeh character of the physical depth of field (rendering/CinematicDof). */
+function BokehControls({ id, bokeh: b, squeeze, set }: { id: string; bokeh: BokehSettings; squeeze: number; set: (f: (b: BokehSettings) => void, key?: string) => void }) {
+  return (
+    <>
+      <Toggle label="Bokeh (hard-edged discs, highlights)" checked={b.enabled} onChange={(v) => set((x) => void (x.enabled = v))} />
+      {b.enabled && (
+        <>
+          <Row label="Bokeh shape">
+            <Select<BokehShape>
+              value={b.shape}
+              onChange={(v) => set((x) => void (x.shape = v))}
+              options={[
+                { value: 'circular', label: 'Circular' },
+                { value: 'hexagonal', label: 'Hexagonal (6 blades)' },
+                { value: 'octagonal', label: 'Octagonal (8 blades)' },
+                { value: 'oval', label: 'Oval' },
+                { value: 'anamorphic', label: `Anamorphic (${squeeze > 1.01 ? `${squeeze.toFixed(1)}×` : '2×'} oval)` },
+                { value: 'custom', label: 'Custom blades' }
+              ]}
+            />
+          </Row>
+          {b.shape === 'custom' && (
+            <Row label="Blades" hint="Aperture blades (0 = round)">
+              <Slider value={b.blades} min={0} max={16} step={1} precision={0} onChange={(v) => set((x) => void (x.blades = Math.round(v)), `bk-bl-${id}`)} />
+            </Row>
+          )}
+          <Row label="Rotation">
+            <Slider value={b.rotation} min={0} max={180} step={1} precision={0} unit="°" onChange={(v) => set((x) => void (x.rotation = v), `bk-rot-${id}`)} />
+          </Row>
+          <Row label="Highlight thr." hint="Display-referred brightness above which highlights bloom into bright discs">
+            <Slider value={b.highlightThreshold} min={0.2} max={4} onChange={(v) => set((x) => void (x.highlightThreshold = v), `bk-thr-${id}`)} />
+          </Row>
+          <Row label="Highlight boost" hint="How much bright highlights dominate the blur (0 = none)">
+            <Slider value={b.highlightBoost} min={0} max={3} onChange={(v) => set((x) => void (x.highlightBoost = v), `bk-hb-${id}`)} />
+          </Row>
+          <Row label="Cat-eye" hint="Mechanical vignetting: bokeh towards the frame edge is clipped into a cat's-eye shape">
+            <Slider value={b.catEye} min={0} max={1} onChange={(v) => set((x) => void (x.catEye = v), `bk-ce-${id}`)} />
+          </Row>
+        </>
+      )}
+      <Row label="Blur amount" hint="Multiplier on the physical blur of this lens (1.00 = physically correct)">
+        <Slider value={b.intensity} min={0} max={2} onChange={(v) => set((x) => void (x.intensity = v), `bk-int-${id}`)} />
+      </Row>
+    </>
+  );
+}
+
 function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
   const d = obj.data;
   const st = d.settings;
@@ -437,16 +485,20 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
 
       <Section title="Lens effects" defaultOpen={false}>
         <Toggle label="Depth of field" checked={d.optics.dof} onChange={(v) => set((x) => void (x.optics.dof = v))} />
-        <Row label="Bokeh quality">
+        <Row label="DOF quality" hint="Kernel size and largest blur. Auto follows Graphics settings (and adaptive quality); final renders use at least Cinematic.">
           <Select
-            value={d.optics.bokehQuality}
-            onChange={(v) => set((x) => void (x.optics.bokehQuality = v))}
+            value={d.optics.dofQuality ?? 'auto'}
+            onChange={(v) => set((x) => void (x.optics.dofQuality = v))}
             options={[
-              { value: 'low', label: 'Fast' },
-              { value: 'high', label: 'High (more rings)' }
+              { value: 'auto', label: 'Auto (graphics settings)' },
+              { value: 'performance', label: 'Performance (22 taps)' },
+              { value: 'balanced', label: 'Balanced (43 taps)' },
+              { value: 'cinematic', label: 'Cinematic (71 taps)' },
+              { value: 'ultra', label: 'Ultra (106 taps)' }
             ]}
           />
         </Row>
+        <BokehControls id={obj.id} bokeh={d.optics.bokeh ?? DEFAULT_BOKEH} squeeze={opt.squeeze} set={(f, key) => set((x) => void f((x.optics.bokeh ??= { ...DEFAULT_BOKEH })), key)} />
         <Row label="Focus breathing" hint="Change of effective focal length when focusing close (0 = none)">
           <Slider value={d.optics.breathing} min={0} max={1} onChange={(v) => set((x) => void (x.optics.breathing = v), `br-${obj.id}`)} />
         </Row>
@@ -463,7 +515,7 @@ function CameraInspector({ obj }: { obj: ObjectOfKind<'camera'> }) {
         <Row label="Anamorphic streak">
           <Slider value={d.optics.anamorphicStreaks} min={0} max={1} onChange={(v) => set((x) => void (x.optics.anamorphicStreaks = v), `ana-${obj.id}`)} />
         </Row>
-        <p className="text-[10px] leading-4 text-ink-400">Anamorphic simulation covers the squeezed gate, desqueeze, horizontal streaks and FOV. Oval bokeh and squeeze-specific distortion are not simulated.</p>
+        <p className="text-[10px] leading-4 text-ink-400">Anamorphic simulation covers the squeezed gate, desqueeze, horizontal streaks, FOV and oval bokeh (Anamorphic shape). Squeeze-specific distortion is not simulated.</p>
       </Section>
 
       <Section title="Post / look" defaultOpen={false} actions={<Button size="sm" variant="ghost" onClick={() => set((x) => void (x.post = { ...DEFAULT_POST }))}>Reset</Button>}>

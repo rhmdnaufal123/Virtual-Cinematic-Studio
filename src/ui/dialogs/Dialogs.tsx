@@ -222,6 +222,19 @@ export function GraphicsDialog() {
             />
           </label>
           <label className="block">
+            Depth of field quality (preview)
+            <Select
+              value={q.dofQuality ?? 'balanced'}
+              onChange={(v) => apply({ dofQuality: v })}
+              options={[
+                { value: 'performance', label: 'Performance' },
+                { value: 'balanced', label: 'Balanced' },
+                { value: 'cinematic', label: 'Cinematic' },
+                { value: 'ultra', label: 'Ultra' }
+              ]}
+            />
+          </label>
+          <label className="block">
             Adaptive target FPS
             <NumberField value={q.targetFps} min={15} max={120} step={5} precision={0} onChange={(v) => apply({ targetFps: Math.round(v) })} />
           </label>
