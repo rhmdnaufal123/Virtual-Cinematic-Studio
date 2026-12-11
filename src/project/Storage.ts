@@ -124,6 +124,12 @@ export const Storage = {
 
   async putBlob(id: string, blob: Blob) {
     await tx('blobs', 'readwrite', (s) => s.put(blob, id));
+    // a replaced file (e.g. smaller textures) must not be served from the old object URL
+    const url = urlCache.get(id);
+    if (url) {
+      URL.revokeObjectURL(url);
+      urlCache.delete(id);
+    }
   },
 
   async getBlob(id: string): Promise<Blob | null> {

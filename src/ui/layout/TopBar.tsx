@@ -88,6 +88,7 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'Timeline', checked: ui.timelineOpen, onClick: () => s.setUi({ timelineOpen: !ui.timelineOpen }) },
     { label: 'Storyboard', checked: ui.storyboardOpen, onClick: () => s.setUi({ storyboardOpen: !ui.storyboardOpen }) },
     { label: 'On-screen joysticks', checked: ui.joysticks, onClick: () => s.setUi({ joysticks: !ui.joysticks }) },
+    { label: 'Performance Monitor', checked: !!ui.perfMonitor, onClick: () => s.setUi({ perfMonitor: !ui.perfMonitor }) },
     { label: 'Fullscreen viewport', shortcut: 'Shift+F', checked: ui.focusView, onClick: () => toggleFocusView() },
     ...interfaceItems
   ];

@@ -1,3 +1,4 @@
+import { drsMode, withDrsMode, type DrsMode } from '@/engine/PerformanceManager';
 import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
 import { SketchfabBrowser } from './SketchfabBrowser';
 import { EnvironmentImportDialog } from './EnvironmentImportDialog';
@@ -114,9 +115,9 @@ const QUALITY_LABELS: Record<Exclude<QualityPreset, 'custom'>, string> = {
   high: 'Desktop High',
   medium: 'Medium',
   low: 'Low',
-  'tablet-high': 'Tablet High',
-  'tablet-balanced': 'Tablet Balanced',
-  'tablet-performance': 'Tablet Performance',
+  'tablet-high': 'iPad / Tablet High',
+  'tablet-balanced': 'iPad / Tablet Balanced',
+  'tablet-performance': 'iPad / Tablet Performance',
   mobile: 'Mobile Performance'
 };
 
@@ -159,8 +160,8 @@ export function GraphicsDialog() {
         <div className="text-[11px] text-ink-400">Recommended for this device: {QUALITY_LABELS[defaultPreset]}</div>
         <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
           <label className="block">
-            Render resolution ({Math.round(q.renderScale * 100)} %)
-            <Slider value={q.renderScale} min={0.25} max={1.5} step={0.05} onChange={(v) => apply({ renderScale: v })} />
+            Render resolution ({Math.round(q.renderScale * 100)} %{(q.dynamicResolution ?? q.adaptive) && q.adaptive ? ', adaptive may lower it' : ''})
+            <Slider value={q.renderScale} min={0.25} max={1.5} step={0.05} onChange={(v) => apply({ renderScale: v, dynamicResolution: q.adaptive && drsMode(q) === 'auto' })} />
             <span className="mt-1 flex gap-1">
               {[0.25, 0.5, 0.75, 1, 1.25].map((v) => (
                 <button key={v} type="button" onClick={() => apply({ renderScale: v })} className={cx('flex-1 rounded px-1 py-0.5 text-[10px]', Math.abs(q.renderScale - v) < 0.01 ? 'bg-accent text-ink-950' : 'bg-ink-800 hover:bg-ink-700')}>
@@ -168,6 +169,21 @@ export function GraphicsDialog() {
                 </button>
               ))}
             </span>
+          </label>
+          <label className="block" title="Auto: adaptive quality lowers the resolution first when the frame rate drops. A fixed value keeps the resolution; adaptive quality then only trims effects.">
+            Dynamic resolution
+            <Select
+              value={drsMode(q)}
+              onChange={(v: DrsMode) => apply(withDrsMode(q, v))}
+              options={[
+                { value: 'auto', label: 'Auto (adaptive)' },
+                { value: '100', label: '100 %' },
+                { value: '90', label: '90 %' },
+                { value: '80', label: '80 %' },
+                { value: '70', label: '70 %' },
+                { value: 'custom', label: `Custom (${Math.round(q.renderScale * 100)} %, slider)` }
+              ]}
+            />
           </label>
           <label className="block">
             Frame-rate limit
@@ -219,7 +235,8 @@ export function GraphicsDialog() {
           <Toggle label="Sky lighting (env. probe)" checked={q.skyLighting} onChange={(v) => apply({ skyLighting: v })} />
           <Toggle label="Lens flares" checked={q.lensFlares} onChange={(v) => apply({ lensFlares: v })} />
           <Toggle label="Film grain" checked={q.grain} onChange={(v) => apply({ grain: v })} />
-          <Toggle label="Adaptive resolution" checked={q.adaptive} onChange={(v) => apply({ adaptive: v })} />
+          <Toggle label="Adaptive quality (gradual)" checked={q.adaptive} onChange={(v) => apply({ adaptive: v })} />
+          <Toggle label="Render on demand when idle" checked={q.onDemand ?? true} onChange={(v) => apply({ onDemand: v })} />
           <Toggle label="Performance overlay" checked={useEditor.getState().overlays.stats} onChange={(v) => S().setOverlay('stats', v)} />
         </div>
         <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">

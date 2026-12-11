@@ -12,6 +12,9 @@ import {
   type RendererReport,
 } from "@/engine/RendererHealth";
 
+/** Runtime device losses in this page session (timestamps), for the recovery policy. */
+const recentLosses: number[] = [];
+
 /**
  * Hosts the PlayCanvas canvas. A fresh canvas is created per mount so React StrictMode's double
  * mount never reuses a destroyed graphics context.
@@ -24,6 +27,10 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
   const [gate, setGate] = useState<GateRect | null>(null);
   /** Forced backend after a runtime failure: remounts the engine on WebGL 2 without reloading. */
   const [force, setForce] = useState<Backend | undefined>(undefined);
+  /** Bumped to recreate the engine on the same backend (device-loss recovery). */
+  const [gen, setGen] = useState(0);
+  /** Graphics device lost: an overlay instead of a black canvas until the renderer is back. */
+  const [restoring, setRestoring] = useState<string | null>(null);
 
   useEffect(() => {
     const host = hostRef.current!;
@@ -36,8 +43,35 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
       onStats: setStats,
       onGate: setGate,
       onError: (m) => useEditor.getState().toast(m, "error"),
-      onFatal: (reason) => {
+      onDeviceLost: (lost) => {
+        if (!cancelled) setRestoring(lost ? "Graphics device lost — restoring the renderer…" : null);
+      },
+      onFatal: (reason, kind) => {
         if (cancelled) return;
+        if (kind === "lost") {
+          // a runtime loss: recreate the renderer (the scene is in the store); a second loss
+          // within 10 minutes on WebGPU falls back to WebGL 2, on WebGL 2 the third gives up
+          const now = Date.now();
+          recentLosses.push(now);
+          while (recentLosses.length && now - recentLosses[0] > 600_000) recentLosses.shift();
+          const onGpu = eng.backend === "webgpu";
+          if (onGpu && recentLosses.length >= 2) {
+            markWebgpuFailed(`${reason} (repeated)`);
+            useEditor.getState().toast("The WebGPU device was lost again — switched to WebGL 2. Your scene is unchanged.", "warning", 9000);
+            setRestoring("Switching to WebGL 2…");
+            setForce("webgl2");
+            return;
+          }
+          if (!onGpu && recentLosses.length >= 3) {
+            setRestoring(null);
+            setError(`The graphics context was lost ${recentLosses.length} times in 10 minutes (${reason}). Save your work and reload the page.`);
+            return;
+          }
+          useEditor.getState().toast(`Graphics device lost (${reason}) — the renderer was restarted. Your scene is unchanged.`, "warning", 7000);
+          setRestoring("Restoring the renderer…");
+          setGen((g) => g + 1);
+          return;
+        }
         // WebGPU started but can't draw here: remember it and start again on WebGL 2
         markWebgpuFailed(reason);
         useEditor
@@ -62,6 +96,7 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
             return;
           }
           engineRef.current = eng;
+          setRestoring(null);
           (window as unknown as { __vcs?: Engine }).__vcs = eng;
           (window as unknown as { __vcsStore?: typeof useEditor }).__vcsStore =
             useEditor;
@@ -89,7 +124,7 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
       canvas.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [force]);
+  }, [force, gen]);
 
   const onDrop = (e: React.DragEvent) => {
     const eng = engineRef.current;
@@ -137,6 +172,14 @@ export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
       onDrop={onDrop}
     >
       <ViewportOverlay stats={stats} gate={gate} />
+      {restoring && !error && (
+        <div data-testid="renderer-restoring" className="absolute inset-0 grid place-items-center bg-ink-950/85 text-[13px] text-ink-200">
+          <div className="flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-4 py-3">
+            <span className="h-3 w-3 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+            {restoring}
+          </div>
+        </div>
+      )}
       {error && <RendererDiagnostics error={error} report={report} />}
     </div>
   );

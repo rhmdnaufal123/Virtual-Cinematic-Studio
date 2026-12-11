@@ -1,3 +1,4 @@
+import { PerformanceMonitor } from './PerformanceMonitor';
 import { useEffect, useState } from 'react';
 import { cx } from '@/ui/components/ui';
 import type { EngineStats, GateRect } from '@/engine/Engine';
@@ -161,8 +162,14 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
       {camMode && !cam && (
         <div className="absolute inset-0 grid place-items-center text-ink-300">No camera in scene — add one from the Cameras panel.</div>
       )}
+      <PerformanceMonitor stats={stats} />
       {overlays.stats && stats && (
-        <div className="absolute bottom-2 right-2 rounded bg-black/55 px-2 py-1 font-mono text-[10px] leading-4 text-white/85">
+        <button
+          type="button"
+          title="Open the Performance Monitor"
+          onClick={() => useEditor.getState().setUi({ perfMonitor: true })}
+          className="pointer-events-auto absolute bottom-2 right-2 rounded bg-black/55 px-2 py-1 text-left font-mono text-[10px] leading-4 text-white/85 hover:bg-black/70"
+        >
           <div>
             {stats.fps.toFixed(0)} fps · {stats.frameMs.toFixed(1)} ms frame{stats.fpsLimit ? ` · cap ${stats.fpsLimit}` : ''}
           </div>
@@ -179,9 +186,10 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
             VRAM ~{stats.vramMB.toFixed(0)} MB (textures {stats.textureMB.toFixed(0)} MB)
           </div>
           <div>
-            {stats.backend.toUpperCase()} · scale {(stats.renderScale * 100).toFixed(0)}%
+            {stats.backend.toUpperCase()} · scale {(stats.renderScale * 100).toFixed(0)}%{stats.adaptiveLevel ? ` · adaptive L${stats.adaptiveLevel}` : ''}
+            {stats.idle ? ' · idle' : ''}
           </div>
-        </div>
+        </button>
       )}
     </div>
   );

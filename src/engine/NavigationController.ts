@@ -266,6 +266,9 @@ export class NavigationController {
     const accel = 1 - Math.pow(0.0005 + (1 - this.smoothing) * 0.05, dt);
     this.velocity.lerp(this.velocity, mv, Math.min(1, accel * (this.smoothing > 0 ? 1 : 10)));
     if (this.smoothing <= 0.01) this.velocity.copy(mv);
+    // the ease-out is asymptotic: stop below 5 mm/s so the view comes to rest (lets an idle
+    // view render on demand instead of drifting by fractions of a millimetre for seconds)
+    if (mv.lengthSq() === 0 && this.velocity.lengthSq() < 2.5e-5) this.velocity.set(0, 0, 0);
     const step = this.velocity.clone().mulScalar(dt);
 
     // pan (screen space)
@@ -315,6 +318,8 @@ export class NavigationController {
     const rs = this.smoothing > 0.01 ? 1 - Math.pow(0.002 * (1.1 - this.smoothing), dt) : 1;
     this.smoothedYaw += (this.yaw - this.smoothedYaw) * Math.min(1, rs * 1.6);
     this.smoothedPitch += (this.pitch - this.smoothedPitch) * Math.min(1, rs * 1.6);
+    if (Math.abs(this.yaw - this.smoothedYaw) < 0.002) this.smoothedYaw = this.yaw;
+    if (Math.abs(this.pitch - this.smoothedPitch) < 0.002) this.smoothedPitch = this.pitch;
   }
 
   private resolveCollision(p: Vec3) {

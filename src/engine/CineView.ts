@@ -52,6 +52,14 @@ export interface QualitySettings {
    * asking for more share it out (at least one each); their glow stays fully visible.
    */
   ledLights: number;
+  /**
+   * Dynamic resolution: with adaptive quality on, the ladder also lowers the render resolution
+   * (Auto); off, the resolution stays at renderScale (fixed 100 / 90 / 80 / 70 % or custom).
+   * Absent = on.
+   */
+  dynamicResolution?: boolean;
+  /** Render on demand: an idle view (nothing moving, no input) draws a keep-alive frame only. Absent = on. */
+  onDemand?: boolean;
 }
 
 export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'tablet-high' | 'tablet-balanced' | 'tablet-performance' | 'mobile' | 'custom';

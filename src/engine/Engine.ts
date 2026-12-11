@@ -52,6 +52,7 @@ import { GlobalIllumination } from './gi/GlobalIllumination';
 import { DEFAULT_GI } from '@/project/types';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
+import { AdaptiveGovernor, IdleTracker, SessionTrend, effectiveQuality, ladderNotes } from './PerformanceManager';
 import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
@@ -116,6 +117,24 @@ export interface EngineStats {
   textureMB: number;
   vramMB: number;
   fpsLimit: number;
+  /** GPU textures / buffers alive on the device (engine-tracked) */
+  textures: number;
+  buffers: number;
+  /** JS heap (MB) where the browser reports it (Chromium), else null */
+  heapMB: number | null;
+  /** longest frame interval since the previous stats update (ms) */
+  worstFrameMs: number;
+  /** drawing buffer size (px) */
+  bufferW: number;
+  bufferH: number;
+  adaptive: boolean;
+  adaptiveLevel: number;
+  /** what the adaptive level has reduced */
+  adaptiveNotes: string[];
+  targetFps: number;
+  /** rendering on demand (idle) */
+  idle: boolean;
+  deviceLosses: number;
 }
 
 /** Animated camera properties that Manual mode keeps under the user's control. */
@@ -134,8 +153,14 @@ export interface EngineEvents {
   onGate?: (g: GateRect | null) => void;
   onError?: (msg: string) => void;
   onOptics?: (o: ResolvedOptics | null) => void;
-  /** The renderer failed after start-up (WebGPU validation errors, device loss, black frames). */
-  onFatal?: (reason: string) => void;
+  /**
+   * The renderer failed: 'startup' = WebGPU can't draw here (validation errors or black frames
+   * right after start), 'lost' = the GPU device / context was lost while running and did not
+   * come back by itself. The viewport recreates the engine (the scene lives in the store).
+   */
+  onFatal?: (reason: string, kind: 'startup' | 'lost') => void;
+  /** Device lost (true) / restored (false) — the viewport shows "restoring graphics". */
+  onDeviceLost?: (lost: boolean) => void;
 }
 
 const QUALITY_KEY = 'vcs.quality';
@@ -189,6 +214,8 @@ export function saveQuality(q: QualitySettings) {
 const AUTO_BASE_EXPOSURE = 1;
 
 const tmpV = new Vec3();
+/** Editor view pose handed from a destroyed engine to the next one (renderer restarts). */
+let carriedView: { p: V3; yaw: number; pitch: number; roll: number; mode: 'fly' | 'orbit'; pivot: V3; ortho: NavigationController['ortho']; orthoHeight: number } | null = null;
 interface SnapMark {
   corners: V3[];
   contact: V3;
@@ -279,8 +306,23 @@ export class Engine {
   private sunTimeOverride: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private disposers: Array<() => void> = [];
-  private adaptiveTimer = 0;
-  private adaptiveScale = 1;
+  /** Adaptive quality ladder (PerformanceManager): steps down / up with hysteresis. */
+  readonly governor = new AdaptiveGovernor(30);
+  /** On-demand rendering: idle scenes render a keep-alive frame only. */
+  private idleT = new IdleTracker();
+  /** Long-session samples (every 10 s) for the Performance Monitor and its diagnosis. */
+  readonly trend = new SessionTrend();
+  private effCache: { base: QualitySettings; level: number; q: QualitySettings } | null = null;
+  private activityKey = '';
+  private lastState: unknown = null;
+  private inputAt = 0;
+  private resChangedAt = 0;
+  private trendTimer = 0;
+  private sessionT0 = performance.now();
+  private worstFrameMs = 0;
+  private animCache: { objs: unknown; v: boolean } = { objs: null, v: false };
+  /** Graphics device losses seen by this engine (WebGL context loss / WebGPU device loss). */
+  deviceLosses = 0;
   private capturing = false;
   /** Probe global illumination (engine/gi). */
   gi!: GlobalIllumination;
@@ -437,6 +479,15 @@ export class Engine {
     this.onStore(useEditor.getState(), null);
     app.start();
     this.watchRenderer();
+    if (carriedView) {
+      const c = carriedView;
+      carriedView = null;
+      this.nav.mode = c.mode;
+      this.nav.ortho = c.ortho;
+      this.nav.orthoHeight = c.orthoHeight;
+      this.nav.setPose(new Vec3(c.p[0], c.p[1], c.p[2]), c.yaw, c.pitch, c.roll);
+      this.nav.pivot.set(c.pivot[0], c.pivot[1], c.pivot[2]);
+    }
     return this;
   }
 
@@ -450,14 +501,41 @@ export class Engine {
    * viewport can start again on WebGL 2 instead of showing a black screen.
    */
   private watchRenderer() {
-    if (this.backend !== 'webgpu') return;
-    const started = performance.now();
-    const fail = (reason: string) => {
+    const fail = (reason: string, kind: 'startup' | 'lost' = 'startup') => {
       if (this.destroyed || this.fatalReason) return;
       this.fatalReason = reason;
       console.error(`[renderer] ${reason}`);
-      this.events.onFatal?.(reason);
+      this.events.onFatal?.(reason, kind);
     };
+    if (this.backend !== 'webgpu') {
+      // WebGL: the engine restores a lost context by itself (textures and buffers re-uploaded);
+      // if the browser doesn't give the context back within 4 s, the viewport recreates the engine
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const onLost = () => {
+        this.deviceLosses++;
+        console.warn('[renderer] WebGL context lost');
+        this.events.onDeviceLost?.(true);
+        timer = setTimeout(() => fail('the WebGL context was lost and not restored', 'lost'), 4000);
+      };
+      const onRestored = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        console.warn('[renderer] WebGL context restored');
+        this.events.onDeviceLost?.(false);
+        this.effCache = null;
+        this.resize();
+        this.applyShadowCap(true);
+      };
+      this.device.on('devicelost', onLost);
+      this.device.on('devicerestored', onRestored);
+      this.disposers.push(() => {
+        if (timer) clearTimeout(timer);
+        this.device.off('devicelost', onLost);
+        this.device.off('devicerestored', onRestored);
+      });
+      return;
+    }
+    const started = performance.now();
     type GpuDev = EventTarget & { lost: Promise<{ reason: string; message: string }> };
     const wgpu = (this.device as unknown as { wgpu?: GpuDev }).wgpu;
     if (wgpu) {
@@ -475,7 +553,12 @@ export class Engine {
       wgpu.addEventListener('uncapturederror', onErr);
       this.disposers.push(() => wgpu.removeEventListener('uncapturederror', onErr));
       void wgpu.lost.then((info) => {
-        if (!this.destroyed && info.reason !== 'destroyed') fail(`WebGPU device lost: ${info.message || info.reason}`);
+        if (this.destroyed || info.reason === 'destroyed') return;
+        this.deviceLosses++;
+        this.events.onDeviceLost?.(true);
+        // lost within the start-up window: WebGPU isn't usable here; later: a runtime loss
+        // (driver reset, GPU process crash, memory pressure) — worth one restart on WebGPU
+        fail(`WebGPU device lost: ${info.message || info.reason}`, performance.now() - started < 15000 ? 'startup' : 'lost');
       });
     }
     // black-frame check: sample the presented canvas a few times after start-up
@@ -564,7 +647,45 @@ export class Engine {
     return p;
   }
 
-  /** Releases every GPU copy of a project asset that is no longer in the project. */
+  /**
+   * Clear Unused Assets (Performance Monitor): unloads glTF containers no object uses, and image
+   * textures / LUTs the current scene doesn't reference (they load again when needed).
+   * Returns what was released.
+   */
+  clearUnused(): { containers: number; textures: number } {
+    const containers = this.containers.purgeUnused();
+    const used = JSON.stringify(useEditor.getState().scene());
+    let textures = 0;
+    for (const k of [...this.texCache.keys()]) {
+      const id = k.slice(0, k.lastIndexOf(':'));
+      if (used.includes(id)) continue;
+      textures++;
+      this.forgetAsset(id);
+    }
+    for (const [id, t] of [...this.luts]) {
+      if (used.includes(id)) continue;
+      if (t && t !== 'loading') t.destroy();
+      this.luts.delete(id);
+      textures++;
+    }
+    this.resChangedAt = performance.now();
+    return { containers, textures };
+  }
+
+  /** The asset's file was replaced (e.g. smaller textures): every object using it loads it again. */
+  reloadAsset(id: string) {
+    const stale = [...this.views.values()].filter((v) => (v.obj.data as { assetId?: string }).assetId === id);
+    for (const v of stale) {
+      // keep children (parented objects) alive: they are re-attached by the sync below
+      for (const c of [...v.root.children]) if (c instanceof Entity && [...this.views.values()].some((o) => o.root === c)) c.reparent(this.app.root);
+      v.destroy();
+      this.views.delete(v.obj.id);
+    }
+    this.containers.forget(id);
+    this.forgetAsset(id);
+    this.syncScene(useEditor.getState().scene(), false);
+  }
+
   /** Drops the cached container / textures of an asset (deleted, or its file was replaced). */
   forgetAsset(id: string) {
     this.containers.forget(id);
@@ -666,8 +787,69 @@ export class Engine {
     this.lastGate = '';
   }
 
-  /** Editor frame-rate cap: skip rendering until the frame interval has passed (captures always render). */
-  private limitFrameRate(dt: number) {
+  /** Vertex / index buffers alive on the device (a Set in the engine). */
+  private bufferCount(): number {
+    const b = (this.device as unknown as { buffers?: Set<unknown> | unknown[] }).buffers;
+    return b ? ('size' in b ? b.size : b.length) : 0;
+  }
+
+  /** Marks user input (pointer, keys, touch): the view renders at full rate again. */
+  wake() {
+    this.inputAt = performance.now();
+  }
+
+  /** Something in the scene moves by itself: clips, LED / light effects. Cached per scene edit. */
+  private sceneAnimating(scene: SceneDoc): boolean {
+    if (this.animCache.objs === scene.objects) return this.animCache.v;
+    let v = false;
+    for (const o of Object.values(scene.objects)) {
+      const d = o.data as { clip?: string | null; fx?: { mode?: string } | null; led?: { effect?: string } | null };
+      if (d.clip || (d.fx && d.fx.mode && d.fx.mode !== 'static')) {
+        v = true;
+        break;
+      }
+    }
+    this.animCache = { objs: scene.objects, v };
+    return v;
+  }
+
+  /**
+   * Anything that changes the picture this frame: an edit or UI change (store), a moving or
+   * resized view, new GPU resources (loads), input, playback, time of day, GI baking, camera
+   * moves in progress, animated objects.
+   */
+  private frameActive(s: EditorState, scene: SceneDoc): boolean {
+    let active = s !== this.lastState;
+    this.lastState = s;
+    const ve = this.view.entity;
+    const p = ve.getPosition();
+    const r = ve.getRotation();
+    const bufs = this.bufferCount();
+    const key = `${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)},${r.x.toFixed(5)},${r.y.toFixed(5)},${r.z.toFixed(5)},${r.w.toFixed(5)},${this.view.camera.fov.toFixed(3)},${this.canvas.width}x${this.canvas.height},${this.texCount},${bufs}`;
+    if (key !== this.activityKey) {
+      this.activityKey = key;
+      active = true;
+    }
+    if (performance.now() - this.inputAt < 400) active = true;
+    if (s.playback.playing || s.tod.playing || s.tod.target != null || this.gi.baking || this.drive || this.resetAnim || this.pullAnim || this.gizmoDragging) active = true;
+    if (this.sceneAnimating(scene)) active = true;
+    return active;
+  }
+
+  /**
+   * Editor frame pacing: on-demand rendering when idle (keep-alive frame every 0.5 s), else the
+   * frame-rate cap (skip rendering until the interval has passed). Captures always render.
+   */
+  private limitFrameRate(dt: number, s: EditorState, scene: SceneDoc) {
+    const onDemand = (this.quality.onDemand ?? true) && !this.capturing;
+    // auto exposure adapts over a few rendered frames: wait longer before going idle
+    this.idleT.idleAfter = this.view.autoExposure.enabled ? 3 : 1.5;
+    const draw = this.idleT.step(dt, !onDemand || this.frameActive(s, scene));
+    if (this.idleT.idle) {
+      this.app.autoRender = false;
+      if (draw) this.app.renderNextFrame = true;
+      return;
+    }
     const limit = this.quality.fpsLimit;
     if (!limit || this.capturing) {
       this.app.autoRender = true;
@@ -683,13 +865,33 @@ export class Engine {
 
   /** Anisotropic filtering for every mip-mapped texture (imported and generated alike). */
   private applyAnisotropy() {
-    const want = Math.max(1, Math.min(this.quality.anisotropy || 1, this.device.maxAnisotropy || 1));
+    const want = Math.max(1, Math.min(this.renderQ.anisotropy || 1, this.device.maxAnisotropy || 1));
     for (const t of (this.device as unknown as { textures: Iterable<{ mipmaps: boolean; anisotropy: number; volume?: boolean }> }).textures) {
       if (t.mipmaps && !t.volume && t.anisotropy !== want) t.anisotropy = want;
     }
   }
 
+  /** Simulates a device loss for tests and the long-session check (same path as a real loss). */
+  simulateDeviceLoss() {
+    if (this.backend === 'webgpu') {
+      this.deviceLosses++;
+      this.events.onDeviceLost?.(true);
+      this.fatalReason = null;
+      this.events.onFatal?.('WebGPU device lost: simulated', 'lost');
+      return;
+    }
+    const gl = (this.device as unknown as { gl?: WebGL2RenderingContext }).gl;
+    const ext = gl?.getExtension('WEBGL_lose_context');
+    ext?.loseContext();
+    return ext ? () => ext.restoreContext() : undefined;
+  }
+
   destroy() {
+    if (!this.destroyed && this.app) {
+      // the editor view pose survives an engine restart (device-loss recovery, backend switch)
+      const n = this.nav;
+      carriedView = { p: [n.position.x, n.position.y, n.position.z], yaw: n.yaw, pitch: n.pitch, roll: n.roll, mode: n.mode, pivot: [n.pivot.x, n.pivot.y, n.pivot.z], ortho: n.ortho, orthoHeight: n.orthoHeight };
+    }
     this.destroyed = true;
     this.unsub?.();
     this.resizeObserver?.disconnect();
@@ -1101,18 +1303,21 @@ export class Engine {
     this.drawHelpers(s, scene);
     this.env.followViewer(this.view.entity.getPosition());
 
-    this.limitFrameRate(dt);
     // new textures (imports, environment maps) pick up the anisotropy setting right away
     const texCount = (this.device as unknown as { textures: { size: number } }).textures.size;
     if (texCount !== this.texCount) {
       this.texCount = texCount;
+      this.resChangedAt = performance.now();
       this.applyAnisotropy();
     }
+    this.limitFrameRate(dt, s, scene);
+    this.worstFrameMs = Math.max(this.worstFrameMs, dt * 1000);
 
     // stats + adaptive quality
-    this.statsTimer += dt;
-    if (this.statsTimer > 0.5) {
-      this.statsTimer = 0;
+    // wall clock, not the engine's clamped dt: at low frame rates a "0.5 s" of dt is much longer
+    const wall = performance.now();
+    if (wall - this.statsTimer > 500) {
+      this.statsTimer = wall;
       const st = this.app.stats;
       const prof = (this.device as unknown as { gpuProfiler?: { enabled: boolean } }).gpuProfiler;
       if (prof) prof.enabled = !!s.overlays.stats;
@@ -1124,7 +1329,7 @@ export class Engine {
         objects: this.views.size,
         lights: [...this.views.values()].filter((v) => v instanceof LightView).length + this.env.practicals.length,
         backend: this.backend,
-        renderScale: this.quality.renderScale * this.adaptiveScale,
+        renderScale: this.renderQ.renderScale,
         gpu: (this.device as unknown as { unmaskedRenderer?: string }).unmaskedRenderer ?? '',
         meshes: this.app.root.findComponents('render').reduce((n, rc) => n + ((rc as unknown as { meshInstances: unknown[] }).meshInstances?.length ?? 0), 0),
         cpuUpdateMs: st.frame.updateTime ?? 0,
@@ -1132,37 +1337,105 @@ export class Engine {
         gpuMs: st.gpuFrameTime ?? null,
         textureMB: (st.vram?.tex ?? 0) / 1048576,
         vramMB: ((st.vram?.tex ?? 0) + (st.vram?.vb ?? 0) + (st.vram?.ib ?? 0)) / 1048576,
-        fpsLimit: this.quality.fpsLimit
+        fpsLimit: this.quality.fpsLimit,
+        textures: this.texCount,
+        buffers: this.bufferCount(),
+        heapMB: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory ? (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize / 1048576 : null,
+        worstFrameMs: this.worstFrameMs,
+        bufferW: this.device.width,
+        bufferH: this.device.height,
+        adaptive: this.quality.adaptive,
+        adaptiveLevel: this.governor.level,
+        adaptiveNotes: this.quality.adaptive ? ladderNotes(this.quality, this.governor.level) : [],
+        targetFps: this.quality.targetFps,
+        idle: this.idleT.idle,
+        deviceLosses: this.deviceLosses
       });
-      if (this.quality.adaptive && !this.capturing) this.adapt(st.frame.fps);
+      this.worstFrameMs = 0;
+      this.trendTimer += 0.5;
+      if (this.trendTimer >= 10) {
+        this.trendTimer = 0;
+        this.sampleTrend(st.frame.fps, (st.frame.updateTime ?? 0) + (st.frame.renderTime ?? 0), st.gpuFrameTime ?? null, st);
+      }
+      if (this.quality.adaptive && !this.capturing) this.adapt(st.frame.fps, (st.frame.updateTime ?? 0) + (st.frame.renderTime ?? 0), st.gpuFrameTime ?? null);
     }
   }
 
-  private adapt(fps: number) {
-    this.adaptiveTimer++;
-    if (this.adaptiveTimer < 4) return;
-    this.adaptiveTimer = 0;
-    const target = this.quality.targetFps;
-    let next = this.adaptiveScale;
-    if (fps < target * 0.85) next = Math.max(0.5, this.adaptiveScale - 0.1);
-    else if (fps > target * 1.6) next = Math.min(1, this.adaptiveScale + 0.05);
-    this.adaptiveScale = next;
-    this.applyShadowCap();
+  /** Settings rendered now: the stored settings at the current adaptive level (captures: as stored). */
+  get renderQ(): QualitySettings {
+    if (this.capturing) return this.quality;
+    const c = this.effCache;
+    if (c && c.base === this.quality && c.level === this.governor.level) return c.q;
+    const q = effectiveQuality(this.quality, this.governor.level);
+    this.effCache = { base: this.quality, level: this.governor.level, q };
+    return q;
+  }
+
+  /** Whether the view is rendering on demand right now (idle scene, keep-alive frames only). */
+  get idle() {
+    return this.idleT.idle;
+  }
+
+  private adapt(fps: number, cpuMs: number, gpuMs: number | null) {
+    const g = this.governor;
+    g.target = this.quality.targetFps;
+    // loading hitches (new textures / buffers) and idle keep-alive frames are not judged
+    const skip = document.hidden || this.idleT.idle || performance.now() - this.resChangedAt < 2500;
+    const lv = g.push({ fps, cpuMs, gpuMs, cap: this.quality.fpsLimit, skip });
+    if (lv !== null) this.applyLevel();
+  }
+
+  private sampleTrend(fps: number, cpuMs: number, gpuMs: number | null, st: { drawCalls: { total?: number; forward: number }; frame: { primitives?: number }; vram?: { tex?: number; vb?: number; ib?: number } }) {
+    const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    this.trend.push({
+      t: (performance.now() - this.sessionT0) / 1000,
+      fps,
+      cpuMs,
+      gpuMs,
+      drawCalls: st.drawCalls.total ?? st.drawCalls.forward,
+      triangles: (st.frame as { triangles?: number }).triangles ?? st.frame.primitives ?? 0,
+      textures: this.texCount,
+      buffers: this.bufferCount(),
+      vramMB: ((st.vram?.tex ?? 0) + (st.vram?.vb ?? 0) + (st.vram?.ib ?? 0)) / 1048576,
+      heapMB: heap ? heap.usedJSHeapSize / 1048576 : null,
+      renderScale: this.renderQ.renderScale,
+      level: this.governor.level,
+      idle: this.idleT.idle || document.hidden
+    });
+  }
+
+  /** Starts the session statistics again (Performance Monitor → Reset stats). */
+  resetStats() {
+    this.trend.reset();
+    this.sessionT0 = performance.now();
+    this.trendTimer = 0;
+    this.worstFrameMs = 0;
+    this.governor.changes = 0;
+  }
+
+  /** Re-applies everything that depends on the adaptive level. */
+  private applyLevel() {
+    this.effCache = null;
+    this.applyAnisotropy();
+    this.applyShadowCap(true);
+  }
+
+  /** Back to the stored settings (level 0), e.g. from the Performance Monitor. */
+  resetAdaptive() {
+    this.governor.reset(0);
+    this.applyLevel();
   }
 
   /**
-   * Adaptive shadows: while adaptive quality has cut the resolution to 65 % or less, shadow maps
-   * drop to half the preset size (not below 512) for the sun and every light; they come back
-   * when the frame rate recovers. Captures and final renders always use the preset.
+   * Adaptive shadows: the shadow map size of the current adaptive level (the ladder halves it
+   * from level 4); captures and final renders always use the stored settings.
    */
   get effectiveShadowResolution(): number {
-    const q = this.quality;
-    return q.adaptive && !this.capturing && this.adaptiveScale <= 0.65 ? Math.max(512, q.shadowResolution / 2) : q.shadowResolution;
+    return this.renderQ.shadowResolution;
   }
 
   private renderQuality(): QualitySettings {
-    const r = this.effectiveShadowResolution;
-    return r === this.quality.shadowResolution ? this.quality : { ...this.quality, shadowResolution: r };
+    return this.renderQ;
   }
 
   private applyShadowCap(force = false) {
@@ -1180,7 +1453,7 @@ export class Engine {
     const cw = this.app.graphicsDevice.width;
     const ch = this.app.graphicsDevice.height;
     const canvasAspect = cw / Math.max(1, ch);
-    const q = { ...this.quality, renderScale: this.quality.renderScale * this.adaptiveScale };
+    const q = this.renderQ;
 
     // hide the body of the camera we look through
     for (const v of this.views.values()) if (v instanceof CameraView) v.setBodyVisible(!(camMode && v === activeCam) && !this.capturingHideHelpers);
@@ -1816,6 +2089,17 @@ export class Engine {
     const onLeave = () => {
       if (!this.stroke) this.brushHit = null;
     };
+    // any input wakes on-demand rendering (gizmo hover, touch, keys) before the frame is judged idle
+    const wake = () => this.wake();
+    const wakeEvents = ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'touchstart', 'touchmove'] as const;
+    for (const ev of wakeEvents) c.addEventListener(ev, wake, { capture: true, passive: true });
+    window.addEventListener('keydown', wake, { capture: true });
+    window.addEventListener('keyup', wake, { capture: true });
+    this.disposers.push(() => {
+      for (const ev of wakeEvents) c.removeEventListener(ev, wake, { capture: true });
+      window.removeEventListener('keydown', wake, { capture: true });
+      window.removeEventListener('keyup', wake, { capture: true });
+    });
     c.addEventListener('pointerleave', onLeave);
     c.addEventListener('pointerdown', onDown);
     c.addEventListener('pointermove', onMove);
@@ -1923,7 +2207,7 @@ export class Engine {
         v.tickFx(t, music ?? 0);
       }
     }
-    const budget = Math.max(1, this.quality.ledLights ?? 24);
+    const budget = Math.max(1, this.renderQ.ledLights ?? 24);
     const extra = Math.max(0, budget - leds.length);
     const over = wanted > budget;
     for (const v of leds) {
@@ -1940,7 +2224,7 @@ export class Engine {
       used += v.lightCount;
       wanted += v.lightsWanted;
     }
-    return { used, wanted, budget: this.quality.ledLights ?? 24 };
+    return { used, wanted, budget: this.renderQ.ledLights ?? 24 };
   }
 
   private updateAim(dt: number) {
@@ -3534,7 +3818,8 @@ export class Engine {
     this.quality = q;
     saveQuality(q);
     this.device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, q.maxPixelRatio);
-    this.adaptiveScale = 1;
+    this.governor.reset(0);
+    this.effCache = null;
     this.resize();
     this.applyAnisotropy();
     this.applyShadowCap(true);
@@ -3586,7 +3871,6 @@ export class Engine {
     const editorQuality = this.quality;
     if (opts.quality === 'final') {
       this.quality = { ...QUALITY_PRESETS.cinematic, preset: 'cinematic', renderScale: 1, adaptive: false, fpsLimit: 0 };
-      this.adaptiveScale = 1;
       this.applyAnisotropy();
       this.applyShadowCap(true);
     }

@@ -228,6 +228,8 @@ export interface EditorState {
     density: UiDensity;
     /** Viewport fills the window: panels, timeline and top bar hidden. */
     focusView: boolean;
+    /** Performance Monitor panel over the viewport. */
+    perfMonitor?: boolean;
   };
   toasts: Toast[];
   dirty: boolean;
