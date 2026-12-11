@@ -66,6 +66,15 @@ on its own when the device is lost, reports errors or shows only black frames; t
 remembered, so the next start uses WebGL 2 directly. Graphics → Renderer shows what is running and
 why, and can try WebGPU again. If nothing can render, a diagnostics page replaces the viewport.
 
+**Fixed: WebGPU always failed on Apple GPUs.** The global-illumination ambient chunk sampled the
+sky (`textureSample`, which uses implicit derivatives) inside a branch on a private variable.
+WGSL only allows that call in uniform control flow, so every lit shader failed to compile under
+Safari / Apple GPUs (and current Chrome), and the app fell back to WebGL 2 every time. The sky is
+now sampled unconditionally and only the GI blend is branched; `tests/gi.test.ts` guards the
+order. A failure recorded by an older build is ignored (`WEBGPU_RENDERER_REV` in
+`src/engine/RendererHealth.ts`), so devices that fell back try WebGPU again on their own. If
+Graphics → Backend was set to *WebGL 2* by hand, set it back to *Auto* or *WebGPU*.
+
 ## iPad 11" workspace
 
 * **Landscape (1194 × 834)**: library left, viewport centre, inspector right, timeline bottom,

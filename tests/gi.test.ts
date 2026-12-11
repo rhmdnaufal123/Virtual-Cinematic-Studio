@@ -78,6 +78,14 @@ describe('GI shader chunk patches', () => {
       const out = patchChunks((n) => stock[n], lang);
       expect(Object.keys(out).sort()).toEqual(['ambientPS', 'reflectionCubePS', 'reflectionEnvHQPS', 'reflectionEnvPS']);
       expect(out.ambientPS).toContain('addAmbientSky');
+      // WGSL uniformity: the sky lookup uses textureSample (implicit derivatives), which must not
+      // sit inside a branch on the giOn private variable, or the shader module is invalid on
+      // WebGPU (Safari / Apple GPUs, current Chrome) and the app falls back to WebGL2
+      const body = out.ambientPS.slice(out.ambientPS.lastIndexOf('addAmbient('));
+      const call = body.indexOf('addAmbientSky(');
+      const branch = body.indexOf('if (giOn');
+      expect(call).toBeGreaterThan(0);
+      expect(branch === -1 || call < branch).toBe(true);
       for (const n of ['reflectionCubePS', 'reflectionEnvHQPS', 'reflectionEnvPS']) expect(out[n]).toContain('vcsGiReflect(calcReflection(reflDir, gloss), reflDir)');
     }
   });

@@ -13,11 +13,19 @@ export type Backend = 'webgpu' | 'webgl2';
 
 const BACKEND_KEY = 'vcs:backend';
 const FAIL_KEY = 'vcs:webgpu-failed';
+/**
+ * Bumped whenever a release fixes a WebGPU failure of the app itself (rev 2: the GI ambient
+ * chunk broke WGSL uniformity, so every lit shader failed on Safari / Apple GPUs). A failure
+ * recorded by an older revision is ignored, so those devices try WebGPU again.
+ */
+export const WEBGPU_RENDERER_REV = 2;
 
 export interface WebgpuFailure {
   reason: string;
   at: number;
   ua: string;
+  /** WEBGPU_RENDERER_REV of the build that recorded the failure (absent before rev 2). */
+  rev?: number;
 }
 
 export interface GpuInfo {
@@ -74,8 +82,9 @@ export function webgpuFailure(): WebgpuFailure | null {
     const raw = localStorage.getItem(FAIL_KEY);
     if (!raw) return null;
     const f = JSON.parse(raw) as WebgpuFailure;
-    // a browser update may fix it: only trust the record for the same browser build
-    return f.ua === navigator.userAgent ? f : null;
+    // a browser update or an app fix may cure it: only trust the record for the same browser
+    // build and the same renderer revision
+    return f.ua === navigator.userAgent && f.rev === WEBGPU_RENDERER_REV ? f : null;
   } catch {
     return null;
   }
@@ -83,7 +92,7 @@ export function webgpuFailure(): WebgpuFailure | null {
 
 export function markWebgpuFailed(reason: string) {
   try {
-    localStorage.setItem(FAIL_KEY, JSON.stringify({ reason, at: Date.now(), ua: navigator.userAgent } satisfies WebgpuFailure));
+    localStorage.setItem(FAIL_KEY, JSON.stringify({ reason, at: Date.now(), ua: navigator.userAgent, rev: WEBGPU_RENDERER_REV } satisfies WebgpuFailure));
   } catch {
     /* private mode */
   }

@@ -115,28 +115,28 @@ fn vcsGiReflect(sky: vec3f, dir: vec3f) -> vec3f {
 const GLSL_AMBIENT = `
 void addAmbient(vec3 worldNormal) {
 	vcsGiSample(worldNormal);
-	if (giOn < 0.5) {
-		addAmbientSky(worldNormal);
-		return;
-	}
 	vec3 before = dDiffuseLight;
 	addAmbientSky(worldNormal);
-	vec3 sky = dDiffuseLight - before;
-	dDiffuseLight = before + sky * vcsGiVis(worldNormal) + vcsGiBounce(worldNormal);
+	if (giOn >= 0.5) {
+		vec3 sky = dDiffuseLight - before;
+		dDiffuseLight = before + sky * vcsGiVis(worldNormal) + vcsGiBounce(worldNormal);
+	}
 }
 `;
 
 const WGSL_AMBIENT = `
 fn addAmbient(worldNormal: vec3f) {
 	vcsGiSample(worldNormal);
-	if (giOn < 0.5) {
-		addAmbientSky(worldNormal);
-		return;
-	}
+	// the sky is sampled unconditionally: WGSL only allows textureSample (implicit derivatives)
+	// in uniform control flow, and giOn is a private variable, which the uniformity analysis
+	// treats as non-uniform. A branch around it fails shader creation (Safari / Apple GPUs,
+	// current Chrome), so only the GI blend below is conditional.
 	let before: vec3f = dDiffuseLight;
 	addAmbientSky(worldNormal);
-	let sky: vec3f = dDiffuseLight - before;
-	dDiffuseLight = before + sky * vcsGiVis(worldNormal) + vcsGiBounce(worldNormal);
+	if (giOn >= 0.5) {
+		let sky: vec3f = dDiffuseLight - before;
+		dDiffuseLight = before + sky * vcsGiVis(worldNormal) + vcsGiBounce(worldNormal);
+	}
 }
 `;
 
