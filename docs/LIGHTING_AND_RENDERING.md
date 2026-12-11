@@ -280,8 +280,10 @@ ambient (status *unsupported*).
 
 Changing any individual setting switches the dialog to **Custom**.
 
-* **Render resolution** (25 %–125 %, with 25/50/75/100/125 % chips). Below 100 % the camera
-  frame renders into a smaller target and is upscaled. Above 100 % the canvas back buffer itself
+* **Render resolution** (25 %–125 %, with 25/50/75/100/125 % chips) and **Render scale** (Auto or
+  fixed 100 / 90 / 80 / 75 / 70 / 67 / 50 %). Below 100 % the camera frame renders into a smaller
+  target and is upscaled by the chosen upscaler (Graphics → Upscaling: spatial bilinear + CAS or
+  temporal TAA upscale; see [METALFX.md](METALFX.md)). Above 100 % the canvas back buffer itself
   is enlarged (`RESOLUTION_FIXED`, e.g. 611 CSS px → 764 px at 125 %) and the browser scales it
   down — real supersampling, at roughly 1.56× the pixel cost.
 * **Frame-rate limit** (off / 24 / 30 / 60): the engine stops rendering automatically

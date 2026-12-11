@@ -66,6 +66,29 @@ export interface QualitySettings {
   onDemand?: boolean;
   /** Depth-of-field quality (kernel size and maximum blur); absent = balanced. A camera can override it. */
   dofQuality?: DofQuality;
+  /**
+   * How a render scale below 100 % reaches the output size (absent = spatial). MetalFX values are
+   * only honoured by the native iPad host for final stills; the browser viewport treats them as
+   * spatial and never reports MetalFX (see platform/NativeBridge, docs/METALFX.md).
+   */
+  upscaler?: Upscaler;
+  /** Contrast-adaptive sharpening added while upscaling, 0-1 (absent = 0.35). */
+  upscaleSharpness?: number;
+}
+
+export type Upscaler = 'native' | 'spatial' | 'temporal' | 'metalfx-spatial' | 'metalfx-temporal';
+
+/** What the viewport upscaler actually did on the last frame (read from the render targets). */
+export interface UpscaleState {
+  /** requested setting */
+  requested: Upscaler;
+  /** technique in use: none (rendered at output size), spatial (bilinear + CAS) or temporal (TAA upscale) */
+  active: 'none' | 'spatial' | 'temporal';
+  inputWidth: number;
+  inputHeight: number;
+  outputWidth: number;
+  outputHeight: number;
+  sharpness: number;
 }
 
 export type QualityPreset = 'cinematic' | 'ultra' | 'high' | 'medium' | 'low' | 'tablet-high' | 'tablet-balanced' | 'tablet-performance' | 'mobile' | 'custom';
@@ -192,6 +215,26 @@ export class CineView {
     this.historyResets++;
   }
 
+  /** Upscaler setting of the last apply(). */
+  upscaler: Upscaler = 'spatial';
+
+  /**
+   * What the upscaler did on the last rendered frame, from the frame's own render targets (scene
+   * colour = input, camera target or back buffer = output), not from settings.
+   */
+  upscaleState(): UpscaleState {
+    const f = this.frame as unknown as { renderPassCamera?: { rt?: { width: number; height: number } | null } | null; taa: { enabled: boolean; _upscale?: boolean; _pass?: unknown } };
+    const rt = f.renderPassCamera?.rt;
+    const target = this.entity.camera!.renderTarget ?? this.entity.camera!.system.app.graphicsDevice.backBuffer;
+    const outputWidth = target?.width ?? 0;
+    const outputHeight = target?.height ?? 0;
+    const inputWidth = rt?.width ?? outputWidth;
+    const inputHeight = rt?.height ?? outputHeight;
+    const scaled = inputWidth < outputWidth || inputHeight < outputHeight;
+    const temporal = scaled && f.taa.enabled && !!f.taa._upscale && !!f.taa._pass;
+    return { requested: this.upscaler, active: !scaled ? 'none' : temporal ? 'temporal' : 'spatial', inputWidth, inputHeight, outputWidth, outputHeight, sharpness: this.frame.rendering.sharpness };
+  }
+
   /** Sun flare follows the sun light; created lazily. */
   setSun(sunLight: Entity | null, enabled: boolean, anamorphic: number) {
     const shapes = this.flareShapes;
@@ -251,11 +294,22 @@ export class CineView {
     const optics = data?.optics;
     const usePost = editor.post;
     f.rendering.samples = q.msaa;
-    f.rendering.renderTargetScale = Math.min(1, q.renderScale); // > 1 is done by the canvas size (Engine.resize)
+    // render scale and upscaling: > 1 is done by the canvas size (Engine.resize). Below 1 the
+    // compose pass stretches the scene bilinearly (spatial, + CAS sharpening), or TAA resolves the
+    // jittered low-resolution frames into a full-resolution history (temporal). MetalFX is not
+    // reachable from the browser: those settings fall back to spatial here.
+    const up = q.upscaler ?? 'spatial';
+    const scale = up === 'native' ? 1 : Math.min(1, q.renderScale);
+    const scaled = scale < 0.999;
+    const temporal = scaled && up === 'temporal';
+    f.rendering.renderTargetScale = scale;
     f.rendering.toneMapping = TONEMAPS[usePost ? post.toneMapping : 'aces2'];
-    f.rendering.sharpness = usePost ? post.sharpen : 0;
-    f.taa.enabled = q.taa;
+    const sharpen = usePost ? post.sharpen : 0;
+    f.rendering.sharpness = scaled ? Math.max(sharpen, q.upscaleSharpness ?? 0.35) : sharpen;
+    f.taa.enabled = q.taa || temporal;
+    f.taa.upscale = temporal;
     f.taa.jitter = 1;
+    this.upscaler = up;
     f.ssao.type = q.ssao ? SSAOTYPE_COMBINE : SSAOTYPE_NONE;
     f.ssao.intensity = 0.4;
     f.ssao.radius = 0.6;

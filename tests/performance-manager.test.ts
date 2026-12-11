@@ -49,6 +49,14 @@ describe('adaptive quality ladder', () => {
       } as QualitySettings)
     ).toBe('custom');
   });
+  it('offers the 100 / 90 / 80 / 75 / 67 / 50 % render scales', () => {
+    for (const m of ['100', '90', '80', '75', '70', '67', '50'] as const) {
+      const q = { ...base, ...withDrsMode(base, m) } as QualitySettings;
+      expect(q.renderScale).toBeCloseTo(Number(m) / 100);
+      expect(q.dynamicResolution).toBe(false);
+      expect(drsMode(q)).toBe(m);
+    }
+  });
 });
 
 describe('adaptive governor', () => {

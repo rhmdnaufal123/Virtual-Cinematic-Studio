@@ -8,6 +8,7 @@ import { getLens } from '@/camera/LensDatabase';
 import { downloadBlob, safeFileName } from '@/project/ProjectIO';
 import { AudioManager } from '@/audio/AudioManager';
 import type { SceneDoc, Shot } from '@/project/types';
+import { metalFxSpatialAvailable, nativeUpscaleImage } from '@/platform/NativeBridge';
 
 export const RESOLUTION_PRESETS = [
   { id: '720p', label: '720p HD', width: 1280 },
@@ -40,9 +41,22 @@ function requireCamera() {
   return e;
 }
 
-export async function renderStill(opts: { width: number; height: number; format: 'png' | 'jpeg'; quality?: number; cameraId?: string | null } & RenderLook) {
+export async function renderStill(opts: { width: number; height: number; format: 'png' | 'jpeg'; quality?: number; cameraId?: string | null; metalFxScale?: number } & RenderLook) {
   const e = requireCamera();
-  const blob = await e.screenshot(opts.width, opts.height, opts.format === 'png' ? 'image/png' : 'image/jpeg', opts.quality ?? 0.92, opts.cameraId, { motionBlur: opts.motionBlur, quality: opts.renderQuality });
+  const type = opts.format === 'png' ? 'image/png' : 'image/jpeg';
+  let blob: Blob;
+  const s = opts.metalFxScale ?? 1;
+  if (s < 1 && metalFxSpatialAvailable()) {
+    // native iPad host only: render the still at the input size, then MTLFXSpatialScaler in the
+    // host upscales it once to the output size. Lossless PNG goes over the bridge.
+    const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+    const input = await e.screenshot(even(opts.width * s), even(opts.height * s), 'image/png', 1, opts.cameraId, { motionBlur: opts.motionBlur, quality: opts.renderQuality, nativeResolution: true });
+    const r = await nativeUpscaleImage(input, opts.width, opts.height, type, opts.quality ?? 0.92);
+    blob = r.blob;
+    useEditor.getState().toast(`${r.executed}: ${r.inputWidth}×${r.inputHeight} → ${r.outputWidth}×${r.outputHeight}${r.gpuMs != null ? ` · ${r.gpuMs.toFixed(1)} ms GPU` : ''}`, 'success');
+  } else {
+    blob = await e.screenshot(opts.width, opts.height, type, opts.quality ?? 0.92, opts.cameraId, { motionBlur: opts.motionBlur, quality: opts.renderQuality });
+  }
   downloadBlob(blob, `${safeFileName(useEditor.getState().project.name)}-${stamp()}.${opts.format === 'png' ? 'png' : 'jpg'}`);
   return blob;
 }

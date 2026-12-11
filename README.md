@@ -68,4 +68,7 @@ Production as one process: `npm run build && STATIC_DIR=dist npm run server`. Se
 | [docs/CONTROLS.md](docs/CONTROLS.md) | Desktop, touch, gamepad and pen controls, layouts |
 | [docs/CAMERA_CONTROLS.md](docs/CAMERA_CONTROLS.md) | Camera Controls bar: Manual / Preview / Keyframe Edit, keyframe tools, resets, autofocus, focus pull |
 | [docs/BACKEND.md](docs/BACKEND.md) | REST API, configuration, storage layout, PostgreSQL / S3 deployment |
+| [docs/DEPTH_OF_FIELD.md](docs/DEPTH_OF_FIELD.md) | Physical depth of field, bokeh shapes, quality levels, TAA history resets |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Adaptive performance manager, render scale, on-demand rendering, device-loss recovery, measured results |
+| [docs/METALFX.md](docs/METALFX.md) | Upscaling: browser upscalers, runtime status, native iPad host and Apple MetalFX (scaffold, untested) |
 | [docs/TESTING.md](docs/TESTING.md) | Automated tests and the manual QA checklist |

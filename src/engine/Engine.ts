@@ -54,7 +54,20 @@ import { configureDecoders } from './Decoders';
 import { GlobalIllumination } from './gi/GlobalIllumination';
 import { DEFAULT_GI } from '@/project/types';
 import { Kit } from './Kit';
-import { CineView, QUALITY_PRESETS, type QualitySettings } from './CineView';
+import { CineView, QUALITY_PRESETS, type QualitySettings, type UpscaleState } from './CineView';
+
+export interface UpscaleStatus {
+  mode: 'browser' | 'native';
+  backend: 'webgpu' | 'webgl2';
+  gpu: string;
+  gpuFamilies: string[] | null;
+  /** what the viewport upscaler did on the last frame */
+  viewport: UpscaleState;
+  scale: number;
+  metalfx: { available: boolean; spatial: boolean; temporal: boolean; reason: string | null; viewport: false; viewportReason: string; lastRun: MetalFxRun | null };
+  thermal: 'nominal' | 'fair' | 'serious' | 'critical' | 'unavailable';
+  lowPowerMode: boolean | null;
+}
 import { AdaptiveGovernor, IdleTracker, SessionTrend, effectiveQuality, ladderNotes } from './PerformanceManager';
 import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
@@ -99,7 +112,8 @@ import {
   type V3
 } from './SurfaceSnap';
 
-import { chooseBackends, isBlackFrame, type Backend } from './RendererHealth';
+import { chooseBackends, isBlackFrame, probeWebGL2, type Backend } from './RendererHealth';
+import { nativeState, type MetalFxRun } from '@/platform/NativeBridge';
 export { preferredBackend, setPreferredBackend, type Backend } from './RendererHealth';
 
 export interface EngineStats {
@@ -800,7 +814,7 @@ export class Engine {
   /**
    * Spot / point light shadow maps don't depend on the view, so they are re-rendered only when
    * the scene changed, while something moves (playback, animation, drive, gizmo drag — every 2nd
-   * / 3rd frame at adaptive levels 3 / 5) and at least twice a second: orbiting a static set costs
+   * / 3rd frame at adaptive levels 3 / 5) and at least every 2 s: orbiting a static set costs
    * no local shadow passes. Captures render them every frame.
    */
   private throttleShadows(s: EditorState, scene: SceneDoc) {
@@ -1416,8 +1430,49 @@ export class Engine {
     g.target = this.quality.targetFps;
     // loading hitches (new textures / buffers) and idle keep-alive frames are not judged
     const skip = document.hidden || this.idleT.idle || performance.now() - this.resChangedAt < 2500;
+    // native iPad host only: a serious / critical thermal state counts as a frame-rate miss, so
+    // Auto steps down before iPadOS throttles the GPU (the browser has no thermal API)
+    const thermal = nativeState().caps?.thermalState;
+    if (thermal === 'serious' || thermal === 'critical') fps = Math.min(fps, g.target * 0.75);
     const lv = g.push({ fps, cpuMs, gpuMs, cap: this.quality.fpsLimit, skip });
     if (lv !== null) this.applyLevel();
+  }
+
+  /**
+   * Upscaling status for the Graphics dialog, from runtime state only: the render targets of the
+   * last frame, the backend that was created and what the native host answered. MetalFX is never
+   * reported from settings: in Browser Mode it is always unavailable.
+   */
+  upscaleStatus(): UpscaleStatus {
+    const ns = nativeState();
+    const view = this.view.upscaleState();
+    if (!this.gpuInfo && this.backend === 'webgl2') {
+      const p = probeWebGL2();
+      this.gpuInfo = p.renderer ?? '';
+    }
+    const c = ns.caps;
+    const browserReason = 'Browsers cannot access Apple MetalFX (MTLFXSpatialScaler / MTLFXTemporalScaler); it needs the native iPad host app (native/ios).';
+    return {
+      mode: ns.native ? 'native' : 'browser',
+      backend: this.backend,
+      gpu: c?.gpu || this.gpuInfo || 'unavailable',
+      gpuFamilies: c?.gpuFamilies ?? null,
+      viewport: view,
+      scale: view.outputWidth ? view.inputWidth / view.outputWidth : 1,
+      metalfx: ns.native
+        ? {
+            available: !!c?.metalfx.framework,
+            spatial: !!c?.metalfx.spatial,
+            temporal: !!c?.metalfx.temporal,
+            reason: c ? c.metalfx.reason ?? null : ns.error ?? 'Waiting for the native host',
+            viewport: false,
+            viewportReason: 'WKWebView renders WebGPU in the WebKit GPU process; the app cannot hand those frames to MetalFX. The viewport uses the browser upscaler.',
+            lastRun: ns.lastRun
+          }
+        : { available: false, spatial: false, temporal: false, reason: browserReason, viewport: false, viewportReason: browserReason, lastRun: null },
+      thermal: c ? c.thermalState : 'unavailable',
+      lowPowerMode: c ? c.lowPowerMode : null
+    };
   }
 
   private sampleTrend(fps: number, cpuMs: number, gpuMs: number | null, st: { drawCalls: { total?: number; forward: number }; frame: { primitives?: number }; vram?: { tex?: number; vb?: number; ib?: number } }) {
@@ -3894,7 +3949,7 @@ export class Engine {
    * (shutter angle / fps, or the shutter speed), centred on the frame. `quality: 'final'` renders
    * with the Ultra Cinematic settings for the duration of the render, then restores the editor's.
    */
-  async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal; motionBlur?: number; quality?: 'preview' | 'final' }) {
+  async renderSequence(opts: { width: number; height: number; frames: number[]; cameraId?: string | null; onFrame: (canvas: HTMLCanvasElement, index: number, frame: number) => Promise<void> | void; warmup?: number; signal?: AbortSignal; motionBlur?: number; quality?: 'preview' | 'final'; nativeResolution?: boolean }) {
     // one capture at a time: a second request waits (concurrent captures would fight over the
     // canvas size, the frame and the quality settings)
     const prev = this.renderLock;
@@ -3922,6 +3977,9 @@ export class Engine {
       this.applyAnisotropy();
       this.applyShadowCap(true);
     }
+    // frames handed to the native MetalFX upscaler are rendered at their own size (render scale
+    // 100 %), so the image is upscaled once, by MetalFX, never by the browser first
+    if (opts.nativeResolution) this.quality = { ...this.quality, upscaler: 'native' };
     try {
       if (samples <= 1) return await this.renderFrames(opts);
       const acc = document.createElement('canvas');
@@ -3950,8 +4008,8 @@ export class Engine {
         }
       });
     } finally {
+      if (opts.quality === 'final' || opts.nativeResolution) this.quality = editorQuality;
       if (opts.quality === 'final') {
-        this.quality = editorQuality;
         this.applyAnisotropy();
         this.applyShadowCap(true);
       }
@@ -4038,7 +4096,7 @@ export class Engine {
   }
 
   /** Still frame from the active camera at the given size → PNG/JPEG blob. */
-  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null, render: { motionBlur?: number; quality?: 'preview' | 'final'; signal?: AbortSignal } = {}): Promise<Blob> {
+  async screenshot(width: number, height: number, type: 'image/png' | 'image/jpeg' = 'image/png', quality = 0.92, cameraId?: string | null, render: { motionBlur?: number; quality?: 'preview' | 'final'; signal?: AbortSignal; nativeResolution?: boolean } = {}): Promise<Blob> {
     let out: Blob | null = null;
     await this.renderSequence({
       width,

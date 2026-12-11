@@ -56,11 +56,14 @@ export function ladderNotes(base: QualitySettings, level: number): string[] {
 
 // ───────────────────────────── dynamic resolution ─────────────────────────────
 
-export type DrsMode = 'auto' | '100' | '90' | '80' | '70' | 'custom';
+export type DrsMode = 'auto' | '100' | '90' | '80' | '75' | '70' | '67' | '50' | 'custom';
+
+/** Fixed render scales offered next to Auto (70 % is kept for the tablet presets). */
+export const DRS_FIXED = ['100', '90', '80', '75', '70', '67', '50'] as const;
 
 export function drsMode(q: QualitySettings): DrsMode {
   if (q.dynamicResolution ?? q.adaptive) return 'auto';
-  for (const v of ['100', '90', '80', '70'] as const) if (Math.abs(q.renderScale - Number(v) / 100) < 0.005) return v;
+  for (const v of DRS_FIXED) if (Math.abs(q.renderScale - Number(v) / 100) < 0.005) return v;
   return 'custom';
 }
 

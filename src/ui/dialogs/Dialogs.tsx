@@ -1,4 +1,4 @@
-import { drsMode, withDrsMode, type DrsMode } from '@/engine/PerformanceManager';
+import { DRS_FIXED, drsMode, withDrsMode, type DrsMode } from '@/engine/PerformanceManager';
 import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
 import { SketchfabBrowser } from './SketchfabBrowser';
 import { EnvironmentImportDialog } from './EnvironmentImportDialog';
@@ -18,6 +18,7 @@ import { Button, Modal, NumberField, Select, Slider, Tabs, Toggle, cx } from '..
 import { Icon } from '../components/Icon';
 import { ImportDropZone } from '../panels/AssetPanels';
 import { CloudSync } from './CloudSync';
+import { UpscalingSection, useNativeState } from './UpscalingSection';
 
 const S = () => useEditor.getState();
 const close = () => S().setUi({ dialog: null });
@@ -170,19 +171,12 @@ export function GraphicsDialog() {
               ))}
             </span>
           </label>
-          <label className="block" title="Auto: adaptive quality lowers the resolution first when the frame rate drops. A fixed value keeps the resolution; adaptive quality then only trims effects.">
-            Dynamic resolution
+          <label className="block" title="Auto: adaptive quality lowers the resolution first when the frame rate drops (GPU time and FPS; on the native iPad app also the thermal state). A fixed value keeps the resolution; adaptive quality then only trims effects.">
+            Render scale
             <Select
               value={drsMode(q)}
               onChange={(v: DrsMode) => apply(withDrsMode(q, v))}
-              options={[
-                { value: 'auto', label: 'Auto (adaptive)' },
-                { value: '100', label: '100 %' },
-                { value: '90', label: '90 %' },
-                { value: '80', label: '80 %' },
-                { value: '70', label: '70 %' },
-                { value: 'custom', label: `Custom (${Math.round(q.renderScale * 100)} %, slider)` }
-              ]}
+              options={[{ value: 'auto' as DrsMode, label: 'Auto (adaptive)' }, ...DRS_FIXED.map((v) => ({ value: v as DrsMode, label: `${v} %` })), { value: 'custom' as DrsMode, label: `Custom (${Math.round(q.renderScale * 100)} %, slider)` }]}
             />
           </label>
           <label className="block">
@@ -252,6 +246,7 @@ export function GraphicsDialog() {
           <Toggle label="Render on demand when idle" checked={q.onDemand ?? true} onChange={(v) => apply({ onDemand: v })} />
           <Toggle label="Performance overlay" checked={useEditor.getState().overlays.stats} onChange={(v) => S().setOverlay('stats', v)} />
         </div>
+        <UpscalingSection e={e} q={q} apply={apply} />
         <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
           <div className="flex items-center justify-between">
             <span>
@@ -327,6 +322,10 @@ export function RenderDialog() {
   const [support, setSupport] = useState<Awaited<ReturnType<typeof videoSupport>> | null>(null);
   const abort = useRef<AbortController | null>(null);
   const size = useMemo(() => sizeForCamera(res, camId || null), [res, camId]);
+  const native = useNativeState();
+  const [mfxScale, setMfxScale] = useState(1);
+  const mfxOk = !!native.caps?.metalfx.spatial;
+  const mfxWhy = !native.native ? 'browsers cannot access Apple MetalFX; it needs the native iPad app.' : native.caps ? (native.caps.metalfx.reason ?? 'MTLFXSpatialScaler is not supported on this GPU.') : (native.error ?? 'waiting for the native host…');
   useEffect(() => void videoSupport(size.width, size.height).then(setSupport), [size.width, size.height]);
   const seconds = (range[1] - range[0]) / scene.timeline.fps;
   const run = async () => {
@@ -335,7 +334,7 @@ export function RenderDialog() {
     setProgress({ p: 0, label: 'Preparing…' });
     try {
       if (tab === 'still') {
-        await renderStill({ width: size.width, height: size.height, format: fmt, cameraId: camId || null, motionBlur: blur, renderQuality: rq });
+        await renderStill({ width: size.width, height: size.height, format: fmt, cameraId: camId || null, motionBlur: blur, renderQuality: rq, metalFxScale: mfxOk ? mfxScale : 1 });
         S().toast('Image saved', 'success');
       } else if (tab === 'video') {
         const r = await renderVideo({ width: size.width, height: size.height, fps, startFrame: range[0], endFrame: range[1], cameraId: camId || null, container, includeAudio: audio, quality, motionBlur: blur, renderQuality: rq, signal: ac.signal, onProgress: (p, label) => setProgress({ p, label }) });
@@ -425,17 +424,36 @@ export function RenderDialog() {
           {blur > 1 && ` Motion blur averages ${blur} renders spread over each camera's shutter (angle ÷ fps, e.g. 180° at 24 fps = 1/48 s), so rendering takes about ${blur}× longer.`}
         </div>
         {tab === 'still' ? (
-          <label className="block w-40">
-            Format
-            <Select
-              value={fmt}
-              onChange={setFmt}
-              options={[
-                { value: 'png', label: 'PNG (lossless)' },
-                { value: 'jpeg', label: 'JPEG' }
-              ]}
-            />
-          </label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              Format
+              <Select
+                value={fmt}
+                onChange={setFmt}
+                options={[
+                  { value: 'png', label: 'PNG (lossless)' },
+                  { value: 'jpeg', label: 'JPEG' }
+                ]}
+              />
+            </label>
+            <label className="block" title={mfxOk ? 'Renders the still smaller and lets MTLFXSpatialScaler in the iPad app upscale it once to the output size.' : mfxWhy}>
+              MetalFX Spatial upscale
+              {mfxOk ? (
+                <Select
+                  value={mfxScale}
+                  onChange={(v) => setMfxScale(Number(v))}
+                  options={[
+                    { value: 1, label: 'Off (render at output size)' },
+                    { value: 0.75, label: 'Render 75 % → MetalFX' },
+                    { value: 0.67, label: 'Render 67 % → MetalFX' },
+                    { value: 0.5, label: 'Render 50 % → MetalFX' }
+                  ]}
+                />
+              ) : (
+                <div className="mt-0.5 rounded bg-ink-900 px-1.5 py-1 text-[11px] text-ink-400">Unavailable — {mfxWhy}</div>
+              )}
+            </label>
+          </div>
         ) : (
           <>
             <div className="grid gap-2 sm:grid-cols-3">

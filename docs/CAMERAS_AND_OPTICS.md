@@ -61,16 +61,16 @@ artistic controls for the real-time simulation, not manufacturer data.
 
 * The camera's vertical FOV and gate aspect drive the PlayCanvas camera; the viewport shows the
   gate with masking, frame lines and composition guides.
-* Depth of field: the engine's DOF effect keeps a sharp zone centred between the thin-lens near
-  and far limits and ramps to the maximum blur, sized from the blur disc of a point at infinity
-  in output pixels. This approximates the *amount* and *falloff* of blur; it is a
-  post-process, so partial occlusion and true bokeh shapes at edges are not physically exact.
+* Depth of field: a physically based CoC per pixel from the depth buffer and the thin-lens
+  equation (`physicalDof`: focus distance and blur of a point at infinity as a fraction of the
+  gate), with near / far separation and shaped bokeh. See [DEPTH_OF_FIELD.md](DEPTH_OF_FIELD.md).
+  It is still a post-process: objects hidden behind a sharp foreground cannot be revealed.
 * Breathing changes the effective focal length (and so the FOV) as focus is pulled.
 * Distortion is a radial post effect; vignetting, chromatic aberration (fringing) and lens
   flares are screen-space effects.
 * **Anamorphic** lenses desqueeze the horizontal field and enable horizontal streak flares.
-  Oval bokeh, curved-field and mumps distortion are *not* reproduced; this is stated in the
-  inspector.
+  Oval bokeh is simulated (bokeh shape *Anamorphic*, stretched by the squeeze); curved-field and
+  mumps distortion are *not* reproduced; this is stated in the inspector.
 * Warnings: aperture outside the lens range, focus closer than the minimum focus distance,
   sensor mode larger than the lens image circle, frame rate above the body's listed maximum.
 
