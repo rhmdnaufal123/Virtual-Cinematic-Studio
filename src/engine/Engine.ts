@@ -4157,10 +4157,10 @@ export class Engine {
   }
 
   /** Loaded clips and bones of an imported model (Character inspector). */
-  modelRuntime(objectId: string): { state: ModelView['loadState']; clips: Array<{ name: string; duration: number }>; bones: string[] } | null {
+  modelRuntime(objectId: string): { state: ModelView['loadState']; clips: Array<{ name: string; duration: number }>; bones: string[]; tree: Array<{ name: string; depth: number }>; time: number } | null {
     const v = this.views.get(objectId);
     if (!(v instanceof ModelView)) return null;
-    return { state: v.loadState, clips: v.clips(), bones: v.boneNames() };
+    return { state: v.loadState, clips: v.clips(), bones: v.boneNames(), tree: v.boneTree(), time: v.clipTimeNow() };
   }
 
   /** Small thumbnail (data URL) of the active camera, for storyboard cards. */

@@ -872,6 +872,28 @@ export class ModelView extends ObjectView {
     return [...this.bones.keys()];
   }
 
+  /** Current clip time (s) of the active clip, or 0. */
+  clipTimeNow(): number {
+    return this.model?.anim?.baseLayer?.activeStateCurrentTime ?? 0;
+  }
+
+  /** Skeleton hierarchy (depth-first), depth counted in bones (non-bone nodes in between are skipped). */
+  boneTree(): Array<{ name: string; depth: number }> {
+    const set = new Set([...this.bones.values()].map((b) => b.e));
+    const isRoot = (e: Entity) => {
+      for (let p = e.parent as Entity | null; p; p = p.parent as Entity | null) if (set.has(p)) return false;
+      return true;
+    };
+    const out: Array<{ name: string; depth: number }> = [];
+    const walk = (e: Entity, depth: number) => {
+      const bone = set.has(e);
+      if (bone) out.push({ name: e.name, depth });
+      for (const c of e.children) walk(c as Entity, bone ? depth + 1 : depth);
+    };
+    for (const b of set) if (isRoot(b)) walk(b, 0);
+    return out;
+  }
+
   /**
    * One state per clip in an explicit graph. (The engine's automatic graph is only built for clip
    * names without a dot, so "mixamo.com" clips never played.) The view sets the clip time every

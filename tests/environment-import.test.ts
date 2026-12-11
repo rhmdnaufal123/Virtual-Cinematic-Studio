@@ -86,9 +86,9 @@ describe('environment analysis (Sketchfab-style GLB: cm geometry under a 0.01 ro
 describe('Sketchfab catalogue', () => {
   it('covers locations, outdoor, architecture, film sets and asset types', () => {
     const labels = SKETCHFAB_CATALOG.map((g) => g.label);
-    expect(labels).toEqual(['3D Locations', 'Outdoor', 'Architectural', 'Film & Photo Locations', 'Asset types']);
+    expect(labels).toEqual(['3D Locations', 'Outdoor', 'Architectural', 'Film & Photo Locations', 'Characters — Human', 'Characters — Professional', 'Characters — Fantasy & other', 'Asset types']);
     const all = SKETCHFAB_CATALOG.flatMap((g) => g.items.map((i) => i.label));
-    for (const l of ['Modern House', 'Living Room', 'Bathroom', 'City Street', 'Industrial Area', 'Building Exterior', 'Rooftop', 'Green Screen', 'Podcast Studio', 'Vehicles', 'Characters', 'Full Environments']) expect(all).toContain(l);
+    for (const l of ['Modern House', 'Living Room', 'Bathroom', 'City Street', 'Industrial Area', 'Building Exterior', 'Rooftop', 'Green Screen', 'Podcast Studio', 'Vehicles', 'Characters (all)', 'Full Environments']) expect(all).toContain(l);
   });
 
   it('builds official search URLs from filters', () => {

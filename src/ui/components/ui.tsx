@@ -5,10 +5,11 @@ export function cx(...c: Array<string | false | null | undefined>) {
   return c.filter(Boolean).join(' ');
 }
 
-export function Button({ children, onClick, variant = 'default', size = 'md', className, disabled, title, type = 'button' }: { children: ReactNode; onClick?: () => void; variant?: 'default' | 'primary' | 'ghost' | 'danger'; size?: 'sm' | 'md'; className?: string; disabled?: boolean; title?: string; type?: 'button' | 'submit' }) {
+export function Button({ children, onClick, variant = 'default', size = 'md', className, disabled, title, type = 'button', 'data-testid': testId }: { children: ReactNode; onClick?: () => void; variant?: 'default' | 'primary' | 'ghost' | 'danger'; size?: 'sm' | 'md'; className?: string; disabled?: boolean; title?: string; type?: 'button' | 'submit'; 'data-testid'?: string }) {
   return (
     <button
       type={type}
+      data-testid={testId}
       title={title}
       disabled={disabled}
       onClick={onClick}

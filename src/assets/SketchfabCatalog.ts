@@ -19,6 +19,8 @@ export interface CatalogItem {
   category?: string;
   /** a full place (rooms, streets, sets) rather than a single asset */
   environment?: boolean;
+  /** a character (people, professions, creatures): rig / animation info and the rig filter matter */
+  character?: boolean;
 }
 
 export interface CatalogGroup {
@@ -28,6 +30,7 @@ export interface CatalogGroup {
 }
 
 const loc = (id: string, label: string, q: string, category = 'architecture'): CatalogItem => ({ id, label, q, category, environment: true });
+const chr = (id: string, label: string, q: string, category = 'people'): CatalogItem => ({ id, label, q, category, character: true });
 const asset = (id: string, label: string, q: string, category?: string, environment = false): CatalogItem => ({ id, label, q, category, environment });
 
 export const SKETCHFAB_CATALOG: CatalogGroup[] = [
@@ -106,12 +109,59 @@ export const SKETCHFAB_CATALOG: CatalogGroup[] = [
     ]
   },
   {
+    id: 'char-human',
+    label: 'Characters — Human',
+    items: [
+      chr('char-male-adult', 'Male Adult', 'man'),
+      chr('char-female-adult', 'Female Adult', 'woman'),
+      chr('char-male-child', 'Male Child', 'boy child'),
+      chr('char-female-child', 'Female Child', 'girl child'),
+      chr('char-elderly-male', 'Elderly Male', 'old man'),
+      chr('char-elderly-female', 'Elderly Female', 'old woman'),
+      chr('char-teen', 'Teenager', 'teenager'),
+      chr('char-realistic', 'Realistic Human', 'realistic human'),
+      chr('char-stylized', 'Stylized Human', 'stylized character', 'characters-creatures'),
+      chr('char-lowpoly', 'Low Poly Human', 'low poly character', 'characters-creatures')
+    ]
+  },
+  {
+    id: 'char-pro',
+    label: 'Characters — Professional',
+    items: [
+      chr('char-doctor', 'Doctor', 'doctor'),
+      chr('char-nurse', 'Nurse', 'nurse'),
+      chr('char-pharmacist', 'Pharmacist', 'pharmacist'),
+      chr('char-patient', 'Patient', 'patient hospital'),
+      chr('char-police', 'Police Officer', 'police officer'),
+      chr('char-firefighter', 'Firefighter', 'firefighter'),
+      chr('char-teacher', 'Teacher', 'teacher'),
+      chr('char-scientist', 'Scientist', 'scientist'),
+      chr('char-engineer', 'Engineer', 'engineer worker'),
+      chr('char-business', 'Business Person', 'businessman business suit'),
+      chr('char-photographer', 'Photographer', 'photographer'),
+      chr('char-film-crew', 'Film Crew', 'cameraman film crew')
+    ]
+  },
+  {
+    id: 'char-other',
+    label: 'Characters — Fantasy & other',
+    items: [
+      chr('char-fantasy', 'Fantasy', 'fantasy character', 'characters-creatures'),
+      chr('char-scifi', 'Sci-Fi', 'sci-fi character', 'characters-creatures'),
+      chr('char-robot', 'Robot', 'robot', 'characters-creatures'),
+      chr('char-creature', 'Creature', 'creature', 'characters-creatures'),
+      chr('char-monster', 'Monster', 'monster', 'characters-creatures'),
+      chr('char-alien', 'Alien', 'alien', 'characters-creatures'),
+      chr('char-historical', 'Historical', 'historical medieval character', 'characters-creatures')
+    ]
+  },
+  {
     id: 'assets',
     label: 'Asset types',
     items: [
       asset('props', 'Props', 'prop'),
       asset('furniture', 'Furniture', 'furniture', 'furniture-home'),
-      asset('characters', 'Characters', 'character', 'characters-creatures'),
+      { ...asset('characters', 'Characters (all)', 'character', 'characters-creatures'), character: true },
       asset('vehicles', 'Vehicles', 'vehicle', 'cars-vehicles'),
       asset('buildings', 'Buildings', 'building', 'architecture', true),
       asset('interiors', 'Interiors', 'interior', 'architecture', true),
@@ -146,9 +196,15 @@ export interface SfFilters {
   motion: 'any' | 'animated' | 'static';
   pbr: 'any' | 'pbr' | 'non-pbr';
   sort: 'relevance' | 'likes' | 'views' | 'recent';
+  /** 'yes' = rigged only (server-side `rigged=true`) */
+  rigged: 'any' | 'yes';
+  /** search keywords, not a Sketchfab field */
+  style: 'any' | 'realistic' | 'stylized' | 'lowpoly';
+  /** search keywords, not a Sketchfab field (the real rig is analysed on import) */
+  body: 'any' | 'humanoid' | 'non-humanoid';
 }
 
-export const DEFAULT_SF_FILTERS: SfFilters = { category: '', downloadable: 'yes', license: 'any', poly: 'any', maxTexture: 0, maxSizeMB: 0, motion: 'any', pbr: 'any', sort: 'relevance' };
+export const DEFAULT_SF_FILTERS: SfFilters = { category: '', downloadable: 'yes', license: 'any', poly: 'any', maxTexture: 0, maxSizeMB: 0, motion: 'any', pbr: 'any', sort: 'relevance', rigged: 'any', style: 'any', body: 'any' };
 
 /** Official search URL for a query + filters. */
 export function sketchfabSearchUrl(query: string, f: SfFilters, count = 24): string {
@@ -157,11 +213,14 @@ export function sketchfabSearchUrl(query: string, f: SfFilters, count = 24): str
   if (f.downloadable === 'yes') u.searchParams.set('downloadable', 'true');
   u.searchParams.set('count', String(count));
   const cat = catalogItem(f.category);
-  const q = [query.trim(), cat?.q ?? ''].filter(Boolean).join(' ');
+  const style = { any: '', realistic: 'realistic', stylized: 'stylized', lowpoly: 'low poly' }[f.style ?? 'any'];
+  const body = { any: '', humanoid: 'humanoid', 'non-humanoid': 'creature' }[f.body ?? 'any'];
+  const q = [query.trim(), cat?.q ?? '', style, body].filter(Boolean).join(' ');
   if (q) u.searchParams.set('q', q);
   if (cat?.category) u.searchParams.set('categories', cat.category);
   if (f.license !== 'any' && f.license !== 'commercial') u.searchParams.set('license', f.license);
   if (f.motion !== 'any') u.searchParams.set('animated', String(f.motion === 'animated'));
+  if (f.rigged === 'yes') u.searchParams.set('rigged', 'true');
   if (f.poly === 'low') u.searchParams.set('max_face_count', '10000');
   if (f.poly === 'medium') {
     u.searchParams.set('min_face_count', '10000');
@@ -222,18 +281,31 @@ export interface SfDetails {
   categories: string[];
   tags: string[];
   description: string;
+  /**
+   * Rig before download: 'confirmed' when the page came from a `rigged=true` search (Sketchfab
+   * filtered it), 'tagged' when the author tagged it as rigged, else 'unknown'. The real
+   * skeleton is analysed on import; nothing here assumes a rig.
+   */
+  rig: 'confirmed' | 'tagged' | 'unknown';
+  /** from tags only (null = no hint); the import analyses the skeleton */
+  bodyHint: 'humanoid' | 'non-humanoid' | null;
 }
+
+const RIG_TAG = /^(rigged|rig|rigging|mixamo|armature|skeleton|skinned|humanoid-rig)$/i;
+const HUMANOID_TAG = /^(human|humanoid|man|woman|male|female|people|person|boy|girl|character-human)$/i;
+const NON_HUMANOID_TAG = /^(animal|creature|quadruped|dog|cat|horse|bird|fish|insect|dragon|monster|vehicle)$/i;
 
 export function polyClass(faces: number | null | undefined): SfDetails['polyClass'] {
   if (faces == null) return null;
   return faces <= 10_000 ? 'low' : faces < 100_000 ? 'medium' : 'high';
 }
 
-export function modelDetails(m: SfModel): SfDetails {
+export function modelDetails(m: SfModel, opts: { riggedSearch?: boolean } = {}): SfDetails {
   const a = m.archives ?? {};
   const glb = a.glb ?? a.gltf ?? null;
   const thumbs = [...(m.thumbnails?.images ?? [])].sort((x, y) => x.width - y.width);
   const faces = glb?.faceCount ?? m.faceCount ?? null;
+  const tags = (m.tags ?? []).map((t) => t.slug ?? t.name ?? '').filter(Boolean);
   return {
     faces,
     vertices: glb?.vertexCount ?? m.vertexCount ?? null,
@@ -251,7 +323,9 @@ export function modelDetails(m: SfModel): SfDetails {
     downloadableOnSite: m.isDownloadable !== false,
     categories: (m.categories ?? []).map((c) => c.name ?? c.slug ?? '').filter(Boolean),
     tags: (m.tags ?? []).map((t) => t.name ?? t.slug ?? '').filter(Boolean),
-    description: (m.description ?? '').slice(0, 600)
+    description: (m.description ?? '').slice(0, 600),
+    rig: opts.riggedSearch ? 'confirmed' : tags.some((t) => RIG_TAG.test(t)) || /\brigged\b/i.test(m.name) ? 'tagged' : 'unknown',
+    bodyHint: tags.some((t) => HUMANOID_TAG.test(t)) ? 'humanoid' : tags.some((t) => NON_HUMANOID_TAG.test(t)) ? 'non-humanoid' : null
   };
 }
 
@@ -262,6 +336,7 @@ export function passesClientFilters(d: SfDetails, commercialUse: boolean | null,
   if (f.maxTexture > 0 && d.textureMaxRes != null && d.textureMaxRes > f.maxTexture) return false;
   if (f.motion === 'animated' && !d.animated) return false;
   if (f.motion === 'static' && d.animated) return false;
+  if (f.rigged === 'yes' && d.rig === 'unknown') return false;
   return true;
 }
 

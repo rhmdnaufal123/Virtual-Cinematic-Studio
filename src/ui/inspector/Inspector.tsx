@@ -24,6 +24,7 @@ import { applyBody, applyLens, focusOnObject, keyProperty, keySelection, lookThr
 import { Badge, Button, ColorField, Empty, KeyButton, NumberField, Row, Section, Select, Slider, TextField, Toggle, Vec3Field, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { MaterialEditor } from './MaterialEditor';
+import { CharacterSections } from './CharacterInspector';
 import { ObjectPicker } from '../components/ObjectPicker';
 import { FocusPanel, FocusPullPanel } from '../camera/CameraControls';
 import { EnvironmentEditor } from './EnvironmentEditor';
@@ -999,13 +1000,9 @@ function ModelInspector({ obj }: { obj: ObjectOfKind<'model'> }) {
         ) : (
           <div className="text-[11px] text-amber-300">Asset missing from the project.</div>
         )}
-        {!!asset?.stats?.animations?.length && (
-          <Row label="Animation">
-            <Select value={obj.data.clip ?? ''} onChange={(v) => upd<'model'>(obj.id, (d) => void (d.clip = v || null))} options={[{ value: '', label: 'None' }, ...asset.stats.animations.map((a) => ({ value: a, label: a }))]} />
-          </Row>
-        )}
         <PhysicsRow selfId={obj.id} value={obj.data.physics} body={obj.data.body} onChange={(v) => upd<'model'>(obj.id, (d) => void (d.physics = v))} onBody={(r, key) => upd<'model'>(obj.id, (d) => r((d.body ??= {})), key ? `body-${key}-${obj.id}` : undefined)} />
       </Section>
+      <CharacterSections obj={obj} info={asset?.stats?.character} />
       <MaterialEditor value={obj.data.material} fallbackColor="#bfbfbf" onChange={(m, key) => upd<'model'>(obj.id, (d) => void (d.material = m), key ? `${key}-${obj.id}` : undefined)} />
     </>
   );

@@ -303,3 +303,28 @@ describe('clip playback', () => {
     expect(clipTime(7.3, 2, 1.5, 0, true)).toBe(clipTime(7.3, 2, 1.5, 0, true));
   });
 });
+
+import { DEFAULT_SF_FILTERS, SKETCHFAB_CATALOG, modelDetails, passesClientFilters, sketchfabSearchUrl, type SfModel } from '@/assets/SketchfabCatalog';
+
+describe('Sketchfab characters', () => {
+  it('has the human, professional and fantasy character categories', () => {
+    const ids = SKETCHFAB_CATALOG.flatMap((g) => g.items.filter((i) => i.character).map((i) => i.label));
+    for (const l of ['Male Adult', 'Female Child', 'Elderly Female', 'Teenager', 'Low Poly Human', 'Doctor', 'Nurse', 'Pharmacist', 'Patient', 'Police Officer', 'Film Crew', 'Robot', 'Alien', 'Historical']) expect(ids).toContain(l);
+  });
+
+  it('rigged filter is sent to the API; style / humanoid are keywords', () => {
+    const u = new URL(sketchfabSearchUrl('', { ...DEFAULT_SF_FILTERS, category: 'char-doctor', rigged: 'yes', style: 'stylized', body: 'humanoid' }));
+    expect(u.searchParams.get('rigged')).toBe('true');
+    expect(u.searchParams.get('categories')).toBe('people');
+    expect(u.searchParams.get('q')).toBe('doctor stylized humanoid');
+  });
+
+  it('never assumes a rig: confirmed only from a rigged search, tagged from tags, else unknown', () => {
+    const m: SfModel = { uid: 'x', name: 'Guy', viewerUrl: '', tags: [{ slug: 'character' }] };
+    expect(modelDetails(m).rig).toBe('unknown');
+    expect(modelDetails(m, { riggedSearch: true }).rig).toBe('confirmed');
+    expect(modelDetails({ ...m, tags: [{ slug: 'rigged' }, { slug: 'woman' }] }).rig).toBe('tagged');
+    expect(modelDetails({ ...m, tags: [{ slug: 'woman' }] }).bodyHint).toBe('humanoid');
+    expect(passesClientFilters(modelDetails(m), true, { ...DEFAULT_SF_FILTERS, rigged: 'yes' })).toBe(false);
+  });
+});

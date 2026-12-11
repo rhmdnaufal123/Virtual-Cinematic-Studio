@@ -6,6 +6,13 @@ import { createId, makeObject, transform } from '@/project/defaults';
 import { importProjectFile } from '@/project/ProjectIO';
 import type { AssetLicense, AssetMeta, AssetType, Vec3T } from '@/project/types';
 import { buildGlb, gltfExtensionReport, gltfStats, packGltf, parseGlb, type GltfJson, type MeshInput } from './GlbWriter';
+import { analyseCharacter } from './CharacterAnalysis';
+
+/** Mesh / material counts plus the character analysis (rig, clips, blendshapes) of a GLB. */
+export function modelStats(glb: Uint8Array) {
+  const { json, bin } = parseGlb(glb);
+  return { ...gltfStats(json), character: analyseCharacter(json, bin) };
+}
 import { parseCube } from '@/rendering/CubeLut';
 import { isSplatPly, parseMtl, parseObj, parsePlyMesh, parseStl, readPlyHeader } from './MeshParsers';
 
@@ -156,7 +163,7 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
       for (const b of json.buffers ?? []) if (b.uri && !b.uri.startsWith('data:')) consumed.add(byName.get(decodeURIComponent(b.uri).split('/').pop()!.toLowerCase())!);
       for (const i of json.images ?? []) if (i.uri && !i.uri.startsWith('data:')) consumed.add(byName.get(decodeURIComponent(i.uri).split('/').pop()!.toLowerCase())!);
       const { glb, missing } = await packGltf(json, resolve);
-      const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart], { type: 'model/gltf-binary' }), stats: gltfStats(json), description: json.asset?.copyright ? `© ${json.asset.copyright}` : '' });
+      const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart], { type: 'model/gltf-binary' }), stats: modelStats(glb), description: json.asset?.copyright ? `© ${json.asset.copyright}` : '' });
       doPlace(meta, opts.point);
       results.push({ file: f.name, ok: true, message: missing.length ? `Imported, but missing: ${missing.join(', ')} (drop them together with the .gltf)` : 'glTF packed to GLB', assetId: meta.id });
     } catch (e) {
@@ -175,7 +182,7 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
       const extent = extentOf(meshes);
       const scale = extent > 50 ? 0.01 : 1; // centimetre-authored OBJs
       const glb = buildGlb(meshes);
-      const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart], { type: 'model/gltf-binary' }), stats: gltfStats(parseGlb(glb).json) });
+      const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart], { type: 'model/gltf-binary' }), stats: modelStats(glb) });
       doPlace(meta, opts.point, scale);
       results.push({ file: f.name, ok: true, message: `OBJ converted to GLB${mtlFile ? ' with MTL colours' : ''}${scale !== 1 ? ' (scaled ×0.01, looked like cm units)' : ''}. Texture maps from MTL are not converted — assign them in the material editor.`, assetId: meta.id, scale });
     } catch (e) {
@@ -191,7 +198,7 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
         const bytes = new Uint8Array(await f.arrayBuffer());
         const info = parseGlb(bytes);
         const ext = gltfExtensionReport(info.json);
-        const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: f.name.split('/').pop()!, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), stats: gltfStats(info.json), description: info.json.asset?.copyright ? `© ${info.json.asset.copyright}` : '' });
+        const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: f.name.split('/').pop()!, data: new Blob([bytes as BlobPart], { type: 'model/gltf-binary' }), stats: modelStats(bytes), description: info.json.asset?.copyright ? `© ${info.json.asset.copyright}` : '' });
         doPlace(meta, opts.point);
         results.push({ file: f.name, ok: true, message: gltfImportMessage(ext), assetId: meta.id });
       } else if (e === 'stl') {
@@ -199,7 +206,7 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
         const extent = extentOf(meshes);
         const scale = extent > 20 ? 0.001 : 1;
         const glb = buildGlb(meshes);
-        const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart]), stats: gltfStats(parseGlb(glb).json) });
+        const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart]), stats: modelStats(glb) });
         doPlace(meta, opts.point, scale);
         results.push({ file: f.name, ok: true, message: `STL converted (Z-up → Y-up${scale !== 1 ? ', mm → m' : ''})`, assetId: meta.id, scale });
       } else if (e === 'ply') {
@@ -212,7 +219,7 @@ export async function importFiles(files: File[], opts: { place?: boolean; point?
         } else {
           const meshes = parsePlyMesh(bytes);
           const glb = buildGlb(meshes);
-          const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart]), stats: gltfStats(parseGlb(glb).json) });
+          const meta = await storeAsset({ name: base(f.name), type: 'model', fileName: `${base(f.name)}.glb`, data: new Blob([glb as BlobPart]), stats: modelStats(glb) });
           doPlace(meta, opts.point);
           results.push({ file: f.name, ok: true, message: 'PLY mesh converted to GLB', assetId: meta.id });
         }

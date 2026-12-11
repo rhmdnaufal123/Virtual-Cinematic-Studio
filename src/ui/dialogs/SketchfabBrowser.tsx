@@ -34,11 +34,16 @@ interface Entry {
   d: SfDetails;
   lic: AssetLicense;
 }
-const entryOf = (m: SfModel): Entry => ({
+const entryOf = (m: SfModel, riggedSearch = false): Entry => ({
   m,
-  d: modelDetails(m),
+  d: modelDetails(m, { riggedSearch }),
   lic: sfLicense(m)
 });
+const RIG_LABEL: Record<SfDetails['rig'], string> = {
+  confirmed: 'Rigged (Sketchfab rigged filter)',
+  tagged: 'Tagged as rigged by the author — checked on import',
+  unknown: 'Not stated — the skeleton is detected on import'
+};
 const thumbOf = (m: SfModel) => {
   const t = [...(m.thumbnails?.images ?? [])].sort((a, b) => a.width - b.width);
   return t.find((x) => x.width >= 256)?.url ?? t.at(-1)?.url ?? null;
@@ -60,6 +65,8 @@ export function SketchfabBrowser() {
     category: initialCategory
   }));
   const [models, setModels] = useState<SfModel[]>([]);
+  /** the loaded pages came from a rigged=true search */
+  const [riggedPages, setRiggedPages] = useState(false);
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -95,6 +102,7 @@ export function SketchfabBrowser() {
     try {
       const page = await sketchfabPage(url, ac.signal);
       setModels((prev) => (append ? [...prev, ...page.results] : page.results));
+      setRiggedPages(new URL(url).searchParams.get('rigged') === 'true');
       setNext(page.next);
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
@@ -110,7 +118,7 @@ export function SketchfabBrowser() {
     return () => clearTimeout(t);
   }, [q, f, tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const entries = useMemo(() => models.map(entryOf), [models]);
+  const entries = useMemo(() => models.map((m) => entryOf(m, riggedPages)), [models, riggedPages]);
   const visible = useMemo(() => entries.filter((e) => passesClientFilters(e.d, e.lic.commercialUse, f)), [entries, f]);
   const hidden = entries.length - visible.length;
   const isFav = (uid: string) => favs.some((x) => x.uid === uid);
@@ -181,6 +189,11 @@ export function SketchfabBrowser() {
             {e.d.sizeBytes != null && <Badge title="GLB download size">{formatBytes(e.d.sizeBytes)}</Badge>}
             {!!e.d.textureMaxRes && <Badge title={`${e.d.textureCount ?? '?'} textures, largest ${e.d.textureMaxRes}px`}>{e.d.textureMaxRes >= 1024 ? `${Math.round(e.d.textureMaxRes / 1024)}K` : e.d.textureMaxRes} tex</Badge>}
             {e.d.animated && <Badge tone="info">Animated</Badge>}
+            {e.d.rig !== 'unknown' && (
+              <Badge tone="info" title={RIG_LABEL[e.d.rig]}>
+                Rigged{e.d.rig === 'tagged' ? '?' : ''}
+              </Badge>
+            )}
             <Badge tone={e.lic.commercialUse === false ? 'warn' : 'ok'} title={e.lic.name}>
               {shortLicense(e.lic.name).slice(0, 14)}
             </Badge>
@@ -328,9 +341,37 @@ export function SketchfabBrowser() {
                     { value: 'recent', label: 'Newest' }
                   ]}
                 />
+                <Select
+                  value={f.rigged}
+                  onChange={(v) => set('rigged', v)}
+                  options={[
+                    { value: 'any', label: 'Rigged or not' },
+                    { value: 'yes', label: 'Rigged only' }
+                  ]}
+                />
+                <Select
+                  value={f.style}
+                  onChange={(v) => set('style', v)}
+                  options={[
+                    { value: 'any', label: 'Any style' },
+                    { value: 'realistic', label: 'Realistic (keyword)' },
+                    { value: 'stylized', label: 'Stylized (keyword)' },
+                    { value: 'lowpoly', label: 'Low poly (keyword)' }
+                  ]}
+                />
+                <Select
+                  value={f.body}
+                  onChange={(v) => set('body', v)}
+                  options={[
+                    { value: 'any', label: 'Humanoid or not' },
+                    { value: 'humanoid', label: 'Humanoid (keyword)' },
+                    { value: 'non-humanoid', label: 'Non-humanoid (keyword)' }
+                  ]}
+                />
               </div>
               <div className="text-[10px] text-ink-400">
                 {cat?.environment ? 'Full locations import best with “Import as environment” (separate, editable parts). ' : ''}
+                {cat?.character ? 'Characters: “Rigged only” uses Sketchfab’s rig filter; style and humanoid are search keywords. The skeleton, clips and blendshapes are analysed on import. ' : ''}
                 File size and texture size are checked on each page of results (Sketchfab’s search doesn’t filter them)
                 {hidden > 0 ? ` — ${hidden} hidden on loaded pages` : ''}.
               </div>
@@ -433,7 +474,15 @@ export function SketchfabBrowser() {
               <span className="text-ink-400">Formats</span>
               <span>{sel.d.formats.length ? sel.d.formats.join(', ') : '—'}</span>
               <span className="text-ink-400">Animation</span>
-              <span>{sel.d.animated ? `${sel.m.animationCount} clip(s)` : 'static'}</span>
+              <span>{sel.d.animated ? `${sel.m.animationCount} clip(s)` : 'none listed'}</span>
+              <span className="text-ink-400">Rig</span>
+              <span title={RIG_LABEL[sel.d.rig]}>{sel.d.rig === 'confirmed' ? 'Rigged' : sel.d.rig === 'tagged' ? 'Tagged “rigged”' : 'Detected on import'}</span>
+              {sel.d.bodyHint && (
+                <>
+                  <span className="text-ink-400">Body (tags)</span>
+                  <span>{sel.d.bodyHint === 'humanoid' ? 'Humanoid' : 'Non-humanoid'}</span>
+                </>
+              )}
               {sel.d.categories.length > 0 && (
                 <>
                   <span className="text-ink-400">Category</span>
@@ -473,11 +522,13 @@ export function SketchfabBrowser() {
                   <Icon name="link" size={12} /> Sketchfab page
                 </a>
                 <Button size="sm" variant={cat?.environment ? 'default' : 'primary'} disabled={!check?.ok} onClick={() => void doImport(false)}>
-                  Import as object
+                  {cat?.character ? 'Import character' : 'Import as object'}
                 </Button>
-                <Button size="sm" variant={cat?.environment ? 'primary' : 'default'} disabled={!check?.ok} onClick={() => void doImport(true)}>
-                  Import as environment
-                </Button>
+                {!cat?.character && (
+                  <Button size="sm" variant={cat?.environment ? 'primary' : 'default'} disabled={!check?.ok} onClick={() => void doImport(true)}>
+                    Import as environment
+                  </Button>
+                )}
                 <Button size="sm" onClick={() => fav(sel)}>
                   {isFav(sel.m.uid) ? '★ Favourite' : '☆ Add to favourites'}
                 </Button>
