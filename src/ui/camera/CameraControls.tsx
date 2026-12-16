@@ -38,6 +38,7 @@ import type { FocusSettings, Interpolation, ObjectOfKind } from '@/project/types
 import { Icon } from '../components/Icon';
 import { Button, NumberField, Select, Slider, Toggle, cx } from '../components/ui';
 import { ObjectPicker } from '../components/ObjectPicker';
+import { useUiCustom, type CameraBarGroup } from '../adaptive/uiCustom';
 
 const INTERPS = Object.keys(INTERPOLATION_LABELS) as Interpolation[];
 const MODE_LABEL: Record<CameraControlMode, string> = { manual: 'Manual', preview: 'Animation Preview', keyframe: 'Keyframe Edit' };
@@ -144,23 +145,30 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
   const short = layout !== 'desktop';
   const afOn = f.mode !== 'manual';
   const afState = fui && fui.cameraId === cam?.id ? fui : null;
+  const hidden = useUiCustom((s) => s.custom.hiddenGroups);
+  const show = (g: CameraBarGroup) => !hidden.includes(g);
 
   return (
-    <div className={floating ? 'pointer-events-auto relative max-w-full overflow-hidden rounded-xl border border-ink-700 bg-ink-900/90 shadow-lg backdrop-blur' : 'relative z-20 shrink-0 border-b border-ink-700 bg-ink-900'} data-testid="camera-controls" data-floating={floating || undefined}>
+    <div className={floating ? 'ui-scale pointer-events-auto relative max-w-full overflow-hidden rounded-xl border border-ink-700 bg-ink-900/90 shadow-lg backdrop-blur' : 'ui-scale relative z-20 shrink-0 border-b border-ink-700 bg-ink-900'} data-testid="camera-controls" data-floating={floating || undefined}>
       <div className="flex items-center gap-0.5 overflow-x-auto px-1.5 py-1 [scrollbar-width:thin]" role="toolbar" aria-label="Camera Controls">
         {layout === 'desktop' && <span className="mr-1 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-ink-400">Camera Controls</span>}
         {/* 1. camera select + live status */}
+        {show('camera') && (<>
         <TB icon="camera" label={cam ? cam.name : 'No camera'} title="Camera Select — the camera these controls act on" onClick={toggle('camera')} active={open?.id === 'camera'} testid="cc-camera" short={phone}>
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: live && cam ? '#34d399' : '#4b5563' }} title={live ? 'Looking through this camera' : 'Not looking through it'} />
           <Icon name="chevdown" size={11} />
         </TB>
         <Sep />
+        </>)}
         {/* 2–4. control modes */}
+        {show('modes') && (<>
         <TB icon="hand" label="Manual" title="Manual Mode — drive the camera with joysticks, keys, mouse or gamepad; its keys don't move it" active={mode === 'manual'} onClick={() => setCameraMode('manual')} disabled={!cam} testid="cc-manual" short={short} />
         <TB icon={playing ? 'pause' : 'play'} label="Preview" title={playing ? 'Animation Preview — pause' : 'Animation Preview — play the animation; the camera follows its keys'} active={mode === 'preview'} onClick={() => setCameraMode('preview')} disabled={!cam} testid="cc-preview" short={short} />
         <TB icon="keyedit" label="Keyframe Edit" title="Keyframe Edit — show the animation at the playhead, move the camera and update the key" active={mode === 'keyframe'} onClick={() => setCameraMode('keyframe')} disabled={!cam} testid="cc-keyframe" short={short} />
         <Sep />
+        </>)}
         {/* 5–6. focus */}
+        {show('focus') && (<>
         <TB title={`Autofocus (${afOn ? FOCUS_MODE_LABELS[f.mode] : 'off'}) — turns autofocus on; choose AF / AF-C / AF-S, area and tracking`} active={afOn} onClick={(e) => (cam && !afOn && setFocusMode(cam.id, 'af'), toggle('af')(e))} disabled={!cam} testid="cc-af">
           <span className="text-[11px] font-bold tracking-wide">{afOn ? FOCUS_MODE_LABELS[f.mode] : 'AF'}</span>
           {afOn && <span className="h-2 w-2 rounded-full" style={{ background: FOCUS_STATE_COLOR[afState?.state ?? 'idle'] }} data-testid="cc-af-state" data-state={afState?.state ?? 'idle'} />}
@@ -173,8 +181,9 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
           </TB>
         )}
         <Sep />
+        </>)}
         {/* keyframes */}
-        {!phone && (
+        {!phone && show('keys') && (
           <>
             <TB icon="stepb" title="Previous camera keyframe" onClick={() => stepCameraKeyframe(-1)} disabled={!cam || !keys.length} testid="cc-key-prev" />
             <TB icon="keyadd" label="Add Key" title="Add Keyframe — the camera's pose, focus, focal length and aperture at the playhead (control stays manual)" onClick={addCameraKeyframe} disabled={!cam} testid="cc-key-add" short={short} />
@@ -184,7 +193,7 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
             <Sep />
           </>
         )}
-        {phone && (
+        {phone && show('keys') && (
           <>
             <TB icon="keyadd" title="Add Keyframe — the camera's pose, focus, focal length and aperture at the playhead" onClick={addCameraKeyframe} disabled={!cam} testid="cc-key-add" />
             {cam && (
@@ -196,10 +205,11 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
           </>
         )}
         {/* 7–8. reset + settings */}
-        <TB icon="reset" label="Reset" title="Reset Camera — speed, position or everything" onClick={toggle('reset')} active={open?.id === 'reset'} testid="cc-reset" short={short} />
-        <TB icon="settings" label={phone ? undefined : 'Settings'} title="Camera Settings — movement, reset, keyframes, focus and focus pull" onClick={toggle('settings')} active={open?.id === 'settings'} testid="cc-settings" short={short} />
-        {phone && <TB icon="more" title="More: keyframes and manual focus" onClick={toggle('more')} active={open?.id === 'more'} testid="cc-more" />}
+        {show('reset') && <TB icon="reset" label="Reset" title="Reset Camera — speed, position or everything" onClick={toggle('reset')} active={open?.id === 'reset'} testid="cc-reset" short={short} />}
+        {show('settings') && <TB icon="settings" label={phone ? undefined : 'Settings'} title="Camera Settings — movement, reset, keyframes, focus and focus pull" onClick={toggle('settings')} active={open?.id === 'settings'} testid="cc-settings" short={short} />}
+        {phone && show('settings') && <TB icon="more" title="More: keyframes and manual focus" onClick={toggle('more')} active={open?.id === 'more'} testid="cc-more" />}
         {/* status */}
+        {show('status') ? (
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-[10px]" data-testid="cc-status">
           {cam && <StatusChip tone={mode === 'manual' ? 'ok' : mode === 'preview' ? 'info' : 'accent'}>{phone ? MODE_LABEL[mode].split(' ')[0] : MODE_LABEL[mode]}</StatusChip>}
           {playing && <StatusChip tone="info">Playing</StatusChip>}
@@ -217,6 +227,7 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
             </span>
           )}
         </div>
+        ) : <div className="ml-auto" />}
       </div>
 
       {open?.id === 'camera' && (

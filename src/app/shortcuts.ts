@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { cyclePresentation } from '@/ui/adaptive/uiCustom';
 import { useEditor } from './store';
 import { addCamera, captureShot, deleteSelection, duplicateSelection, focusSelection, keySelection, snapSelection, toggleFocusView } from './actions';
 import { saveProject } from '@/project/ProjectIO';
@@ -38,6 +39,11 @@ export function useShortcuts() {
         if (k === 'i') return handled(), s.setUi({ dialog: 'import' });
         if (k === 'r') return handled(), s.setUi({ dialog: 'render' });
         if (k === 'c' && e.shiftKey) return handled(), addCamera({ fromView: true });
+        if (k === 'l' && e.shiftKey) {
+          handled();
+          const next = cyclePresentation();
+          return s.toast(`Interface: ${next === 'auto' ? 'Auto (follow this device)' : next[0].toUpperCase() + next.slice(1)}`, 'info', 1500);
+        }
         return;
       }
       if (e.altKey) return;
@@ -46,7 +52,8 @@ export function useShortcuts() {
         case 'Backspace':
           return handled(), deleteSelection();
         case 'Escape':
-          if (s.ui.dialog) return;
+          // Escape that closes a dialog or an open menu must not also clear the selection
+          if (s.ui.dialog || document.querySelector('[role=menu]')) return;
           if (s.ui.focusView && !s.selection.length) return toggleFocusView(false);
           return s.select([]);
         case ' ':
@@ -127,6 +134,7 @@ export const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['O', 'Toggle fly / orbit mode'],
       ['F', 'Frame selection'],
       ['Shift+F', 'Fullscreen viewport (Esc leaves)'],
+      ['Ctrl+Shift+L', 'Switch interface: Auto → Desktop → Tablet → Phone'],
       ['Gamepad', 'Left stick move · right stick look · triggers up/down']
     ]
   ],

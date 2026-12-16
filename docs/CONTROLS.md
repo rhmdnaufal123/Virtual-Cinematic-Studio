@@ -169,6 +169,7 @@ device) · Render. On phones the screenshot, preview and project settings button
 | Numpad 5 / 0 / 7 / 1 / 3 | Perspective / camera / top / front / side |
 | P | Picture-in-picture camera preview |
 | Ctrl+Shift+C | New camera from the current view |
+| Ctrl+Shift+L | Switch interface: Auto → Desktop → Tablet → Phone (top-bar interface button) |
 | Space | Play / pause |
 | , / . | Previous / next frame |
 | Home / End | Start / end |

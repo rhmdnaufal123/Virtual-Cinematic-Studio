@@ -1,6 +1,7 @@
 import { DRS_FIXED, drsMode, withDrsMode, type DrsMode } from '@/engine/PerformanceManager';
 import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
 import { SketchfabBrowser } from './SketchfabBrowser';
+import { CustomizeUiDialog } from './CustomizeUiDialog';
 import { EnvironmentImportDialog } from './EnvironmentImportDialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, useScene } from '@/app/store';
@@ -751,6 +752,8 @@ export function Dialogs() {
 function MainDialog() {
   const d = useEditor((s) => s.ui.dialog);
   switch (d) {
+    case 'customizeUi':
+      return <CustomizeUiDialog />;
     case 'welcome':
       return <WelcomeDialog />;
     case 'templates':

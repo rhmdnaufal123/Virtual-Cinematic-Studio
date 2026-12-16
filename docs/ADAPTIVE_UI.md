@@ -23,11 +23,48 @@ fine, hover), touch points and pixel density:
 One rAF-coalesced listener set (resize, orientationchange, visualViewport, pointer media
 queries) feeds `useLayoutInfo()` / `useLayoutMode()`; components re-render only when the mode or
 size changes, never per frame. `<html>` gets `data-platform`, `data-layout-mode` and `--app-vh`.
-Settings → Layout → *Presentation* overrides the detection (`vcs.layoutOverride`).
+Settings → Layout → *Presentation*, the top-bar interface button and Ctrl/Cmd+Shift+L override the
+detection (`vcs.layoutOverride`; see below).
 
 `App.tsx` keeps `<main>` (viewport, PlayCanvas canvas) at the same position in the React tree in
 every mode, so rotating or resizing re-arranges the panels around it without remounting the
 engine (checked in the E2E test: the canvas element survives rotation).
+
+## Switching the interface by hand and customising it
+
+**Switch button.** The top bar has an interface button on every layout (`LayoutSwitcher.tsx`).
+It shows the device icon and *Auto · Desktop / Tablet / Phone*; the icon turns accent-coloured
+when a presentation is forced. Its menu has *Auto (follow this device)*, *Desktop*, *Tablet*,
+*Phone*, the saved UI presets and *Customize UI…*. Phone landscape has no top bar, so the same
+entries are in the ☰ main menu. **Ctrl/Cmd+Shift+L** cycles Auto → Desktop → Tablet → Phone. On a
+tablet or phone, Settings → Layout also has *Customize UI…*. Switching only changes the
+presentation: the scene, the selection, the camera and the canvas are kept (checked in the E2E
+test).
+
+**Customize UI dialog** (`CustomizeUiDialog.tsx`, store `uiCustom.ts`):
+
+| Group | Settings |
+| --- | --- |
+| Interface layout | Auto / Desktop / Tablet / Phone; control size (auto, touch 44 px, compact) |
+| Theme | Studio (default), Midnight (true black), Slate (softer grey); 7 accent colours or any colour |
+| Size | Panel scale 0.85–1.3× (top bar, Camera Controls, library, inspector, timeline, storyboard, tablet rail and docks). The viewport keeps its own resolution. |
+| Desktop arrangement | Mirror (library on the right, inspector on the left); library and inspector width (also by dragging the panel's inner edge) |
+| Show / hide | Camera Controls bar; viewport toolbar; each Camera Controls group (camera select, modes, focus, keyframe buttons, reset, settings, status) |
+| My UI presets | Save under a name (same name replaces it), apply (also from the switch menu), delete; export / import as `vcs-ui.json`; reset to default (keeps the presets) |
+
+How it works: the theme and accent overwrite the Tailwind 4 colour variables
+(`--color-ink-*`, `--color-accent`, `--color-accent-600`) on `<html>`, so every existing utility
+(`bg-ink-850`, `text-accent`, `bg-accent/10`, …) follows; the Studio theme removes the overrides.
+Panel scale is CSS `zoom` through `--ui-scale` on the panels only; a drag on a panel edge divides
+the pointer movement by the scale so the edge stays under the pointer. Everything is kept per
+device in `localStorage` (`vcs.uiCustom`, `vcs.uiPresets`; the presentation in
+`vcs.layoutOverride`, the control size in `vcs.ui`). Nothing is written to the project or the
+scene.
+
+Limits: there is no light theme (some panels and the viewport overlays use fixed dark colours);
+the order of panels and toolbar buttons cannot be rearranged (only mirrored and hidden); the
+`zoom` scaling was checked in Chromium only (Safari has supported `zoom` for a long time, but it
+was not tested on a real iPad).
 
 ## Workspace store (`workspace.ts`)
 
@@ -110,6 +147,11 @@ selected subject relative to the active camera.
 - Unit: `tests/adaptive-layout.test.ts` — layout classification (phones, iPads, desktop, touch
   monitor, override), split presets, sheet snapping, gesture classification, workspace
   persistence and reset.
+- Unit: `tests/ui-custom.test.ts` — customisation sanitising (clamps, unknown values), theme
+  variables written / cleared, camera-bar groups, presets (save / replace by name / apply /
+  delete), export → import round trip, foreign files refused, the Ctrl+Shift+L cycle.
+- E2E for the switch button and the Customize UI dialog (38 checks, desktop 1440 × 900 and
+  iPhone 13 emulation): see `docs/TESTING.md`.
 - E2E (Playwright, Chromium with SwiftShader, device emulation; not real devices): phone
   portrait / landscape, iPad Pro 11 landscape / portrait, desktop 1440 × 900 — overlap and
   offscreen checks of the floating controls, sheets, tabs, asset thumbnails, quick lighting

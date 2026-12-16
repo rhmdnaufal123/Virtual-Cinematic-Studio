@@ -6,7 +6,7 @@ import { Viewport } from '@/ui/viewport/Viewport';
 import { ViewportToolbar } from '@/ui/viewport/ViewportToolbar';
 import { ViewportContextMenu } from '@/ui/viewport/ContextMenu';
 import { MainMenu, TopBar } from '@/ui/layout/TopBar';
-import { LeftSidebar } from '@/ui/layout/LeftSidebar';
+import { LeftSidebar, SideResize } from '@/ui/layout/LeftSidebar';
 import { Toasts } from '@/ui/layout/Toasts';
 import { SaveCard } from '@/ui/layout/SaveCard';
 import { ImportQueue } from '@/ui/layout/ImportQueue';
@@ -14,6 +14,7 @@ import { Inspector } from '@/ui/inspector/Inspector';
 import { Timeline } from '@/ui/timeline/Timeline';
 import { useLayoutInfo } from '@/ui/adaptive/layoutMode';
 import { useWorkspace } from '@/ui/adaptive/workspace';
+import { applyUiCustom, bindDensity, useUiCustom } from '@/ui/adaptive/uiCustom';
 import { openInspector } from '@/ui/adaptive/routing';
 import { PhoneNav, PhoneSheet, PhoneToolStrip, PhoneViewportOverlay } from '@/ui/adaptive/PhoneShell';
 import { FloatingInspector, TabletLeftDock, TabletRail, TabletRightDock, TabletSheet, TabletTimelineDock, TabletViewportOverlay } from '@/ui/adaptive/TabletShell';
@@ -31,6 +32,11 @@ import { restoreLastProject, startAutosave } from '@/project/ProjectIO';
 import { PROJECT_TEMPLATES } from '@/project/Templates';
 import { AudioManager } from '@/audio/AudioManager';
 import type { Vec3T } from '@/project/types';
+
+// this device's interface look (theme, accent, panel scale) before the first paint; UI presets
+// carry the control size, which lives in the editor store
+applyUiCustom(useUiCustom.getState().custom);
+bindDensity({ get: () => useEditor.getState().ui.density, set: (d) => useEditor.getState().setUi({ density: d }) });
 
 /** Save status (phone landscape tool column): amber = unsaved changes, green = saved. */
 function SaveDot() {
@@ -82,6 +88,8 @@ export function App() {
   // desktop: the library / inspector dock beside the viewport when there is room, else overlay
   const dock = !desktop || info.width >= 1000;
   const setUi = useEditor((s) => s.setUi);
+  const uc = useUiCustom((s) => s.custom);
+  const setUc = useUiCustom((s) => s.set);
   const tws = useWorkspace(useShallow((s) => ({ left: s.tablet.left, right: s.tablet.right, inspectorAs: s.tablet.inspectorAs })));
   const [ready, setReady] = useState(false);
   useShortcuts();
@@ -167,8 +175,23 @@ export function App() {
   const focus = ui.focusView;
   const bottomOpen = desktop && !focus && (ui.timelineOpen || ui.storyboardOpen);
   // docked panel widths: narrower in compact mode so the viewport keeps its room
-  const leftW = compactUi ? 248 : 300;
-  const rightW = compactUi ? 280 : 330;
+  const leftW = uc.leftW ?? (compactUi ? 248 : 300);
+  const rightW = uc.rightW ?? (compactUi ? 280 : 330);
+  // Customize UI: mirrored desktop (library right, inspector left)
+  const mirror = desktop && uc.mirror;
+  const inspectorAside = desktop && !focus && ui.rightOpen && (
+    <aside style={{ width: rightW }} className={cx('ui-scale flex shrink-0 flex-col border-ink-700 bg-ink-850', mirror ? 'border-r' : 'border-l', dock ? 'relative' : cx('absolute bottom-0 top-0 z-30 shadow-2xl', mirror ? 'left-0' : 'right-0'))} aria-label="Inspector" data-testid="inspector-panel" data-side={mirror ? 'left' : 'right'}>
+      {dock && <SideResize edge={mirror ? 'right' : 'left'} width={rightW} onWidth={(w) => setUc({ rightW: w })} min={240} max={600} />}
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-700 px-3">
+        <span className="text-[12px] font-semibold">Inspector</span>
+        <IconButton icon="x" size={14} title="Close inspector (N)" onClick={() => setUi({ rightOpen: false })} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Inspector />
+      </div>
+    </aside>
+  );
+  const library = desktop && !focus && <LeftSidebar overlay={!dock} width={leftW} side={mirror ? 'right' : 'left'} onWidth={(w) => setUc({ leftW: w })} />;
   // tablet docks never squeeze the viewport below ~55 % of the width
   // (both docks open: each gets at most a quarter of what is left, so the viewport keeps ~half the width)
   const bothDocks = tablet && landscape && !!tws.left && tws.right && tws.inspectorAs === 'side';
@@ -177,9 +200,9 @@ export function App() {
   return (
     <div className={cx('flex h-full flex-col overflow-hidden', !(phone && landscape) && 'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', desktop && 'pb-[env(safe-area-inset-bottom)]', touch && 'touch-ui', compactUi && 'compact-ui')} data-layout={platform} data-mode={info.mode} data-dock={dock ? 'docked' : 'overlay'}>
       {!focus && !(phone && landscape) && <TopBar compact={!desktop || compactUi} phone={phone} />}
-      {desktop && <CameraControlsBar layout="desktop" />}
+      {desktop && uc.cameraBar && <CameraControlsBar layout="desktop" />}
       <div className="relative flex min-h-0 flex-1">
-        {desktop && !focus && <LeftSidebar overlay={!dock} width={leftW} />}
+        {mirror ? inspectorAside : library}
         {tablet && !focus && <TabletRail portrait={!landscape} />}
         {tablet && !focus && landscape && <TabletLeftDock maxW={dockMax} />}
         {phone && landscape && !focus && (
@@ -193,7 +216,7 @@ export function App() {
         )}
         <main className="relative min-w-0 flex-1">
           <Viewport onReady={(e) => e.autoExposeCameras()} />
-          {!phone && <ViewportToolbar compact={!desktop || compactUi} />}
+          {!phone && uc.viewportToolbar && <ViewportToolbar compact={!desktop || compactUi} />}
           {ui.joysticks && <Joysticks />}
           {tablet && !focus && <TabletViewportOverlay />}
           {phone && !focus && <PhoneViewportOverlay landscape={landscape} />}
@@ -204,19 +227,9 @@ export function App() {
             </button>
           )}
         </main>
-        {desktop && !focus && ui.rightOpen && (
-          <aside style={{ width: rightW }} className={cx('flex shrink-0 flex-col border-l border-ink-700 bg-ink-850', !dock && 'absolute bottom-0 right-0 top-0 z-30 shadow-2xl')} aria-label="Inspector">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-ink-700 px-3">
-              <span className="text-[12px] font-semibold">Inspector</span>
-              <IconButton icon="x" size={14} title="Close inspector (N)" onClick={() => setUi({ rightOpen: false })} />
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <Inspector />
-            </div>
-          </aside>
-        )}
+        {mirror ? library : inspectorAside}
         {desktop && !focus && !ui.rightOpen && (
-          <button type="button" title="Open inspector (N)" onClick={() => setUi({ rightOpen: true })} className="ib absolute right-2 top-14 z-20 grid h-8 w-8 place-items-center rounded-md border border-ink-700 bg-ink-900/90 text-ink-200 hover:text-accent">
+          <button type="button" title="Open inspector (N)" onClick={() => setUi({ rightOpen: true })} data-testid="open-inspector" className={cx('ib absolute top-14 z-20 grid h-8 w-8 place-items-center rounded-md border border-ink-700 bg-ink-900/90 text-ink-200 hover:text-accent', mirror ? 'left-2' : 'right-2')}>
             <Icon name="settings" size={16} />
           </button>
         )}
@@ -237,9 +250,9 @@ export function App() {
         <>
           <ResizeHandle />
           <div className="flex shrink-0 flex-col" style={{ height: ui.timelineHeight }}>
-            {ui.storyboardOpen && <div className={cx('min-h-0', ui.timelineOpen ? 'h-1/2 border-b border-ink-700' : 'flex-1')}>{<Storyboard />}</div>}
+            {ui.storyboardOpen && <div className={cx('min-h-0 overflow-hidden', ui.timelineOpen ? 'h-1/2 border-b border-ink-700' : 'flex-1')}><div className="ui-scale h-[calc(100%/var(--ui-scale,1))]">{<Storyboard />}</div></div>}
             {ui.timelineOpen && (
-              <div className="min-h-0 flex-1">
+              <div className="ui-scale min-h-0 flex-1">
                 <Timeline compact={compactUi} />
               </div>
             )}

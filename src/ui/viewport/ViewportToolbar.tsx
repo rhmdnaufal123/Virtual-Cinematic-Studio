@@ -18,7 +18,7 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
   const scene = s.scene();
   const cams = scene.order.map((id) => scene.objects[id]).filter((o) => o?.kind === 'camera');
   return (
-    <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-start justify-between gap-2">
+    <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-start justify-between gap-2" data-testid="viewport-toolbar">
       <div className="pointer-events-auto flex flex-wrap items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900/90 p-0.5 shadow-lg backdrop-blur">
         <IconButton icon="cursor" title="Select (Q)" active={mode === 'select'} onClick={() => s.setGizmoMode('select')} />
         <IconButton icon="move" title="Move (W)" active={mode === 'translate'} onClick={() => s.setGizmoMode('translate')} />

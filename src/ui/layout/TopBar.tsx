@@ -1,4 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
+import { LayoutSwitcher, layoutMenuItems } from '../adaptive/LayoutSwitcher';
 import { useEditor, type Overlays } from '@/app/store';
 import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot, toggleFocusView } from '@/app/actions';
 import { saveSelectionAsPrefab } from '@/app/prefabs';
@@ -76,7 +77,9 @@ function buildMenus() {
     { heading: 'Interface' },
     { label: 'Auto (touch-sized on touch screens)', checked: ui.density === 'auto', onClick: () => s.setUi({ density: 'auto' }) },
     { label: 'Touch (44 px controls)', checked: ui.density === 'touch', onClick: () => s.setUi({ density: 'touch' }) },
-    { label: 'Compact (more viewport)', checked: ui.density === 'compact', onClick: () => s.setUi({ density: 'compact' }) }
+    { label: 'Compact (more viewport)', checked: ui.density === 'compact', onClick: () => s.setUi({ density: 'compact' }) },
+    { divider: true },
+    ...layoutMenuItems()
   ];
   const view: MenuItem[] = [
     { heading: 'Viewport' },
@@ -143,7 +146,7 @@ export function TopBar({ compact, phone = false }: { compact: boolean; phone?: b
   useEditor(useShallow((st) => [st.ui, st.history.past.length, st.history.future.length, st.selection.length, st.viewMode, st.multiView, st.pip, st.overlays, st.project.name, st.scene().name, st.dirty, st.lastSavedAt, st.playback.playing]));
   const { s, ui, dialog, file, edit, view, add, file2, help } = buildMenus();
   return (
-    <header data-testid="topbar" data-variant={phone ? 'phone' : compact ? 'compact' : 'full'} className="topbar flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
+    <header data-testid="topbar" data-variant={phone ? 'phone' : compact ? 'compact' : 'full'} className="topbar ui-scale flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
       <div className="mr-1 flex items-center gap-2 pr-1">
         <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-accent to-orange-600 text-ink-950">
           <Icon name="film" size={16} strokeWidth={2.2} />
@@ -185,6 +188,7 @@ export function TopBar({ compact, phone = false }: { compact: boolean; phone?: b
             <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
           </>
         )}
+        <LayoutSwitcher compact={compact} />
         <button type="button" onClick={() => dialog('render')} className="ib ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
           <Icon name="video" size={14} />
           {!compact && 'Render'}

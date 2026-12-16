@@ -109,6 +109,14 @@ input[type='range'] {
 .touch-ui .rail-overlay {
   left: 54px;
 }
+.touch-ui .rail-overlay-r {
+  right: 54px;
+}
+/* Customize UI → panel scale (top bar, camera controls, docked panels, timeline). CSS zoom keeps
+   layout and pointer coordinates consistent; a stretched panel keeps its container's height. */
+.ui-scale {
+  zoom: var(--ui-scale, 1);
+}
 .touch-ui summary {
   min-height: 44px;
 }

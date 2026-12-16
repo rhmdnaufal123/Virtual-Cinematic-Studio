@@ -65,7 +65,7 @@ export function TabletRail({ portrait }: { portrait: boolean }) {
   };
   const tlOpen = portrait ? t.sheet === 'timeline' : t.bottom;
   return (
-    <nav className="rail flex w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1.5 pl-[env(safe-area-inset-left)]" aria-label="Panels" data-testid="tablet-rail">
+    <nav className="rail ui-scale flex w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1.5 pl-[env(safe-area-inset-left)]" aria-label="Panels" data-testid="tablet-rail">
       {RAIL.map((id) => {
         const m = panelMeta(id);
         const on = isOpen(id);
@@ -121,9 +121,11 @@ export function TabletLeftDock({ maxW }: { maxW: number }) {
   return (
     <>
       <aside style={{ width: w }} className="flex shrink-0 flex-col bg-ink-850" aria-label={panelMeta(t.left).label} data-testid="tablet-left-dock">
+        <div className="ui-scale flex h-[calc(100%/var(--ui-scale,1))] min-h-0 flex-col">
         <DockHeader title={panelMeta(t.left).label} onClose={() => setTablet({ left: null, split: splitFor(null, t.right, t.bottom) })} />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <WsPanelContent panel={t.left} />
+        </div>
         </div>
       </aside>
       <DragHandle label="Left panel width" value={w} set={(v) => setTablet({ leftW: v })} min={Math.min(240, maxW)} max={maxW} dir={1} />
@@ -153,9 +155,11 @@ export function TabletRightDock({ maxW }: { maxW: number }) {
     <>
       <DragHandle label="Inspector width" value={w} set={(v) => setTablet({ rightW: v })} min={Math.min(260, maxW)} max={maxW} dir={-1} />
       <aside style={{ width: w }} className="flex shrink-0 flex-col bg-ink-850" aria-label="Inspector" data-testid="tablet-inspector">
+        <div className="ui-scale flex h-[calc(100%/var(--ui-scale,1))] min-h-0 flex-col">
         <DockHeader title={title} onClose={() => setTablet({ right: false, split: splitFor(t.left, false, t.bottom) })} />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <InspectorBody />
+        </div>
         </div>
       </aside>
     </>
@@ -253,7 +257,9 @@ export function TabletTimelineDock({ maxH }: { maxH: number }) {
     <>
       <DragHandle horizontal label="Timeline height" value={h} set={(v) => setTablet({ timelineH: v })} min={140} max={maxH} dir={-1} />
       <div className="flex shrink-0 flex-col" style={{ height: h }} data-testid="tablet-timeline">
-        <Timeline compact />
+        <div className="ui-scale flex h-[calc(100%/var(--ui-scale,1))] min-h-0 flex-col">
+          <Timeline compact />
+        </div>
       </div>
     </>
   );

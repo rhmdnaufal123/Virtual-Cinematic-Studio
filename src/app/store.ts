@@ -248,7 +248,7 @@ export interface EditorState {
     timelineOpen: boolean;
     timelineHeight: number;
     storyboardOpen: boolean;
-    dialog: null | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview' | 'sketchfab';
+    dialog: null | 'customizeUi' | 'welcome' | 'graphics' | 'export' | 'project' | 'import' | 'shortcuts' | 'render' | 'about' | 'templates' | 'projectSettings' | 'profile' | 'renderPreview' | 'sketchfab';
     joysticks: boolean;
     sheet: null | 'inspector' | 'library' | 'timeline' | 'storyboard';
     /** Interface density: auto (finger-sized on touch screens), touch (always) or compact. */

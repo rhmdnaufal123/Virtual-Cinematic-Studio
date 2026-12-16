@@ -62,6 +62,9 @@ export function SettingsPanel() {
             />
           </Row>
         )}
+        <Button size="sm" onClick={() => setUi({ dialog: 'customizeUi' })} data-testid="settings-customize-ui" title="Theme, accent colour, panel size, which bars and camera controls are shown, and saved UI presets">
+          Customize UI…
+        </Button>
         {info.platform !== 'desktop' && (
           <Button size="sm" onClick={() => confirm(`Reset the ${plat} workspace (panels, sizes, stick positions)? The scene is not changed.`) && ws.resetWorkspace(plat)} data-testid="reset-workspace">
             Reset {plat} workspace

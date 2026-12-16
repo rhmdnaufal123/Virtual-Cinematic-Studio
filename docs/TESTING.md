@@ -9,6 +9,7 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/ui-custom.test.ts` | UI customisation: invalid stored / imported values are clamped or dropped (scale 0.85–1.3, widths, theme, accent, groups); theme and accent write the Tailwind colour variables and Studio clears them; camera-bar groups toggle; presets save, replace by name, apply (look + presentation + control size) and delete; export → import round trip merges presets by name; non-JSON and foreign files are refused; Ctrl+Shift+L cycles Auto → Desktop → Tablet → Phone → Auto. |
 | `tests/autofocus-options.test.ts` | Autofocus follows the chosen options: every area samples exactly the shape drawn on the frame (spot, centre, wide, zone, touch, three sizes); Area size scales Wide and Zone; zones / touch points stay inside the frame; tracking only in AF / AF-C with a target; ray ↔ bone-segment distance; body-accurate hits on a skinned character (a ray beside the body inside its bounds passes). |
 | `tests/focus-animation.test.ts` | Animated focus evaluator: near ↔ far pulls in every curve hit the keys exactly and never hunt back; dioptre blending; step; target keys measured at the evaluated frame with a moving camera and a walking subject (offset included); pull from one moving subject to another; missing target → stored distance; transition time (hold, then exactly that long); uneven key spacing; play / pause-resume / shuffled scrubbing give identical values; keyed range; curve sampling; focus source priority (Animated / AF / Manual, AF returns after the range, held edits). |
 | `tests/environment-relight.test.ts` | Baked-lighting detection (plain PBR = none; unlit, lightmap on architecture, emitter, file lights; name / shared-image / majority rules; baked AO; colour named baked); material plan per mode (Scene relights unlit and zeroes lightmaps, emitters untouched; Preserve keeps the authored look with no scene shadows on lightmapped surfaces; Hybrid albedo and baked shares sum to 1); presets (Match no change, day → night hours in order, Studio template, HDRI needs an HDRI, Custom values); import stores mode and report. |
@@ -17,6 +18,26 @@
 `npm run build` runs `tsc -b` (strict TypeScript over `src` and `tests`) before the Vite build.
 
 ## Browser checks performed (headless Chromium, WebGL 2 fallback)
+
+Interface switch and UI customisation (38 checks, desktop 1440 × 900 and iPhone 13 emulation):
+
+* The top-bar button showed *Auto · Desktop*; its menu listed Auto / Desktop / Tablet / Phone /
+  Customize UI…; Tablet and Phone switched the shell on a desktop window and kept the scene, the
+  selection, the camera position and the same canvas element; in phone landscape (no top bar)
+  the ☰ menu carried the entries; the forced presentation was marked on the button and kept in
+  `localStorage`; Ctrl+Shift+L cycled Auto → Desktop → Tablet → Phone → Auto.
+* Customize UI: Midnight changed the real top-bar colour (rgb 11,13,16 → 5,6,7) and the cyan
+  accent coloured the switches (rgb 34,211,238); panel scale 1.2 made the library 300 → 360 px
+  while its height stayed the column height, the viewport still filled the middle and the page
+  did not overflow; Mirror put the library right and the inspector left; the keyframe and status
+  groups, the viewport toolbar and then the whole Camera Controls bar were hidden; a preset was
+  saved, exported (`kind: vcs-ui`), the look reset (presets kept), the preset applied from the
+  switch menu, the exported file imported after a full reset, and a foreign file refused with a
+  message; dragging the library edge 60 px at scale 1.2 widened it by 60 px on screen; none of
+  this changed the scene, selection or camera; the look survived a reload; the forced tablet
+  layout at scale 1.2 did not overflow; on the phone the button and Settings → *Customize UI…*
+  worked; no page errors.
+* Escape that closes a menu no longer also clears the selection (found by this test).
 
 Camera Controls (scripts drive the real toolbar buttons and read the store and engine):
 
