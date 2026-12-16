@@ -202,6 +202,13 @@ export interface EditorState {
   overlays: Overlays;
   multiView: boolean;
   pip: boolean;
+  /**
+   * PiP render quality: 'match' = the Camera Preview pipeline and quality at the PiP's displayed
+   * size; 'performance' = half resolution, no TAA / SSAO, lower DOF quality (shown as reduced);
+   * 'custom' = the Camera Preview quality at a chosen width (height from the gate aspect).
+   */
+  pipQuality: PipQuality;
+  setPipQuality: (p: Partial<PipQuality>) => void;
   /** Active terrain / vegetation brush (Environment → Terrain & vegetation); null = normal editing. */
   terrainBrush: TerrainBrush | null;
   /** Character being driven with WASD / joystick (Inspector → Drive); recording writes keys while the timeline plays. */
@@ -355,6 +362,18 @@ function saveUiPrefs(ui: EditorState['ui']) {
   }
 }
 
+export type PipQuality = { mode: 'match' | 'performance' | 'custom'; width: number };
+const PIP_PREFS_KEY = 'vcs.pipQuality';
+export function loadPipQuality(): PipQuality {
+  try {
+    const v = JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(PIP_PREFS_KEY)) || 'null');
+    if (v && ['match', 'performance', 'custom'].includes(v.mode)) return { mode: v.mode, width: Math.min(3840, Math.max(160, Number(v.width) || 960)) };
+  } catch {
+    /* corrupt: default */
+  }
+  return { mode: 'match', width: 960 };
+}
+
 const CAM_PREFS_KEY = 'vcs.camControl';
 function loadCamPrefs(): Partial<CameraControlSettings> {
   try {
@@ -426,6 +445,7 @@ export const useEditor = create<EditorState>()(
     tod: { playing: false, speed: 15, target: null },
     aimPick: null,
     meter: { mode: 'evaluative', spot: null, picking: false },
+    pipQuality: loadPipQuality(),
     shading: 'lit',
     nav: { ...DEFAULT_NAV },
     playback: { playing: false, frame: 0, speed: 1 },
@@ -687,6 +707,14 @@ export const useEditor = create<EditorState>()(
     setViewMode: (v) => set((st) => void (st.viewMode = v)),
     setOverlay: (k, v) => set((st) => void (st.overlays[k] = v)),
     setMeter: (p) => set((st) => void Object.assign(st.meter, p)),
+    setPipQuality: (p) => {
+      set((st) => void Object.assign(st.pipQuality, p));
+      try {
+        localStorage.setItem(PIP_PREFS_KEY, JSON.stringify(get().pipQuality));
+      } catch {
+        /* not kept */
+      }
+    },
     setUi: (p) => {
       set((st) => void Object.assign(st.ui, p));
       if (UI_PREF_FIELDS.some((k) => k in p)) saveUiPrefs(get().ui);

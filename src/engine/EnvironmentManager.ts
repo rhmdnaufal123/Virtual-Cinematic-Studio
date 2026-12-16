@@ -143,6 +143,59 @@ export class EnvironmentManager {
     frame.addEffect(this.sky);
   }
 
+  /** Other camera frames (the PiP) that show the same dynamic sky and fog as the main view. */
+  private mirrors: Array<{ frame: CameraFrame; sky: DynamicSkyEffect }> = [];
+
+  /**
+   * Gives another camera frame its own copy of the dynamic sky (a camera without the effect would
+   * render the sky as the still environment atlas, without haze or moving clouds). The copy does
+   * not drive the sun light and does not generate the scene's environment lighting: the main
+   * view's sky does both, once.
+   */
+  attachFrame(frame: CameraFrame) {
+    const sky = new DynamicSkyEffect(this.app.graphicsDevice);
+    sky.lighting = false;
+    frame.addEffect(sky);
+    this.mirrors.push({ frame, sky });
+    this.syncMirrors();
+  }
+
+  detachFrame(frame: CameraFrame) {
+    const i = this.mirrors.findIndex((m) => m.frame === frame);
+    if (i < 0) return;
+    this.mirrors[i].sky.destroy();
+    this.mirrors.splice(i, 1);
+  }
+
+  /** Copies the main sky and volumetric fog settings to the attached frames (cheap: property copies). */
+  syncMirrors() {
+    const a = this.sky;
+    const vf = this.frame.volumetricFog;
+    for (const { frame, sky } of this.mirrors) {
+      sky.enabled = a.enabled;
+      sky.azimuth = a.azimuth;
+      sky.elevation = a.elevation;
+      sky.turbidity = a.turbidity;
+      sky.sunIntensity = a.sunIntensity;
+      sky.luminance = a.luminance;
+      sky.cloudType = a.cloudType;
+      sky.cloudCoverage = a.cloudCoverage;
+      sky.windSpeed = a.windSpeed;
+      sky.haze = a.haze;
+      sky.hazeDensity = a.hazeDensity;
+      sky.moonIntensity = a.moonIntensity;
+      sky.nightBrightness = a.nightBrightness;
+      const f = frame.volumetricFog;
+      f.enabled = vf.enabled;
+      if (vf.enabled) {
+        f.light = vf.light;
+        f.density = vf.density;
+        f.localSpotLights = vf.localSpotLights;
+        f.tint = vf.tint;
+      }
+    }
+  }
+
   /** Rebuilds geometry when preset/seed/params change; returns true if rebuilt. */
   sync(env: EnvironmentSettings, quality: { shadows: boolean; shadowResolution: number; clouds: 'none' | 'flat' | 'volumetric'; skyLighting: boolean; shadowCascades?: number }) {
     this.envSettings = env;

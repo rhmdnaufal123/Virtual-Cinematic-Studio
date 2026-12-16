@@ -379,3 +379,63 @@ export class FalseColorEffect extends CameraFrameEffect {
     this.setUniform('falseColorParams', this.params);
   }
 }
+
+// Picture-in-picture composite: the PiP camera renders through its own CameraFrame (the full
+// Camera Preview pipeline) into an RGBA8 target, so that texture holds the finished, sRGB-encoded
+// image. This puts it into the main view's frame at the end of its compose pass: the ldr-slot
+// colour is linear display light, so the texture is decoded with the inverse of the compose
+// pass's own encoding (pow 2.2) and comes out of the main view's encoding unchanged.
+const pipGlsl = /* glsl */ `
+  uniform sampler2D pipTexture;
+  uniform vec4 pipRect;   // x, y (from the bottom), w, h in uv
+  uniform vec4 pipBorder; // x, y border width in uv, z border level (linear)
+  vec3 applyPipComposite(vec3 color, vec2 uv) {
+    vec2 p = (uv - pipRect.xy) / pipRect.zw;
+    if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) return pow(texture2DLod(pipTexture, p, 0.0).rgb, vec3(2.2));
+    vec2 d = max(pipRect.xy - uv, uv - (pipRect.xy + pipRect.zw));
+    if (d.x < pipBorder.x && d.y < pipBorder.y) return vec3(pipBorder.z);
+    return color;
+  }
+`;
+
+const pipWgsl = /* wgsl */ `
+  var pipTexture: texture_2d<f32>;
+  var pipTextureSampler: sampler;
+  uniform pipRect: vec4f;
+  uniform pipBorder: vec4f;
+  fn applyPipComposite(color: vec3f, uv: vec2f) -> vec3f {
+    let p = (uv - uniform.pipRect.xy) / uniform.pipRect.zw;
+    let s = pow(textureSampleLevel(pipTexture, pipTextureSampler, clamp(p, vec2f(0.0), vec2f(1.0)), 0.0).rgb, vec3f(2.2));
+    if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) { return s; }
+    let d = max(uniform.pipRect.xy - uv, uv - (uniform.pipRect.xy + uniform.pipRect.zw));
+    if (d.x < uniform.pipBorder.x && d.y < uniform.pipBorder.y) { return vec3f(uniform.pipBorder.z); }
+    return color;
+  }
+`;
+
+export class PipCompositeEffect extends CameraFrameEffect {
+  texture: Texture | null = null;
+  /** uv rect, y from the bottom */
+  rect: [number, number, number, number] = [0, 0, 0, 0];
+  /** border width in pixels and the output size it is converted with */
+  borderPx = 1;
+  outputSize: [number, number] = [1, 1];
+  private r = new Float32Array(4);
+  private b = new Float32Array(4);
+  constructor(device: GraphicsDevice) {
+    super(device, 'pipComposite', { slot: 'ldr', glsl: pipGlsl, wgsl: pipWgsl });
+    this.enabled = false;
+  }
+  get active() {
+    return this.enabled && !!this.texture;
+  }
+  update() {
+    this.r.set(this.rect);
+    this.b[0] = this.borderPx / Math.max(1, this.outputSize[0]);
+    this.b[1] = this.borderPx / Math.max(1, this.outputSize[1]);
+    this.b[2] = 0.18;
+    this.setUniform('pipRect', this.r);
+    this.setUniform('pipBorder', this.b);
+    if (this.texture) this.setUniform('pipTexture', this.texture);
+  }
+}

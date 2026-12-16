@@ -1,4 +1,5 @@
 import { PerformanceMonitor } from './PerformanceMonitor';
+import { PipLabel } from './PipControls';
 import { ExposureMeterOverlay } from './ExposureMeter';
 import { useEffect, useState } from 'react';
 import { cx } from '@/ui/components/ui';
@@ -157,9 +158,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
         </div>
       )}
       {!camMode && pip && cam && !multiView && (
-        <div className={cx('absolute right-[1.2%] rounded-sm px-1 font-mono text-[10px] text-white/80 [text-shadow:0_1px_2px_#000]', joysticks ? 'top-[86px]' : 'bottom-[3%] -translate-y-1')}>
-          PIP · {cam.name}
-        </div>
+        <PipLabel camName={cam.name} top={joysticks} />
       )}
       {camMode && !cam && (
         <div className="absolute inset-0 grid place-items-center text-ink-300">No camera in scene — add one from the Cameras panel.</div>

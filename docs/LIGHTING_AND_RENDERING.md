@@ -311,6 +311,41 @@ ambient (status *unsupported*).
   exposure if the camera is set to auto); the editor perspective view auto-adapts so any
   location stays readable.
 
+### PiP preview (viewport toolbar → PIP, `Engine.renderPip`)
+
+The PiP shows the active camera through **the same pipeline as the Camera Preview**: a second
+`CineView` with its own `CameraFrame` gets the same `apply()` call the camera view uses — camera
+position and rotation, sensor gate aspect and vertical FOV, focal length, aperture and focus
+distance (physical DOF + bokeh, CoC scaled to the PiP's own height), exposure (manual camera
+exposure or the camera's auto exposure with its compensation), white balance, grade, tone
+mapping, LUT, bloom, vignette, chromatic aberration, distortion, grain, sun flares — plus its own
+copy of the dynamic sky and volumetric fog (`EnvironmentManager.attachFrame`). It renders first
+into an RGBA8 target; the main view then draws that finished frame into its corner at the end of
+its compose pass (`PipCompositeEffect`, decoded with the inverse of the compose encoding so the
+pixels pass through unchanged). Any camera or post change applies on the next frame.
+
+*Audit (before)*: the PiP was a plain camera with no post stack — no DOF, no grade, LUT or white
+balance, ACES 2 regardless of the camera's tone curve, the sky as the still environment atlas,
+and only the exposure scale. Measured with a graded camera at T2.1 (48×27 downsample of the
+Camera Preview gate vs the PiP): mean difference **80.6 / 255 per channel** (the PiP 80 levels too
+bright, background sharp where the camera's is defocused); after: **4.7 / 255**, mean luma within
+0.5 / 255 (the rest is resampling of a 347×184 render against a full-size one).
+
+The editor view no longer applies the active camera's lens vignetting (it belongs to the
+camera's image), so the PiP corner is not darkened by it.
+
+Quality (⚙ next to the PiP label; kept per device):
+
+| Mode | What it renders |
+| --- | --- |
+| **Match Camera Preview** (default) | Camera Preview quality (TAA, SSAO, MSAA, DOF quality, render scale, upscaler) at the PiP's displayed size in device pixels. Badge **MATCH**. |
+| **Performance** | Half the displayed size, no TAA / SSAO / MSAA, *performance* DOF. Badge **REDUCED**. |
+| **Custom resolution** | Camera Preview quality at 480 – 1920 px wide (height from the gate aspect), scaled to the PiP; marked reduced when it is below the displayed size. |
+
+The label shows the size the PiP was actually rendered at (from the engine, not from the
+setting). The PiP costs a second render of the scene, including its shadow maps; on iPad use
+*Performance* when the frame rate matters more than the preview.
+
 ### Quality presets (Graphics dialog)
 
 | Preset | Render scale | MSAA | SSAO | Bloom / DOF / flares | Shadows | Clouds | Sky lighting | Anisotropy | FPS cap | Adaptive |

@@ -14,6 +14,8 @@ import {
   ADDRESS_REPEAT,
   FILTER_LINEAR,
   PIXELFORMAT_SRGBA8,
+  PIXELFORMAT_RGBA8,
+  RenderTarget,
   Texture,
   Application,
   Asset,
@@ -28,7 +30,6 @@ import {
   Layer,
   Picker,
   PROJECTION_ORTHOGRAPHIC,
-  PROJECTION_PERSPECTIVE,
   RESOLUTION_AUTO,
   RESOLUTION_FIXED,
   RotateGizmo,
@@ -279,7 +280,13 @@ export class Engine {
   private activeGizmo: TransformGizmo | null = null;
   private picker!: Picker;
   private grid!: Entity;
-  private pip!: Entity;
+  /** PiP: a second CineView (the full Camera Preview pipeline) rendering into pipRT */
+  private pipView!: CineView;
+  private pipRT!: RenderTarget;
+  private pipHistoryKey = '';
+  private pipHistoryPos = new Vec3();
+  /** what the PiP rendered last frame (for the UI): size, mode, reduced or not */
+  pipStatus: { on: boolean; width: number; height: number; displayWidth: number; displayHeight: number; mode: 'match' | 'performance' | 'custom'; reduced: boolean } = { on: false, width: 0, height: 0, displayWidth: 0, displayHeight: 0, mode: 'match', reduced: false };
   private tiles: Entity[] = [];
   private unsub: (() => void) | null = null;
   private sceneRef: SceneDoc | null = null;
@@ -444,8 +451,19 @@ export class Engine {
     this.env = new EnvironmentManager(app, this.kit, this.view.frame, (id) => this.resolveAsset(id));
     this.view.setSun(this.env.sun, false, 0);
 
-    // PIP + multi-view tiles: plain cameras (no post stack) with manual exposure scale
-    this.pip = this.makePlainCamera('pip-camera', [world, depth, skybox]);
+    // PiP: the same CineView pipeline as the Camera Preview (exposure, auto exposure, WB, grading,
+    // LUT, tone mapping, physical DOF + bokeh, bloom, vignette, CA, distortion, grain, flares, its
+    // own copy of the dynamic sky), rendered first into its own target and composited into the
+    // main view's frame. It was a plain camera with no post stack (no DOF, grade, LUT, WB or
+    // dynamic sky, ACES only), so it never matched the Camera Preview.
+    const pipTex = new Texture(device, { name: 'pip-color', width: 64, height: 36, format: PIXELFORMAT_RGBA8, mipmaps: false, minFilter: FILTER_LINEAR, magFilter: FILTER_LINEAR, addressU: ADDRESS_CLAMP_TO_EDGE, addressV: ADDRESS_CLAMP_TO_EDGE });
+    this.pipRT = new RenderTarget({ name: 'pip', colorBuffer: pipTex, depth: false });
+    this.pipView = new CineView(app, 'pip-view', [world, depth, skybox], shapes, this.pipRT);
+    this.pipView.camera.priority = -10; // before the main view, which samples its result
+    this.pipView.camera.clearColor = new Color(0.05, 0.055, 0.065);
+    this.pipView.entity.enabled = false;
+    this.env.attachFrame(this.pipView.frame);
+    // multi-view tiles: plain cameras (no post stack) with manual exposure scale
     for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, this.bodyLayer, depth, skybox, this.helperLayer]));
 
     // grid
@@ -1617,25 +1635,8 @@ export class Engine {
       this.events.onGate?.(gate);
     }
 
-    // PIP preview of the active camera
-    const pipOn = s.pip && !camMode && !!activeCam && !!optics && !s.multiView && !this.capturing;
-    this.pip.enabled = pipOn;
-    if (pipOn && activeCam && optics) {
-      const pc = this.pip.camera!;
-      const pw = 0.28;
-      const ph = Math.min(0.5, (pw * canvasAspect) / optics.gate.aspect);
-      // with on-screen joysticks the bottom corners are taken: dock the PIP top-right under the toolbar
-      const ch = Math.max(1, this.app.graphicsDevice.canvas.clientHeight);
-      const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - 84 / ch) : 0.03;
-      pc.rect = new (pc.rect.constructor as never as new (a: number, b: number, c: number, d: number) => typeof pc.rect)(1 - pw - 0.012, py, pw, ph);
-      pc.projection = PROJECTION_PERSPECTIVE;
-      pc.fov = optics.fov.vertical;
-      pc.aspectRatioMode = 1;
-      pc.aspectRatio = optics.gate.aspect;
-      pc.camera.exposureScale = optics.exposure;
-      this.pip.setPosition(activeCam.renderPosition);
-      this.pip.setEulerAngles(activeCam.renderRotation);
-    }
+    // PiP preview of the active camera
+    this.renderPip(s, scene, activeCam, camData, optics, canvasAspect, camMode);
 
     // multi-view: main view top-left, ortho tiles in the other quadrants
     const mv = s.multiView && !this.capturing;
@@ -1665,6 +1666,83 @@ export class Engine {
       }
     });
     void scene;
+  }
+
+  /**
+   * The PiP: the active camera through the same pipeline and settings as the Camera Preview
+   * (camera view) - only the output size differs. Quality: 'match' = the Camera Preview quality at
+   * the PiP's displayed size in device pixels; 'performance' = half that size, no TAA / SSAO /
+   * MSAA, performance DOF (reported as reduced); 'custom' = Camera Preview quality at a chosen width.
+   */
+  private renderPip(s: EditorState, scene: SceneDoc, activeCam: CameraView | null, camData: CameraData | null, optics: ResolvedOptics | null, canvasAspect: number, camMode: boolean) {
+    const comp = this.view.pipComposite;
+    const pipOn = s.pip && !camMode && !!activeCam && !!optics && !!camData && !s.multiView && !this.capturing;
+    this.pipView.entity.enabled = pipOn;
+    if (!pipOn || !activeCam || !optics || !camData) {
+      if (comp.enabled) {
+        comp.enabled = false;
+        comp.texture = null;
+        this.view.frame.update();
+      }
+      this.pipStatus = { ...this.pipStatus, on: false };
+      return;
+    }
+    const cw = this.app.graphicsDevice.width;
+    const ch = this.app.graphicsDevice.height;
+    const pw = 0.28;
+    const ph = Math.min(0.5, (pw * canvasAspect) / optics.gate.aspect);
+    // with on-screen joysticks the bottom corners are taken: dock the PiP top-right under the toolbar
+    const cssH = Math.max(1, this.app.graphicsDevice.canvas.clientHeight);
+    const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - 84 / cssH) : 0.03;
+    const rect: [number, number, number, number] = [1 - pw - 0.012, py, pw, ph];
+    const dispW = Math.max(16, Math.round(pw * cw));
+    const dispH = Math.max(16, Math.round(ph * ch));
+    const pq = s.pipQuality;
+    const maxTex = this.app.graphicsDevice.maxTextureSize || 4096;
+    let rw = dispW;
+    let rh = dispH;
+    if (pq.mode === 'performance') {
+      rw = Math.max(16, Math.round(dispW / 2));
+      rh = Math.max(16, Math.round(dispH / 2));
+    } else if (pq.mode === 'custom') {
+      rw = Math.min(maxTex, Math.max(160, Math.round(pq.width)));
+      rh = Math.min(maxTex, Math.max(16, Math.round(rw / optics.gate.aspect)));
+    }
+    if (this.pipRT.width !== rw || this.pipRT.height !== rh) this.pipRT.resize(rw, rh);
+
+    const v = this.pipView;
+    v.entity.setPosition(activeCam.renderPosition);
+    v.entity.setEulerAngles(activeCam.renderRotation);
+    // the target has the gate's aspect: the vertical FOV of the gate, no letterbox (gateH = 1)
+    v.setPerspective(optics.fov.vertical, optics.gate.aspect);
+    const perf = pq.mode === 'performance';
+    const q: QualitySettings = perf ? { ...this.renderQ, taa: false, ssao: false, msaa: 1, renderScale: Math.min(1, this.renderQ.renderScale), upscaler: 'spatial' } : this.renderQ;
+    const manual = camData.settings.exposureMode !== 'auto';
+    this.env.syncMirrors();
+    v.apply(q, camData, optics, { dof: true, post: true, gateH: 1, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId) });
+    if (perf && v.dof.enabled && v.dof.quality !== 'performance') {
+      v.dof.quality = 'performance';
+      v.frame.update();
+    }
+    v.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
+    // temporal history of the PiP: same rules as the main view (cut, jump, FOV, size)
+    const hk = `${activeCam.obj.id}|${Math.round(v.camera.fov * 4)}|${rw}x${rh}|${q.renderScale}`;
+    const pos = activeCam.renderPosition;
+    if (hk !== this.pipHistoryKey || this.pipHistoryPos.distance(pos) > 1.5) {
+      if (this.pipHistoryKey) v.resetHistory();
+      this.pipHistoryKey = hk;
+    }
+    this.pipHistoryPos.copy(pos);
+
+    const wasActive = comp.active;
+    comp.enabled = true;
+    comp.texture = this.pipRT.colorBuffer;
+    comp.rect = rect;
+    comp.outputSize = [cw, ch];
+    comp.borderPx = Math.max(1, Math.round(this.app.graphicsDevice.maxPixelRatio));
+    if (!wasActive) this.view.frame.update();
+    else comp.update();
+    this.pipStatus = { on: true, width: rw, height: rh, displayWidth: dispW, displayHeight: dispH, mode: pq.mode, reduced: perf || (pq.mode === 'custom' && rw < dispW) };
   }
 
   /** Rough editor EV so auto exposure starts in the right range. */

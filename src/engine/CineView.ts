@@ -18,10 +18,11 @@ import {
   Vec3,
   type AppBase,
   type Layer,
-  type Texture
+  type Texture,
+  type RenderTarget
 } from 'playcanvas';
 import type { CameraData, PostFxSettings } from '@/project/types';
-import { ExposureEffect, FalseColorEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
+import { ExposureEffect, FalseColorEffect, FocusPeakingEffect, PipCompositeEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
 import { ExposureMeterEffect } from '@/rendering/ExposureMeter';
 import { DEFAULT_POST } from '@/rendering/Looks';
 import { CinematicDofEffect, resolveDofQuality, type DofQuality } from '@/rendering/CinematicDof';
@@ -143,6 +144,8 @@ export class CineView {
   /** scene-luminance meter (inactive = no passes, no readback) */
   readonly meter: ExposureMeterEffect;
   readonly falseColor: FalseColorEffect;
+  /** draws the PiP camera's finished frame into this view (main view only; inactive otherwise) */
+  readonly pipComposite: PipCompositeEffect;
   /** Physically based depth of field with bokeh (replaces the engine DofEffect). */
   readonly dof: CinematicDofEffect;
   private sunFlare: LensFlare | null = null;
@@ -152,7 +155,8 @@ export class CineView {
     app: AppBase,
     name: string,
     layers: Layer[],
-    private flareShapes: Record<string, Texture>
+    private flareShapes: Record<string, Texture>,
+    renderTarget: RenderTarget | null = null
   ) {
     this.entity = new Entity(name);
     this.entity.addComponent('camera', {
@@ -163,6 +167,8 @@ export class CineView {
       layers: layers.map((l) => l.id)
     });
     app.root.addChild(this.entity);
+    // an offscreen view (the PiP) must have its target before the frame builds its passes
+    if (renderTarget) this.entity.camera!.renderTarget = renderTarget;
     const device = app.graphicsDevice;
     this.frame = new CameraFrame(app, this.entity.camera!);
     this.exposure = new ExposureEffect(device);
@@ -190,6 +196,8 @@ export class CineView {
     this.zebras = new ZebraEffect(device);
     this.frame.addEffect(this.zebras);
     this.frame.addEffect(this.peaking);
+    this.pipComposite = new PipCompositeEffect(device);
+    this.frame.addEffect(this.pipComposite);
     this.frame.dof.enabled = false;
     this.frame.update();
   }
@@ -340,7 +348,8 @@ export class CineView {
     f.colorEnhance.shadows = post.shadows;
     f.colorEnhance.highlights = post.highlights;
     f.colorEnhance.vibrance = post.vibrance;
-    const vig = (usePost ? post.vignette : 0) + (optics ? optics.vignetting * 0.6 : 0);
+    // lens vignetting belongs to the camera's image, not to the editor view looking at the set
+    const vig = (usePost ? post.vignette : 0) + (optics && editor.dof ? optics.vignetting * 0.6 : 0);
     f.vignette.intensity = Math.min(1, vig);
     f.vignette.inner = 0.45;
     f.vignette.outer = 1.1;
