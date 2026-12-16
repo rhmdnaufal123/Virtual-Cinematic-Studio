@@ -1,4 +1,5 @@
 import { PerformanceMonitor } from './PerformanceMonitor';
+import { ExposureMeterOverlay } from './ExposureMeter';
 import { useEffect, useState } from 'react';
 import { cx } from '@/ui/components/ui';
 import type { EngineStats, GateRect } from '@/engine/Engine';
@@ -122,6 +123,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
         </svg>
       )}
 
+      {g && cam && (overlays.exposureMeter || overlays.histogram || overlays.falseColor) && <ExposureMeterOverlay gate={g} />}
       {/* HUD */}
       {camMode && cam && optics && (
         <div className="absolute left-0 right-0 top-[84px] sm:top-11 flex flex-wrap justify-between gap-2 px-2 py-1 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">

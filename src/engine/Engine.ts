@@ -55,6 +55,7 @@ import { GlobalIllumination } from './gi/GlobalIllumination';
 import { DEFAULT_GI } from '@/project/types';
 import { Kit } from './Kit';
 import { CineView, QUALITY_PRESETS, type QualitySettings, type UpscaleState } from './CineView';
+import { meter, type MeterMode, type MeterReading, type MeterSample } from '@/rendering/ExposureMeter';
 
 export interface UpscaleStatus {
   mode: 'browser' | 'native';
@@ -1575,7 +1576,9 @@ export class Engine {
       if (this.capturing) gate = { x: 0, y: 0, w: 1, h: 1 };
       this.view.setPerspective(vfov, null);
       const manual = camData.settings.exposureMode !== 'auto';
-      this.view.apply(q, camData, optics, { dof: true, post: true, gateH: gate.h, final: this.capturing, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing });
+      this.view.apply(q, camData, optics, { dof: true, post: true, gateH: gate.h, final: this.capturing, autoExposure: !manual, manualExposure: manual ? optics.exposure : AUTO_BASE_EXPOSURE, compensation: manual ? 0 : camData.settings.exposureCompensation, lut: this.lutTexture(camData.post.lutAssetId), peaking: s.overlays.focusPeaking && !this.capturing, zebras: s.overlays.zebras && !this.capturing, meter: (s.overlays.exposureMeter || s.overlays.histogram) && !this.capturing, falseColor: s.overlays.falseColor && !this.capturing, clipWarning: s.overlays.clipWarning && !this.capturing });
+      this.meterGate = gate;
+      this.meterCameraId = activeCam ? s.scene().activeCameraId : null;
       this.view.setSun(this.env.sun, !!camData.optics.lensFlare && scene.environment.sky.mode !== 'color', camData.optics.anamorphicStreaks);
       this.helperLayer.enabled = false;
       this.gizmoLayer.enabled = false;
@@ -1780,6 +1783,49 @@ export class Engine {
       { record, key: 'meter' }
     );
     return results;
+  }
+
+  private meterSample: MeterSample | null = null;
+  private meterGate: GateRect | null = null;
+  private meterCameraId: string | null = null;
+  private meterHooked = false;
+
+  /**
+   * Exposure meter reading of the frame on screen (camera view): the rendered scene luminance
+   * inside the gate for the meter mode, against the camera's own exposure settings. null while
+   * the meter is off, not in camera view, or before the first sample arrives.
+   */
+  exposureReading(): (MeterReading & { cameraId: string; ageMs: number; evSettings: number; evApplied: number; evScene: number; iso: number; aperture: number; shutter: number; ndStops: number; compensation: number; auto: boolean; mode: MeterMode }) | null {
+    if (!this.meterHooked) {
+      this.meterHooked = true;
+      this.view.meter.onSample = (x) => (this.meterSample = x);
+    }
+    const s = useEditor.getState();
+    const smp = this.meterSample;
+    const id = this.meterCameraId;
+    const v = id ? this.views.get(id) : null;
+    if (!smp || !id || !(v instanceof CameraView) || s.viewMode !== 'camera' || !this.view.meter.enabled) return null;
+    const d = v.data;
+    const o = resolveOptics(d);
+    const r = meter(smp, { mode: s.meter.mode, spot: s.meter.spot, gate: this.meterGate ?? undefined, topDown: this.app.graphicsDevice.isWebGPU });
+    const auto = d.settings.exposureMode === 'auto';
+    return {
+      ...r,
+      cameraId: id,
+      ageMs: performance.now() - smp.at,
+      evSettings: o.ev100,
+      // EV100 the renderer actually applied (inverse of engineExposure: E = 50000 / (2.5 · 2^EV))
+      evApplied: Math.log2(LUX_PER_UNIT / (2.5 * Math.max(1e-9, smp.exposure))),
+      // EV100 that would expose the metered area at middle grey: offset stops over → offset more EV
+      evScene: Math.log2(LUX_PER_UNIT / (2.5 * Math.max(1e-9, smp.exposure))) + r.offset,
+      iso: d.settings.iso,
+      aperture: d.settings.aperture,
+      shutter: o.shutterSeconds,
+      ndStops: d.settings.ndStops ?? 0,
+      compensation: d.settings.exposureCompensation,
+      auto,
+      mode: s.meter.mode
+    };
   }
 
   /** Suggest ISO / ND for the camera so that a subject at its focus distance is correctly exposed. */
@@ -2157,6 +2203,15 @@ export class Engine {
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging && useEditor.getState().aimPick) {
         const rect = c.getBoundingClientRect();
         void this.pickAimTarget(e.clientX - rect.left, e.clientY - rect.top);
+        return;
+      }
+      if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging && useEditor.getState().viewMode === 'camera' && useEditor.getState().meter.picking) {
+        // spot meter: the tap position inside the camera gate
+        const rect = c.getBoundingClientRect();
+        const g = this.meterGate ?? { x: 0, y: 0, w: 1, h: 1 };
+        const u = ((e.clientX - rect.left) / rect.width - g.x) / g.w;
+        const v = ((e.clientY - rect.top) / rect.height - g.y) / g.h;
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) useEditor.getState().setMeter({ spot: [u, v], picking: false, mode: 'spot' });
         return;
       }
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging && useEditor.getState().viewMode === 'camera') {

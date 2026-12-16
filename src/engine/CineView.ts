@@ -21,7 +21,8 @@ import {
   type Texture
 } from 'playcanvas';
 import type { CameraData, PostFxSettings } from '@/project/types';
-import { ExposureEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
+import { ExposureEffect, FalseColorEffect, FocusPeakingEffect, GrainEffect, LensDistortionEffect, ZebraEffect } from '@/rendering/PostEffects';
+import { ExposureMeterEffect } from '@/rendering/ExposureMeter';
 import { DEFAULT_POST } from '@/rendering/Looks';
 import { CinematicDofEffect, resolveDofQuality, type DofQuality } from '@/rendering/CinematicDof';
 import { DEFAULT_BOKEH } from '@/project/types';
@@ -139,6 +140,9 @@ export class CineView {
   readonly flares: LensFlareEffect;
   readonly peaking: FocusPeakingEffect;
   readonly zebras: ZebraEffect;
+  /** scene-luminance meter (inactive = no passes, no readback) */
+  readonly meter: ExposureMeterEffect;
+  readonly falseColor: FalseColorEffect;
   /** Physically based depth of field with bokeh (replaces the engine DofEffect). */
   readonly dof: CinematicDofEffect;
   private sunFlare: LensFlare | null = null;
@@ -179,6 +183,10 @@ export class CineView {
     this.frame.addEffect(this.flares);
     this.frame.addEffect(this.grain);
     this.peaking = new FocusPeakingEffect(device);
+    this.meter = new ExposureMeterEffect(device);
+    this.frame.addEffect(this.meter);
+    this.falseColor = new FalseColorEffect(device);
+    this.frame.addEffect(this.falseColor);
     this.zebras = new ZebraEffect(device);
     this.frame.addEffect(this.zebras);
     this.frame.addEffect(this.peaking);
@@ -288,7 +296,7 @@ export class CineView {
   }
 
   /** Applies quality, cine-camera optics and post settings. `opt` null = editor viewport defaults. */
-  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; gateH?: number; final?: boolean; autoExposure: boolean; manualExposure: number; compensation?: number; wbGains?: [number, number, number]; lut?: Texture | null; peaking?: boolean; zebras?: boolean }) {
+  apply(q: QualitySettings, data: CameraData | null, opt: ResolvedOptics | null, editor: { dof: boolean; post: boolean; gateH?: number; final?: boolean; autoExposure: boolean; manualExposure: number; compensation?: number; wbGains?: [number, number, number]; lut?: Texture | null; peaking?: boolean; zebras?: boolean; meter?: boolean; falseColor?: boolean; clipWarning?: boolean }) {
     const f = this.frame;
     const post = data?.post ?? DEFAULT_POST;
     const optics = data?.optics;
@@ -375,6 +383,10 @@ export class CineView {
     this.peaking.near = dofOn && opt ? opt.dof.nearM : 0;
     this.peaking.far = dofOn && opt ? opt.dof.farM : Infinity;
     this.zebras.threshold = editor.zebras ? Math.pow(0.95, 2.2) : 0; // 95 % display level, linear
+    this.meter.enabled = !!editor.meter;
+    this.falseColor.falseColor = !!editor.falseColor;
+    this.falseColor.clipWarning = !!editor.clipWarning;
+    this.falseColor.blink = Math.floor(performance.now() / 400) % 2;
 
     f.update();
   }

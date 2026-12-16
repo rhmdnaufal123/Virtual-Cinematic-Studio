@@ -201,6 +201,53 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
   −6°) instead of bottoming out at ~240 lx. Helper lines are drawn exposure-independent so they
   keep their colours at night.
 
+### Exposure meter (camera view → top bar overlays → *Exposure meter*; `src/rendering/ExposureMeter.ts`)
+
+The meter reads the rendered camera frame, not the settings. A `CameraFrame` effect (only
+built and run while the meter or histogram is shown; otherwise it adds no passes) downsamples
+the frame every ~6 frames to a 96×54 grid twice:
+
+* **linear**: the HDR scene colour before tone mapping × the exposure the renderer applied
+  (`E`), i.e. display-referred linear light, where 0.18 is middle grey;
+* **display**: the same cells after the camera's tone curve and sRGB encoding (8 bit), which
+  is what the histogram, clip and crush figures use.
+
+Only the cells inside the camera gate count (letterbox / pillarbox bars are ignored). Per cell
+`L = 0.2126 R + 0.7152 G + 0.0722 B`. Modes:
+
+| Mode | Measured luminance `Lm` | Target |
+| --- | --- | --- |
+| Evaluative | weighted geometric mean of `L`, weight 0.6 + 0.4·gauss(σ 0.35) from the centre, darkest and brightest 2 % trimmed | 0.18 |
+| Center weighted | weighted geometric mean, weight gauss(σ 0.18 of frame height) | 0.18 |
+| Spot | geometric mean inside a disc of radius 4.5 % of the frame height at the tapped point (*Set spot*, then tap the frame) | 0.18 |
+| Highlight priority | 99.5th percentile of `L` | 0.18 · 2^2.5 (highlights about 2.5 stops over grey keep detail under the filmic curves) |
+
+`offset = log2(Lm / target)` in stops. Within ±0.5 stop the status is **Proper**, above it
+**Over** (red), below **Under** (blue). The needle sits on a −3…+3 EV scale with ⅓-stop ticks.
+
+Exposure values shown: `Cam EV` is the EV100 the renderer actually applied, recovered from the
+exposure multiplier, `log2(50000 / (2.5·E))`. On manual exposure it equals the camera settings,
+`EV = log2(N²/t) − log2(ISO/100) + ND stops` (minus compensation); on auto exposure it is what the
+adaptation chose. `Scene EV = Cam EV + offset` — the EV100 the camera would need for
+the metered area to land on its target. ISO, T-stop, shutter, ND, compensation and AUTO are the
+camera's own values.
+
+Overlays (each off by default, toggled in the meter panel or the top bar; when off they cost
+nothing — the effect is inactive and builds no shader pass):
+
+* **Histogram**: luma (white) and additive R/G/B, 64 bins over the gated cells, square-root
+  scale; % clipped (any channel ≥ 250/255) and % crushed (luma ≤ 4/255).
+* **False colour**: on the final sRGB signal — < 2.5 % purple, 2.5–4 % blue, 38–42 % green
+  (grey), 52–56 % pink (skin), 97–99 % yellow, ≥ 99 % red; everything else greyscale. Legend at
+  bottom right.
+* **Clip warning**: pixels with any channel ≥ 99 % blink magenta / black.
+* **Zebras**: the existing zebra stripes.
+
+Verified in this container on WebGL2 (swiftshader): changing ISO by two stops moves the offset
+by two stops while Scene EV stays the same, and spot readings follow the tapped quadrant. The
+WebGPU path (same passes in WGSL, top-down readback) could not be run here — the software WebGPU
+adapter lost its device — so it is untested until it is run on real hardware.
+
 ### Global illumination (`src/engine/gi/`)
 
 Environment → **Global illumination** (on by default). A grid of light probes is fitted inside

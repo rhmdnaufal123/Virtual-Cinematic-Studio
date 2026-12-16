@@ -309,3 +309,73 @@ export class ZebraEffect extends CameraFrameEffect {
     this.setUniform('zebraParams', this.params);
   }
 }
+
+// False colour (ARRI-style bands on the displayed signal level) and a blinking highlight
+// warning on clipped channels. The ldr slot colour is linear display light, so the signal is
+// its sRGB encoding; bands: <2.5 % purple, 2.5–4 % blue, 38–42 % green (middle grey),
+// 52–56 % pink (one stop over / skin), 97–99 % yellow, ≥99 % red, the rest grey.
+const falseColorGlsl = /* glsl */ `
+  uniform vec4 falseColorParams; // x false colour on, y highlight warning on, z blink 0/1
+  float fcSignal(float c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+  vec3 fcLinear(vec3 s) { return pow(s, vec3(2.2)); }
+  vec3 applyFalseColor(vec3 color, vec2 uv) {
+    vec3 sig = vec3(fcSignal(color.r), fcSignal(color.g), fcSignal(color.b));
+    if (falseColorParams.x > 0.5) {
+      float y = dot(sig, vec3(0.2126, 0.7152, 0.0722));
+      vec3 c = vec3(y * 0.85);
+      if (y < 0.025) c = vec3(0.5, 0.0, 0.6);
+      else if (y < 0.04) c = vec3(0.0, 0.25, 1.0);
+      else if (y >= 0.38 && y < 0.42) c = vec3(0.1, 0.85, 0.2);
+      else if (y >= 0.52 && y < 0.56) c = vec3(1.0, 0.45, 0.7);
+      else if (y >= 0.97 && y < 0.99) c = vec3(1.0, 0.9, 0.0);
+      else if (y >= 0.99) c = vec3(1.0, 0.0, 0.0);
+      color = fcLinear(c);
+    }
+    if (falseColorParams.y > 0.5 && max(sig.r, max(sig.g, sig.b)) >= 0.99) color = falseColorParams.z > 0.5 ? vec3(1.0, 0.0, 1.0) : vec3(0.0);
+    return color;
+  }
+`;
+
+const falseColorWgsl = /* wgsl */ `
+  uniform falseColorParams: vec4f;
+  fn fcSignal(c: f32) -> f32 { return select(1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308); }
+  fn applyFalseColor(colorIn: vec3f, uv: vec2f) -> vec3f {
+    var color = colorIn;
+    let sig = vec3f(fcSignal(color.r), fcSignal(color.g), fcSignal(color.b));
+    if (uniform.falseColorParams.x > 0.5) {
+      let y = dot(sig, vec3f(0.2126, 0.7152, 0.0722));
+      var c = vec3f(y * 0.85);
+      if (y < 0.025) { c = vec3f(0.5, 0.0, 0.6); }
+      else if (y < 0.04) { c = vec3f(0.0, 0.25, 1.0); }
+      else if (y >= 0.38 && y < 0.42) { c = vec3f(0.1, 0.85, 0.2); }
+      else if (y >= 0.52 && y < 0.56) { c = vec3f(1.0, 0.45, 0.7); }
+      else if (y >= 0.97 && y < 0.99) { c = vec3f(1.0, 0.9, 0.0); }
+      else if (y >= 0.99) { c = vec3f(1.0, 0.0, 0.0); }
+      color = pow(c, vec3f(2.2));
+    }
+    if (uniform.falseColorParams.y > 0.5 && max(sig.r, max(sig.g, sig.b)) >= 0.99) {
+      color = select(vec3f(0.0), vec3f(1.0, 0.0, 1.0), uniform.falseColorParams.z > 0.5);
+    }
+    return color;
+  }
+`;
+
+/** False colour and highlight (clipping) warning; inactive (no shader cost) when both are off. */
+export class FalseColorEffect extends CameraFrameEffect {
+  falseColor = false;
+  clipWarning = false;
+  blink = 0;
+  private params = new Float32Array(4);
+  constructor(device: GraphicsDevice) {
+    super(device, 'falseColor', { slot: 'ldr', glsl: falseColorGlsl, wgsl: falseColorWgsl });
+  }
+  get active() {
+    return this.enabled && (this.falseColor || this.clipWarning);
+  }
+  update() {
+    this.params[0] = this.falseColor ? 1 : 0;
+    this.params[1] = this.clipWarning ? 1 : 0;
+    this.params[2] = this.blink;
+    this.setUniform('falseColorParams', this.params);
+  }
+}

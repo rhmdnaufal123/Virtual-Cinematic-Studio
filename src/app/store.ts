@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { enableMapSet, type Draft } from 'immer';
 import type { AssetMeta, FocusSettings, Interpolation, Keyframe, ProjectDoc, SceneDoc, SceneObject, Shot, Track, TrackProperty, Transform, VegetationKind } from '@/project/types';
+import type { MeterMode } from '@/rendering/ExposureMeter';
 import { createId, newProject, newScene, uniqueName } from '@/project/defaults';
 
 enableMapSet();
@@ -42,6 +43,14 @@ export interface Overlays {
   focusPeaking: boolean;
   /** Camera view only: stripes where the displayed level reaches 95 %. */
   zebras: boolean;
+  /** Camera view only: exposure meter read from the rendered frame. */
+  exposureMeter: boolean;
+  /** Camera view only: luminance + RGB histogram of the displayed frame. */
+  histogram: boolean;
+  /** Camera view only: false-colour bands of the displayed signal. */
+  falseColor: boolean;
+  /** Camera view only: blinking warning on clipped channels. */
+  clipWarning: boolean;
   stats: boolean;
   letterbox: boolean;
 }
@@ -201,6 +210,9 @@ export interface EditorState {
   tod: { playing: boolean; speed: number; target: number | null };
   /** Light waiting for its aim target to be tapped in the viewport (null = not picking). */
   aimPick: string | null;
+  /** Exposure meter mode; spot in frame uv (y down); picking = the next viewport tap sets the spot. */
+  meter: { mode: MeterMode; spot: [number, number] | null; picking: boolean };
+  setMeter: (p: Partial<EditorState['meter']>) => void;
   /** Viewport shading (editor only; renders and exports are always lit). */
   shading: 'lit' | 'clay' | 'wireframe';
   nav: NavSettings;
@@ -400,6 +412,10 @@ export const useEditor = create<EditorState>()(
       focusPlane: false,
       focusPeaking: false,
       zebras: false,
+      exposureMeter: false,
+      histogram: false,
+      falseColor: false,
+      clipWarning: false,
       stats: false,
       letterbox: true
     },
@@ -409,6 +425,7 @@ export const useEditor = create<EditorState>()(
     drive: null,
     tod: { playing: false, speed: 15, target: null },
     aimPick: null,
+    meter: { mode: 'evaluative', spot: null, picking: false },
     shading: 'lit',
     nav: { ...DEFAULT_NAV },
     playback: { playing: false, frame: 0, speed: 1 },
@@ -669,6 +686,7 @@ export const useEditor = create<EditorState>()(
     setGizmoMode: (m) => set((st) => void (st.gizmoMode = m)),
     setViewMode: (v) => set((st) => void (st.viewMode = v)),
     setOverlay: (k, v) => set((st) => void (st.overlays[k] = v)),
+    setMeter: (p) => set((st) => void Object.assign(st.meter, p)),
     setUi: (p) => {
       set((st) => void Object.assign(st.ui, p));
       if (UI_PREF_FIELDS.some((k) => k in p)) saveUiPrefs(get().ui);
