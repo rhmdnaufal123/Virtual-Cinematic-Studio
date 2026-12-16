@@ -399,7 +399,7 @@ export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
         <span className="font-semibold">Focus</span>
         {st && f.mode !== 'manual' && (
           <span className="flex items-center gap-1 text-[11px]" style={{ color: FOCUS_STATE_COLOR[st.state] }}>
-            ● {st.lost ? LOST_TEXT[st.lostReason ?? 'missing'] : st.state} · {formatDistance(st.distance)}
+            ● {st.lost ? LOST_TEXT[st.lostReason ?? 'missing'] : st.preparing ? 'preparing surfaces' : st.state} · {formatDistance(st.distance)}
             {st.subject ? ` · ${st.subject}` : ''}
           </span>
         )}
@@ -460,6 +460,11 @@ export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
                     : 'The target wins whenever it is inside the focus area (priority: Focus target first).'}
         </p>
         {st?.lost && <div className="text-[11px] text-red-300" data-testid="focus-lost">{LOST_TEXT[st.lostReason ?? 'missing']} — holding the last focus.</div>}
+        {st?.preparing && !st.lost && (
+          <div className="text-[11px] text-amber-300" data-testid="focus-preparing">
+            A large imported mesh in the focus area is still being prepared for exact surface tests (in the background) — holding focus until its real surfaces can be measured.
+          </div>
+        )}
       </div>
       {f.mode !== 'manual' && (
         <details className="rounded border border-ink-700 p-2" open>

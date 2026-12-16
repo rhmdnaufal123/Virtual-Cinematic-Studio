@@ -85,6 +85,16 @@ export interface TriHit {
 
 const LEAF = 8;
 
+/** A built MeshBVH as typed arrays (transferable between a worker and the page). */
+export interface BVHData {
+  tris: Float32Array;
+  order: Uint32Array;
+  box: Float32Array;
+  meta: Int32Array;
+  right: Int32Array;
+  nodes: number;
+}
+
 /**
  * Bounding-volume hierarchy over a mesh's triangles (in the mesh's own space). Built once per
  * mesh (median split on the longest centroid axis), ray casts walk it with a small stack.
@@ -101,8 +111,16 @@ export class MeshBVH {
   private right: Int32Array;
   private nodes = 0;
 
-  constructor(tris: Float32Array) {
+  constructor(tris: Float32Array, built?: BVHData) {
     this.tris = tris;
+    if (built) {
+      this.order = built.order;
+      this.box = built.box;
+      this.meta = built.meta;
+      this.right = built.right;
+      this.nodes = built.nodes;
+      return;
+    }
     const n = tris.length / 9;
     this.order = new Uint32Array(n);
     for (let i = 0; i < n; i++) this.order[i] = i;
@@ -120,6 +138,16 @@ export class MeshBVH {
 
   get triangleCount() {
     return this.tris.length / 9;
+  }
+
+  /** The built tree as plain typed arrays (to hand a BVH built in a worker back to the page). */
+  data(): BVHData {
+    return { tris: this.tris, order: this.order, box: this.box, meta: this.meta, right: this.right, nodes: this.nodes };
+  }
+
+  /** A BVH from data() (no rebuild). */
+  static fromData(d: BVHData): MeshBVH {
+    return new MeshBVH(d.tris, d);
   }
 
   private build(start: number, end: number, cent: Float32Array): number {
@@ -256,15 +284,34 @@ export function rayTriT(v: ArrayLike<number>, o: number, ox: number, oy: number,
 /** Triangles of an indexed (or not) position list → BVH. */
 export function bvhFromMesh(positions: ArrayLike<number>, indices: ArrayLike<number> | null, vertexCount = positions.length / 3): MeshBVH {
   const n = indices ? Math.floor(indices.length / 3) : Math.floor(vertexCount / 3);
+  return new MeshBVH(gatherTris(positions, indices, 0, n * 3));
+}
+
+/**
+ * Triangle soup (9 floats per triangle) of `count` indices from `base` (a primitive's range).
+ * Indices past the vertex list are skipped (a broken index can't read outside the positions).
+ */
+export function gatherTris(positions: ArrayLike<number>, indices: ArrayLike<number> | null, base: number, count: number): Float32Array {
+  const n = Math.floor(count / 3);
+  const nv = Math.floor(positions.length / 3);
   const tris = new Float32Array(n * 9);
-  for (let i = 0; i < n; i++)
-    for (let k = 0; k < 3; k++) {
-      const vi = indices ? indices[i * 3 + k] : i * 3 + k;
-      tris[i * 9 + k * 3] = positions[vi * 3];
-      tris[i * 9 + k * 3 + 1] = positions[vi * 3 + 1];
-      tris[i * 9 + k * 3 + 2] = positions[vi * 3 + 2];
-    }
-  return new MeshBVH(tris);
+  let w = 0;
+  for (let i = 0; i < n; i++) {
+    const a = indices ? indices[base + i * 3] : base + i * 3;
+    const b = indices ? indices[base + i * 3 + 1] : base + i * 3 + 1;
+    const c = indices ? indices[base + i * 3 + 2] : base + i * 3 + 2;
+    if (a >= nv || b >= nv || c >= nv) continue;
+    tris[w++] = positions[a * 3];
+    tris[w++] = positions[a * 3 + 1];
+    tris[w++] = positions[a * 3 + 2];
+    tris[w++] = positions[b * 3];
+    tris[w++] = positions[b * 3 + 1];
+    tris[w++] = positions[b * 3 + 2];
+    tris[w++] = positions[c * 3];
+    tris[w++] = positions[c * 3 + 1];
+    tris[w++] = positions[c * 3 + 2];
+  }
+  return w === tris.length ? tris : tris.slice(0, w);
 }
 
 /** Unit normal of a triangle given as 9 floats, flipped to face against the ray direction d. */

@@ -141,6 +141,29 @@ saved. Downloads count against the user's own Sketchfab account and its limits.
 * **Model** → GLB stored and placed in front of the camera; Sketchfab glTF ZIPs are packed to
   GLB in the browser.
 
+### Full resolution (nothing is reduced unless you choose it)
+
+* **Sketchfab → Download**: *Full resolution — best archive* (default) downloads whichever archive
+  Sketchfab reports with the largest textures (`archives.glb / gltf.textureMaxResolution`; the GLB
+  on a tie or when unknown), or pick **GLB** / **glTF (ZIP)** yourself; each option shows its
+  texture size and download size. The choice is remembered on the device. The archive is recorded
+  on the asset (`archive:glb` / `archive:gltf`); importing the other archive later is a new
+  download, the same one reuses the stored asset. The backend route takes `?format=glb|gltf`.
+  Sketchfab's *source* upload (FBX, .blend …) is not offered: it isn't glTF.
+* **Poly Haven / ambientCG**: resolution 1K, 2K, 4K, 8K or **Max (full)** — the highest the
+  provider offers for that asset (e.g. 16K HDRIs on Poly Haven).
+* **Local files**: imported byte for byte.
+* **Import as environment → Texture size**: **Full resolution (keep original)** is the default on
+  every device. The dialog reads each embedded texture's size from its header (PNG / JPEG / WebP,
+  nothing decoded) and shows the largest one with an *estimate* of GPU memory (RGBA8 + mipmaps) at
+  full resolution and at the chosen cap. On iPad / phones it suggests ≤ 2048 / ≤ 1024 px when the
+  file has bigger textures, but does not apply it.
+* **Reducing keeps the original**: a cap here or **Optimize Scene** replaces the stored file with
+  the reduced copy and keeps the original under `orig:<assetId>` (same browser storage). Assets
+  panel → **Restore full resolution** puts it back (objects using it reload) and **Discard
+  original** frees the space. Files reduced before this existed have no kept original: import
+  them again for full resolution. Removing an asset removes its kept original too.
+
 ### Licence records
 
 Every asset carries `license { name, url, attributionRequired, commercialUse, author,

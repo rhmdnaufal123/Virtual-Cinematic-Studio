@@ -110,3 +110,84 @@ export async function reduceGlbTextures(bytes: Uint8Array, maxSize: number, onPr
   onProgress?.(1, 'Textures reduced');
   return report;
 }
+
+/** Width × height from an image file's header (PNG, JPEG, WebP), without decoding it. */
+export function imageHeaderSize(d: Uint8Array): { w: number; h: number } | null {
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  // PNG: IHDR right after the signature
+  if (d.length >= 24 && d[0] === 0x89 && d[1] === 0x50 && d[2] === 0x4e && d[3] === 0x47) return { w: dv.getUint32(16), h: dv.getUint32(20) };
+  // JPEG: walk the segments to a start-of-frame
+  if (d.length >= 4 && d[0] === 0xff && d[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < d.length) {
+      if (d[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      const m = d[i + 1];
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7) || m === 0xff) {
+        i += m === 0xff ? 1 : 2;
+        continue;
+      }
+      const len = dv.getUint16(i + 2);
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: dv.getUint16(i + 7), h: dv.getUint16(i + 5) };
+      i += 2 + len;
+    }
+    return null;
+  }
+  // WebP: RIFF....WEBP + VP8 / VP8L / VP8X chunk
+  if (d.length >= 30 && d[0] === 0x52 && d[1] === 0x49 && d[8] === 0x57 && d[9] === 0x45) {
+    const tag = String.fromCharCode(d[12], d[13], d[14], d[15]);
+    if (tag === 'VP8 ') return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff };
+    if (tag === 'VP8L') {
+      const b = dv.getUint32(21, true);
+      return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 };
+    }
+    if (tag === 'VP8X') return { w: 1 + (d[24] | (d[25] << 8) | (d[26] << 16)), h: 1 + (d[27] | (d[28] << 8) | (d[29] << 16)) };
+  }
+  return null;
+}
+
+export interface TextureSizes {
+  /** embedded images whose size could be read */
+  count: number;
+  /** largest side, px (0 = none) */
+  max: number;
+  /** each image's width × height */
+  sizes: Array<{ w: number; h: number }>;
+}
+
+/** Sizes of a GLB's embedded textures, read from their headers (fast: nothing is decoded). */
+export function glbTextureSizes(bytes: Uint8Array): TextureSizes {
+  const out: TextureSizes = { count: 0, max: 0, sizes: [] };
+  try {
+    const { json, bin } = parseGlb(bytes);
+    const j = json as GltfJson;
+    if (!bin) return out;
+    for (const img of j.images ?? []) {
+      const v = img.bufferView !== undefined ? j.bufferViews?.[img.bufferView] : undefined;
+      if (!v || v.buffer !== 0) continue;
+      const s = imageHeaderSize(bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength));
+      if (!s || !s.w || !s.h) continue;
+      out.sizes.push(s);
+      out.count++;
+      out.max = Math.max(out.max, s.w, s.h);
+    }
+  } catch {
+    // not readable: no report
+  }
+  return out;
+}
+
+/**
+ * GPU memory of textures (RGBA8 with mipmaps, ≈ 4 × 4/3 bytes per texel) when each is capped at
+ * `cap` px on its longest side (0 = as they are). An estimate: the renderer may use other formats.
+ */
+export function textureGpuBytes(sizes: Array<{ w: number; h: number }>, cap: number): number {
+  let total = 0;
+  for (const { w, h } of sizes) {
+    const k = cap > 0 && Math.max(w, h) > cap ? cap / Math.max(w, h) : 1;
+    total += Math.round(w * k) * Math.round(h * k) * 4 * (4 / 3);
+  }
+  return total;
+}

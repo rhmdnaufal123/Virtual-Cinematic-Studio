@@ -9,6 +9,8 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/bvh-worker.test.ts` | BVH built off the page: triangles gathered from a primitive's range (broken indices skipped); a tree rebuilt from its transferred arrays casts exactly like the original (200 rays); the worker handler builds from positions + indices, transfers the five arrays back, and answers a broken job with an error. |
+| `tests/full-resolution.test.ts` | Sketchfab archive choice: only GLB / glTF listed with texture size and download size; *auto* picks the larger textures (GLB on a tie / unknown); explicit choice kept, missing one falls back. Texture sizes read from PNG / JPEG / WebP headers; a GLB's embedded textures listed; GPU-memory estimate at a cap (8K → 2K = 1/16). |
 | `tests/timeline-cuts.test.ts` | Camera cuts: the first cut pins frame 0 to the camera shown before (A then B stays A then B when another camera is made active); A → B → A; a cut at the same frame replaces the old one; change / move (kept between neighbours) / remove; cuts to a deleted camera dropped. Duration: rounding and clamping (1 frame minimum, non-numbers ignored), keys and cuts past the end kept and counted, content end. |
 | `tests/ui-custom.test.ts` | UI customisation: invalid stored / imported values are clamped or dropped (scale 0.85–1.3, widths, theme, accent, groups); theme and accent write the Tailwind colour variables and Studio clears them; camera-bar groups toggle; presets save, replace by name, apply (look + presentation + control size) and delete; export → import round trip merges presets by name; non-JSON and foreign files are refused; Ctrl+Shift+L cycles Auto → Desktop → Tablet → Phone → Auto. |
 | `tests/autofocus-options.test.ts` | Autofocus follows the chosen options: every area samples exactly the shape drawn on the frame (spot, centre, wide, zone, touch, three sizes); Area size scales Wide and Zone; zones / touch points stay inside the frame; tracking only in AF / AF-C with a target; ray ↔ bone-segment distance; body-accurate hits on a skinned character (a ray beside the body inside its bounds passes). |
@@ -118,6 +120,15 @@ Done with Playwright during development; screenshots were inspected, not only sa
   token rejected with a message, connect, *Import* downloads and places the model with licence and
   author, connection survives reload, disconnect clears it. Search filters against the live API.
 * GI WGSL validated with the browser's WebGPU shader compiler.
+* Autofocus in a big imported environment (rows of seats as one mesh, camera 1.00 m from the
+  nearest seat back, AF-C Wide Nearest): 4 k triangles → locks at 1.00 m; 1.64 M triangles (worker
+  build) → *preparing surfaces* while building, then 1.00 m on "Test Hall › Seats" (before the
+  fix: 0.50 m, the bounding-box face).
+* Full-resolution imports (14 checks, Sketchfab simulated with Playwright routes): auto picks the
+  glTF ZIP with 8192 px textures over the 2048 px GLB and downloads it; GLB chosen → a new asset,
+  the same archive again → reused; environment import reads the 4096 px texture, defaults to full
+  resolution (file untouched); a 1024 px cap keeps the original; the Assets panel's *Restore full
+  resolution* button brings it back.
 * Animated focus (Interview template, 23 checks): a pull recorded Interviewer → Interviewee
   (hold 1 s, 1.5 s ease-in-out) with the Interviewee walking 2 m away; at frames 0 / 12 / 24 / 36 /
   48 / 60 the lens matched the evaluator (distances measured at that frame) to < 1 cm, HUD showed

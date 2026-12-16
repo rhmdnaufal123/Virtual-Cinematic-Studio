@@ -106,8 +106,11 @@ export const SketchfabAccount = {
     return { via: 'none', reason: 'Connect your Sketchfab account (API token) to download models inside the app.' };
   },
 
-  /** Download a model's GLB (or glTF ZIP) bytes with whichever authorisation is available. */
-  async download(uid: string, onProgress?: (p: number, label: string) => void, signal?: AbortSignal, onBytes?: (loaded: number, total: number) => void): Promise<Uint8Array> {
+  /**
+   * Download a model's GLB (or glTF ZIP) bytes with whichever authorisation is available. `format`
+   * asks for one archive (when the model offers it); default: GLB, else the glTF ZIP.
+   */
+  async download(uid: string, onProgress?: (p: number, label: string) => void, signal?: AbortSignal, onBytes?: (loaded: number, total: number) => void, format?: 'glb' | 'gltf'): Promise<Uint8Array> {
     if (!/^[a-f0-9]{32}$/i.test(uid)) throw new Error('Invalid Sketchfab model id');
     const route = await SketchfabAccount.route();
     if (route.via === 'none') throw new Error(route.reason);
@@ -132,7 +135,7 @@ export const SketchfabAccount = {
       if (r.status === 429) throw new ImportError('rate-limit', 'Sketchfab download limit reached — try again later.');
       if (!r.ok) throw new Error(`Sketchfab responded ${r.status}`);
       const d = (await r.json()) as { glb?: { url: string; size?: number }; gltf?: { url: string; size?: number } };
-      const file = d.glb ?? d.gltf;
+      const file = (format ? d[format] : null) ?? d.glb ?? d.gltf;
       if (!file?.url) throw new Error('Sketchfab offers no glTF/GLB download for this model.');
       // the signed file URL is public for a short time and served with CORS by Sketchfab's storage
       return fetchBytes(file.url, progress('Downloading model'), signal);
@@ -140,6 +143,6 @@ export const SketchfabAccount = {
     const headers: Record<string, string> = {};
     const t = Cloud.token();
     if (t) headers.Authorization = `Bearer ${t}`;
-    return fetchBytes(`/api/providers/sketchfab/download/${uid}`, progress('Downloading model'), signal, { headers });
+    return fetchBytes(`/api/providers/sketchfab/download/${uid}${format ? `?format=${format}` : ''}`, progress('Downloading model'), signal, { headers });
   }
 };

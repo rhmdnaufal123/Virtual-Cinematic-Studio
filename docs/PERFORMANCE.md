@@ -48,7 +48,8 @@ FPS history against the target, frame time, worst frame, CPU update / render, GP
 textures / buffers, engine GPU allocations, JS heap (Chromium only), drawing buffer, render scale,
 adaptive level and what it reduced, device losses. **GPU utilisation, device GPU memory and
 thermal state are shown as *unavailable*** in browsers: no API reports them and they are never
-estimated. *Optimize scene* and a long-session diagnosis (leak / memory / complexity / workload /
+estimated. *Optimize scene* (it caps model textures at the device size — the full-resolution
+originals are kept and can be restored from the Assets panel) and a long-session diagnosis (leak / memory / complexity / workload /
 likely thermal / stable) are based on the recorded trend.
 
 ## Measured (test container only)

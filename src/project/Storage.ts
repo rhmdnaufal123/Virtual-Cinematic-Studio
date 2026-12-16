@@ -171,6 +171,8 @@ export const Storage = {
 
   async deleteBlob(id: string) {
     await tx('blobs', 'readwrite', (s) => s.delete(id));
+    // an asset's kept full-resolution original goes with it
+    if (!id.startsWith('orig:')) await tx('blobs', 'readwrite', (s) => s.delete(`orig:${id}`));
     const url = urlCache.get(id);
     if (url) URL.revokeObjectURL(url);
     urlCache.delete(id);

@@ -60,6 +60,11 @@ type Files = Record<string, Record<string, Record<string, { url: string; size: n
 
 function pickRes<T>(byRes: Record<string, T> | undefined, want: string): [string, T] | null {
   if (!byRes) return null;
+  if (want === 'max') {
+    // the highest resolution offered ('16k' > '8k' > … by the number)
+    const keys = Object.keys(byRes).filter((k) => /^\d+k$/i.test(k)).sort((a, b) => parseInt(b) - parseInt(a));
+    return keys.length ? [keys[0], byRes[keys[0]]] : null;
+  }
   const order = ['1k', '2k', '4k', '8k'];
   const start = Math.max(0, order.indexOf(want));
   for (let i = start; i >= 0; i--) if (byRes[order[i]]) return [order[i], byRes[order[i]]];

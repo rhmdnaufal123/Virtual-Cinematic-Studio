@@ -100,7 +100,7 @@ export const Sketchfab: AssetProvider = {
    */
   async download(item, opts) {
     const { job, done } = imports.start({
-      key: `sketchfab:${item.id}`,
+      key: `sketchfab:${item.id}${opts.archive ? `:${opts.archive}` : ''}`,
       provider: 'sketchfab',
       name: item.name,
       kind: opts.asEnvironment ? 'environment' : 'model',
@@ -113,7 +113,9 @@ export const Sketchfab: AssetProvider = {
           thumbnail: item.thumbnail,
           tags: ['sketchfab'],
           asEnvironment: opts.asEnvironment,
-          download: (onBytes, signal) => SketchfabAccount.download(item.id, undefined, signal, onBytes)
+          // the archive chosen is part of what was downloaded: a different one is a new download
+          variant: opts.archive,
+          download: (onBytes, signal) => SketchfabAccount.download(item.id, undefined, signal, onBytes, opts.archive)
         })
     });
     return followJob(job.id, done, opts);
@@ -166,8 +168,9 @@ export const AmbientCG: AssetProvider = {
 async function acgDownload(item: ProviderItem, opts: DownloadOptions): Promise<DownloadResult> {
     const a = item.raw as AcgAsset;
     const dls = a.downloadFolders?.default?.downloadFiletypeCategories?.zip?.downloads ?? [];
+    const jpgs = dls.filter((d) => /^\d+K-JPG$/i.test(d.attribute)).sort((x, y) => parseInt(y.attribute) - parseInt(x.attribute));
     const want = `${opts.resolution.toUpperCase()}-JPG`;
-    const dl = dls.find((d) => d.attribute === want) ?? dls.find((d) => d.attribute.endsWith('-JPG')) ?? dls[0];
+    const dl = (opts.resolution === 'max' ? jpgs[0] : dls.find((d) => d.attribute === want)) ?? dls.find((d) => d.attribute.endsWith('-JPG')) ?? dls[0];
     if (!dl) throw new Error('No downloadable ZIP for this material.');
     const zip = await fetchBytes(`/api/providers/ambientcg/download?file=${encodeURIComponent(dl.fileName)}`, (l, t) => opts.onProgress?.(t ? l / t : l / dl.size, `Downloading ${dl.attribute}`), opts.signal);
     const files = unzipSync(zip);

@@ -8,7 +8,7 @@
  *  - Provider proxies: keeps third-party API keys on the server, never in the browser.
  *      /api/providers/ambientcg/search    (ambientCG has no CORS → must be proxied)
  *      /api/providers/ambientcg/download  (whitelisted file names only)
- *      /api/providers/sketchfab/download/:uid  (the signed-in user's connected Sketchfab account,
+ *      /api/providers/sketchfab/download/:uid[?format=glb|gltf]  (the signed-in user's connected Sketchfab account,
  *                                               else SKETCHFAB_API_TOKEN)
  *  - Connected accounts: /api/me/connections — a user's own third-party token (Sketchfab) is
  *    verified with the provider and stored encrypted (AES-256-GCM, key derived from AUTH_SECRET);
@@ -419,8 +419,10 @@ async function userSketchfabToken(req) {
   return c.sketchfab ? openSecret(c.sketchfab.box) : null;
 }
 
-async function sketchfabDownload(uid, req, res) {
+async function sketchfabDownload(uid, req, res, format) {
   if (!/^[a-f0-9]{32}$/i.test(uid)) throw new HttpError(400, 'Invalid Sketchfab model id');
+  // which archive: glb (single file) or gltf (ZIP, which some models offer with larger textures)
+  const want = format === 'gltf' || format === 'glb' ? format : null;
   const own = await userSketchfabToken(req);
   const token = own ?? SKETCHFAB_TOKEN;
   if (!token) throw new HttpError(503, 'Connect your Sketchfab account (Online panel → Sketchfab) to download models');
@@ -431,12 +433,12 @@ async function sketchfabDownload(uid, req, res) {
   if (r.status === 404) throw new HttpError(404, 'Model not found or not downloadable');
   if (!r.ok) throw new HttpError(502, `Sketchfab responded ${r.status}`);
   const d = await r.json();
-  // prefer a single-file GLB; otherwise the glTF ZIP (the client packs it into a GLB)
-  const target = d.glb?.url ?? d.gltf?.url;
-  if (!target) throw new HttpError(404, 'No glTF/GLB download offered for this model');
-  const f = await upstream(target, { timeout: 300000 });
+  // the archive asked for when offered; else a single-file GLB, else the glTF ZIP (the client packs it into a GLB)
+  const pick = (want && d[want]?.url ? want : null) ?? (d.glb?.url ? 'glb' : d.gltf?.url ? 'gltf' : null);
+  if (!pick) throw new HttpError(404, 'No glTF/GLB download offered for this model');
+  const f = await upstream(d[pick].url, { timeout: 600000 });
   if (!f.ok || !f.body) throw new HttpError(502, `Sketchfab file download failed (${f.status})`);
-  await relay(f, res, d.glb?.url ? 'model/gltf-binary' : 'application/zip');
+  await relay(f, res, pick === 'glb' ? 'model/gltf-binary' : 'application/zip');
 }
 
 // ─────────────────────────────── static (optional) ───────────────────────────────
@@ -513,7 +515,7 @@ async function route(req, res) {
   if (p === '/api/providers/ambientcg/search' && m === 'GET') return send(res, 200, await ambientcgSearch(url));
   if (p === '/api/providers/ambientcg/download' && m === 'GET') return ambientcgDownload(url, res);
   let mm = /^\/api\/providers\/sketchfab\/download\/([^/]+)$/.exec(p);
-  if (mm && m === 'GET') return sketchfabDownload(mm[1], req, res);
+  if (mm && m === 'GET') return sketchfabDownload(mm[1], req, res, url.searchParams.get('format'));
 
   // projects
   if (p === '/api/projects' && m === 'GET') return send(res, 200, await listProjects(await requireUser(req)));

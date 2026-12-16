@@ -123,6 +123,20 @@ hit them; a ray between arm and hip passes through. Objects win over set geometr
 picks among them. Distances are along the optical axis (the focal plane). It is not image-based
 contrast or phase-detection AF.
 
+**Big imported environments** (a concert hall, a whole street as one mesh of millions of
+triangles): every static mesh gets a BVH, so focus lands on the nearest *real* surface (a seat
+back, a railing) — never on the face of the mesh's bounding box, which made the whole asset one
+"subject" before. Meshes up to 200 k triangles are prepared when first hit; larger ones (up to
+6 M triangles per mesh) are prepared in a **Web Worker** (`src/engine/bvhWorker.ts`) as soon as the
+model loads, so the page keeps running. Until a big mesh is ready, rays look past its bounds and
+autofocus **holds** the current focus, showing **PREPARING SURFACES** (HUD) / *preparing surfaces*
+(Focus panel) — unless a subject is provably nearer than the pending mesh (Nearest priority) or is
+the focus target. Meshes above 6 M triangles keep the bounds approximation (memory). The label
+names the part focused on for imported models: *Philharmonie Concert Hall › Seats_Row_03* (the
+mesh node's name; generic names such as *Object_12* are left out). Measured in the test container
+(SwiftShader, no GPU): 1.64 M triangles in one mesh → worker build done in about 10–20 s, then AF
+locks at 1.00 m on the nearest seat back (before: 0.50 m, the box face).
+
 **Lens limits**: no focus (autofocus, keys, tracking) goes closer than the lens' minimum focus
 distance (MOD). The lens database lists a MOD only where it is confirmed; otherwise 0.1 m is the
 floor. MF may still be set closer (the optics panel then warns).

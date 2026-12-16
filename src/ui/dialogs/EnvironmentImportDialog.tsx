@@ -6,7 +6,8 @@ import { parseGlb } from '@/assets/GlbWriter';
 import { ENV_PRESETS, analyseEnvironment, partsForPreset, type EnvAnalysis, type EnvPreset, type PartRole } from '@/assets/EnvironmentAnalysis';
 import { buildEnvironmentObjects, defaultSetup, environmentBakedReport, type EnvSetup } from '@/assets/EnvironmentImport';
 import { BAKED_CLASS_LABELS, RELIGHT_MODE_LABELS, type BakedClass, type BakedReport, type RelightMode } from '@/lighting/EnvironmentRelight';
-import { reduceGlbTextures } from '@/assets/GlbOptimizer';
+import { glbTextureSizes, reduceGlbTextures, textureGpuBytes, type TextureSizes } from '@/assets/GlbOptimizer';
+import { storeReduced } from '@/assets/FullResolution';
 import { formatBytes } from '@/assets/SketchfabCatalog';
 import { deviceClass } from '@/engine/Engine';
 import { Button, Modal, NumberField, Select, Toggle, cx } from '../components/ui';
@@ -14,11 +15,20 @@ import { LicenseInfo } from '../inspector/Inspector';
 
 const ROLE_LABELS: Record<PartRole, string> = { floor: 'Floors', wall: 'Walls', ceiling: 'Ceilings', door: 'Doors', window: 'Windows', stairs: 'Stairs', architecture: 'Structure', furniture: 'Furniture', prop: 'Props' };
 
-/** Texture cap suggested per device (iPad / phone GPU memory is shared with the system). */
-function suggestedTextureCap(): number {
+/** Texture cap suggested per device (iPad / phone GPU memory is shared with the system); 0 = none. */
+export function suggestedTextureCap(): number {
   const c = deviceClass();
   return c === 'phone' ? 1024 : c === 'tablet' ? 2048 : 0;
 }
+
+/** Texture size choices: full resolution (the file as downloaded) first, the default. */
+export const TEXTURE_SIZE_OPTIONS = [
+  { value: '0', label: 'Full resolution (keep original)' },
+  { value: '4096', label: '≤ 4096 px' },
+  { value: '2048', label: '≤ 2048 px' },
+  { value: '1024', label: '≤ 1024 px' },
+  { value: '512', label: '≤ 512 px' }
+];
 
 /**
  * Import a stored model as an environment: preset (full / editable / static / architecture /
@@ -34,8 +44,10 @@ export function EnvironmentImportDialog() {
   const [err, setErr] = useState<string | null>(null);
   const [baked, setBaked] = useState<BakedReport | null>(null);
   const [setup, setSetup] = useState<EnvSetup | null>(null);
-  const [texCap, setTexCap] = useState(suggestedTextureCap());
+  // full resolution unless the user picks a cap (the device suggestion is shown, not applied)
+  const [texCap, setTexCap] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const texInfo = useMemo<TextureSizes | null>(() => (bytes ? glbTextureSizes(bytes) : null), [bytes]);
 
   useEffect(() => {
     if (!req) return;
@@ -73,14 +85,11 @@ export function EnvironmentImportDialog() {
         setBusy('Reducing textures…');
         const rep = await reduceGlbTextures(bytes, texCap, (_p, label) => setBusy(label));
         if (rep.resized) {
-          // the stored asset gets the smaller textures (every placement of it benefits)
-          await Storage.putBlob(meta.id, new Blob([rep.bytes as BlobPart], { type: 'model/gltf-binary' }));
-          useEditor.getState().updateAsset(meta.id, (m) => {
-            m.size = rep.sizeAfter;
-            m.tags = [...new Set([...(m.tags ?? []), `tex≤${texCap}`])];
-          });
+          // the stored asset gets the smaller textures (every placement of it benefits); the
+          // full-resolution original is kept (Assets panel → Restore full resolution)
+          const { kept } = await storeReduced(meta.id, rep.bytes, texCap, rep.sizeAfter);
           engine()?.forgetAsset(meta.id);
-          useEditor.getState().toast(`${rep.resized} texture(s) reduced to ≤ ${texCap}px: ${formatBytes(rep.sizeBefore)} → ${formatBytes(rep.sizeAfter)}, ${Math.round((1 - rep.pixelsAfter / Math.max(1, rep.pixelsBefore)) * 100)}% fewer texels`, 'info');
+          useEditor.getState().toast(`${rep.resized} texture(s) reduced to ≤ ${texCap}px: ${formatBytes(rep.sizeBefore)} → ${formatBytes(rep.sizeAfter)}, ${Math.round((1 - rep.pixelsAfter / Math.max(1, rep.pixelsBefore)) * 100)}% fewer texels${kept ? ' (full-resolution original kept)' : ''}`, 'info');
         }
       }
       setBusy('Adding parts…');
@@ -160,11 +169,14 @@ export function EnvironmentImportDialog() {
                 <NumberField value={setup.scale} min={0.0001} step={0.01} onChange={(v) => set({ scale: Math.max(0.0001, v) })} />
                 <span className="text-[10px] text-ink-400">detected: {a.unitLabel}</span>
               </div>
-              <span className="text-ink-300" title="Downsizes embedded textures above this size (saves GPU memory on iPad / phones); materials stay as they are">
+              <span className="text-ink-300" title="Full resolution keeps the textures as downloaded. A cap downsizes embedded textures above it (saves GPU memory on iPad / phones); materials stay as they are and the original is kept">
                 Texture size
               </span>
-              <Select value={String(texCap)} onChange={(v) => setTexCap(Number(v))} options={[{ value: '0', label: 'Keep original' }, { value: '4096', label: '≤ 4096 px' }, { value: '2048', label: '≤ 2048 px' }, { value: '1024', label: '≤ 1024 px' }, { value: '512', label: '≤ 512 px' }]} />
+              <div data-testid="env-texture-size">
+                <Select value={String(texCap)} onChange={(v) => setTexCap(Number(v))} options={TEXTURE_SIZE_OPTIONS} />
+              </div>
             </div>
+            <TextureSizeNote cap={texCap} maxSize={texInfo?.max ?? null} count={texInfo?.count ?? 0} sizes={texInfo?.sizes} />
             <BakedLightingChoice report={baked} mode={setup.lighting} onChange={(lighting) => set({ lighting })} />
             <div className="grid gap-1 sm:grid-cols-2">
               <Toggle label="Set ground level (floor at 0 m)" checked={setup.groundLevel} onChange={(v) => set({ groundLevel: v })} />
@@ -180,6 +192,31 @@ export function EnvironmentImportDialog() {
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * What the texture choice means for this file: the largest texture, estimated GPU memory at full
+ * resolution and at the chosen cap, and this device's suggestion (shown, never applied for you).
+ */
+export function TextureSizeNote({ cap, maxSize, count, sizes }: { cap: number; maxSize: number | null; count: number; sizes?: Array<{ w: number; h: number }> }) {
+  const suggest = suggestedTextureCap();
+  const full = sizes ? textureGpuBytes(sizes, 0) : 0;
+  const capped = sizes ? textureGpuBytes(sizes, cap) : 0;
+  const heavy = suggest > 0 && (maxSize ?? 0) > suggest;
+  return (
+    <div className="text-[10px] leading-4 text-ink-400" data-testid="env-texture-note" data-max={maxSize ?? undefined}>
+      {count ? (
+        <>
+          {count} embedded texture(s), largest {maxSize} px
+          {full ? ` · ≈ ${formatBytes(full)} GPU memory at full resolution${cap > 0 && capped < full ? `, ≈ ${formatBytes(capped)} at ≤ ${cap} px` : ''}` : ''}.{' '}
+        </>
+      ) : (
+        'No embedded textures whose size could be read. '
+      )}
+      {cap === 0 ? 'Textures are imported exactly as downloaded (full resolution). ' : 'The reduced copy replaces the stored file; the full-resolution original is kept (Assets → Restore full resolution). '}
+      {heavy && cap === 0 && <span className="text-amber-300">On this device ≤ {suggest} px is suggested: very large textures use a lot of shared memory and can make the browser reload the page. </span>}
+    </div>
   );
 }
 

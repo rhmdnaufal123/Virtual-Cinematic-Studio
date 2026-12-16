@@ -28,6 +28,11 @@ export interface ModelImportSpec {
   asEnvironment?: boolean;
   /** place in the scene (default true) */
   place?: boolean;
+  /**
+   * Which file of the provider's was downloaded (Sketchfab: glb / gltf archive). An earlier import
+   * of another variant is not reused; assets from before variants were recorded count as 'glb'.
+   */
+  variant?: string;
 }
 
 export type FileKind = 'glb' | 'zip' | 'gltf' | 'unknown';
@@ -145,7 +150,8 @@ export async function runModelImport(ctx: ImportContext, spec: ModelImportSpec):
   const e = engine();
   if (!e) throw new ImportError('gpu', 'The renderer is not ready.');
   // already downloaded into this project (and still stored): reuse it, never a second copy
-  let asset: AssetMeta | null = st().project.assets.find((a) => a.provider === spec.provider && a.providerAssetId === spec.providerAssetId && a.type === 'model') ?? null;
+  const variantOf = (a: AssetMeta) => a.tags?.find((t) => t.startsWith('archive:'))?.slice(8) ?? 'glb';
+  let asset: AssetMeta | null = st().project.assets.find((a) => a.provider === spec.provider && a.providerAssetId === spec.providerAssetId && a.type === 'model' && (!spec.variant || variantOf(a) === spec.variant)) ?? null;
   if (asset && !(await ctx.timeout(Storage.getBlob(asset.id), 30000, 'Reading project storage'))) asset = null;
   let character: CharacterInfo | null = asset?.stats?.character ?? null;
   let missing: string[] = [];
@@ -193,7 +199,7 @@ export async function runModelImport(ctx: ImportContext, spec: ModelImportSpec):
     ctx.stage('loading', 0, 'Saving into the project');
     const stats = { ...gltfStats(info.json), character };
     asset = await ctx.timeout(
-      storeAsset({ name: spec.name, type: 'model', fileName: `${spec.providerAssetId}.glb`, data: new Blob([packed.glb as BlobPart], { type: 'model/gltf-binary' }), license: spec.license, provider: spec.provider, providerAssetId: spec.providerAssetId, thumbnail: spec.thumbnail, stats, tags: [...(spec.tags ?? []), ...(character.rigged ? ['character'] : [])] }),
+      storeAsset({ name: spec.name, type: 'model', fileName: `${spec.providerAssetId}.glb`, data: new Blob([packed.glb as BlobPart], { type: 'model/gltf-binary' }), license: spec.license, provider: spec.provider, providerAssetId: spec.providerAssetId, thumbnail: spec.thumbnail, stats, tags: [...(spec.tags ?? []), ...(character.rigged ? ['character'] : []), ...(spec.variant ? [`archive:${spec.variant}`] : [])] }),
       60000,
       'Saving into project storage'
     ).catch((err) => {

@@ -1,12 +1,14 @@
 /**
  * Scene ray casts for surface snapping and focus: the location's own triangles (floors, walls,
  * ceilings), terrain, the location's set dressing and every visible object, triangle-accurate.
- * Object meshes get a BVH in their own space, built on first use and cached per Mesh (a WeakMap:
- * it goes away with the mesh). A world-AABB test rejects meshes the ray misses before any
- * triangle is touched. Skinned / morphed meshes and splats fall back to their bounds.
+ * Object meshes get a BVH in their own space, cached per Mesh (a WeakMap: it goes away with the
+ * mesh). Small meshes are built on first use; large ones (big imported environments) are built in a
+ * worker, and until that is done the mesh is "pending": snapping uses its bounds, autofocus waits
+ * for the real surface instead of focusing on a box face. A world-AABB test rejects meshes the ray
+ * misses before any triangle is touched. Skinned / morphed meshes and splats fall back to bounds.
  */
 import { BoundingBox, Mat4, PRIMITIVE_TRIANGLES, Vec3, type Entity, type Mesh, type MeshInstance } from 'playcanvas';
-import { MeshBVH, orientationOf, roleFromWords, surfaceKind, type Bounds, type Orientation, type SurfaceKind, type SurfaceSource, type V3 } from './SurfaceSnap';
+import { MeshBVH, gatherTris, orientationOf, roleFromWords, surfaceKind, type Bounds, type Orientation, type SurfaceKind, type SurfaceSource, type V3 } from './SurfaceSnap';
 import { rayBox, type TriGrid } from './SnapWorld';
 import { getProp } from './PropLibrary';
 import { OBJECT_ID } from './ObjectViews';
@@ -30,6 +32,10 @@ export interface SceneHit {
   source: SurfaceSource;
   /** the surface was approximated by bounds (no triangle data) */
   approx: boolean;
+  /** approx because the mesh's triangle data is still being prepared (worker build in progress) */
+  pending?: boolean;
+  /** name of the mesh node hit (a part of an imported model, e.g. "Seat_12") */
+  node?: string;
 }
 
 export interface RaycastWorld {
@@ -58,40 +64,175 @@ export interface CastOptions {
   objects?: boolean;
 }
 
-const bvhCache = new WeakMap<Mesh, MeshBVH | null>();
-/** Largest mesh given a BVH; bigger ones use their bounds (keeps memory and build time bounded). */
-const MAX_TRIS = 1_500_000;
+type BVHState = MeshBVH | null | 'pending';
+const bvhCache = new WeakMap<Mesh, BVHState>();
+/** Meshes up to this many triangles are built on the page when first hit (a short hitch at most). */
+export const SYNC_TRIS = 200_000;
+/**
+ * Largest mesh given a BVH (built in a worker); bigger ones use their bounds. Bounds memory: the
+ * build needs about 60 bytes per triangle while it runs.
+ */
+export const MAX_TRIS = 6_000_000;
 
-export function meshBVH(mesh: Mesh): MeshBVH | null {
-  if (bvhCache.has(mesh)) return bvhCache.get(mesh)!;
+/** Triangle count of a mesh's first primitive (0 when it isn't a triangle list). */
+export function meshTriCount(mesh: Mesh): number {
+  const prim = mesh.primitive[0];
+  if (!prim || prim.type !== PRIMITIVE_TRIANGLES) return 0;
+  return Math.floor((prim.count ?? 0) / 3);
+}
+
+/** Positions and indices of a mesh as typed arrays (copies), with the primitive's range. */
+function readMesh(mesh: Mesh) {
+  const prim = mesh.primitive[0];
+  const nv = mesh.vertexBuffer?.numVertices ?? 0;
+  const positions = new Float32Array(nv * 3);
+  const got = nv ? mesh.getPositions(positions as unknown as number[]) : 0;
+  const ib = mesh.indexBuffer[0];
+  const indices = ib ? new Uint32Array(ib.numIndices) : null;
+  const ni = indices ? mesh.getIndices(indices as unknown as number[]) : 0;
+  const base = prim.base ?? 0;
+  const count = prim.count ?? (ni || got);
+  return { positions, indices, base, count, ok: got > 0 };
+}
+
+let worker: Worker | null | undefined;
+let jobId = 0;
+const jobs = new Map<number, { mesh: WeakRef<Mesh>; tris: number; done: () => void }>();
+const waiters = new Set<() => void>();
+let pendingTris = 0;
+
+function bvhWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  try {
+    worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./bvhWorker.ts', import.meta.url), { type: 'module' });
+  } catch {
+    worker = null;
+  }
+  worker?.addEventListener('message', (e: MessageEvent<{ id: number; data?: import('./SurfaceSnap').BVHData; error?: string }>) => {
+    const job = jobs.get(e.data.id);
+    if (!job) return;
+    jobs.delete(e.data.id);
+    pendingTris -= job.tris;
+    const mesh = job.mesh.deref();
+    if (mesh && bvhCache.get(mesh) === 'pending') bvhCache.set(mesh, e.data.data ? MeshBVH.fromData(e.data.data) : null);
+    job.done();
+    if (!jobs.size) for (const w of [...waiters]) w();
+  });
+  worker?.addEventListener('error', () => {
+    // the worker failed to start (e.g. blocked): build the pending meshes' BVHs on the page instead
+    for (const [, job] of jobs) {
+      const mesh = job.mesh.deref();
+      if (mesh && bvhCache.get(mesh) === 'pending') bvhCache.delete(mesh);
+      job.done();
+    }
+    jobs.clear();
+    pendingTris = 0;
+    worker = null;
+    for (const w of [...waiters]) w();
+  });
+  return worker;
+}
+
+/** Builds on the page (small meshes, or no worker available). */
+function buildNow(mesh: Mesh): MeshBVH | null {
+  const r = readMesh(mesh);
+  if (!r.ok) return null;
+  return new MeshBVH(gatherTris(r.positions, r.indices, r.base, r.count));
+}
+
+/**
+ * The mesh's BVH, null (no triangle data: use bounds), or 'pending' (being built in a worker).
+ * Small meshes are built now; large ones start a worker build on first use.
+ */
+export function meshBVHState(mesh: Mesh): BVHState {
+  const have = bvhCache.get(mesh);
+  if (have !== undefined) return have;
+  const tris = meshTriCount(mesh);
+  if (!tris || tris > MAX_TRIS) {
+    bvhCache.set(mesh, null);
+    return null;
+  }
+  if (tris > SYNC_TRIS && requestBVH(mesh)) return 'pending';
   let bvh: MeshBVH | null = null;
   try {
-    const prim = mesh.primitive[0];
-    if (prim && prim.type === PRIMITIVE_TRIANGLES) {
-      const pos: number[] = [];
-      const nv = mesh.getPositions(pos);
-      const idx: number[] = [];
-      const ni = mesh.indexBuffer[0] ? mesh.getIndices(idx) : 0;
-      const base = prim.base ?? 0;
-      const count = prim.count ?? (ni || nv);
-      if (nv > 0 && count / 3 <= MAX_TRIS) {
-        const n = Math.floor(count / 3);
-        const tris = new Float32Array(n * 9);
-        for (let i = 0; i < n; i++)
-          for (let k = 0; k < 3; k++) {
-            const vi = ni ? idx[base + i * 3 + k] : base + i * 3 + k;
-            tris[i * 9 + k * 3] = pos[vi * 3];
-            tris[i * 9 + k * 3 + 1] = pos[vi * 3 + 1];
-            tris[i * 9 + k * 3 + 2] = pos[vi * 3 + 2];
-          }
-        bvh = new MeshBVH(tris);
-      }
-    }
+    bvh = buildNow(mesh);
   } catch {
     bvh = null;
   }
   bvhCache.set(mesh, bvh);
   return bvh;
+}
+
+/** The mesh's BVH when ready (null while pending or when it has none). */
+export function meshBVH(mesh: Mesh): MeshBVH | null {
+  const s = meshBVHState(mesh);
+  return s === 'pending' ? null : s;
+}
+
+/**
+ * Starts a worker build for a mesh (no-op when built, pending, too big, or not triangles).
+ * Returns false when no worker is available (the caller builds on the page).
+ */
+export function requestBVH(mesh: Mesh, done?: () => void): boolean {
+  if (bvhCache.has(mesh)) {
+    done?.();
+    return true;
+  }
+  const tris = meshTriCount(mesh);
+  if (!tris || tris > MAX_TRIS) {
+    bvhCache.set(mesh, null);
+    done?.();
+    return true;
+  }
+  const w = bvhWorker();
+  if (!w) return false;
+  let r: ReturnType<typeof readMesh>;
+  try {
+    r = readMesh(mesh);
+  } catch {
+    bvhCache.set(mesh, null);
+    done?.();
+    return true;
+  }
+  if (!r.ok) {
+    bvhCache.set(mesh, null);
+    done?.();
+    return true;
+  }
+  const id = ++jobId;
+  jobs.set(id, { mesh: new WeakRef(mesh), tris, done: done ?? (() => {}) });
+  pendingTris += tris;
+  bvhCache.set(mesh, 'pending');
+  const transfer: Transferable[] = [r.positions.buffer];
+  if (r.indices) transfer.push(r.indices.buffer);
+  w.postMessage({ id, positions: r.positions, indices: r.indices, base: r.base, count: r.count }, transfer);
+  return true;
+}
+
+/**
+ * Prepares the ray-cast data of every static mesh under an entity in the background (called when
+ * a model loads, so autofocus and snapping have exact surfaces by the time they are used).
+ */
+export function prewarmBVHs(root: Entity) {
+  for (const r of root.findComponents('render') as unknown as Array<{ meshInstances: readonly MeshInstance[] }>)
+    for (const mi of r.meshInstances) if (mi.mesh && !mi.skinInstance && !mi.morphInstance && meshTriCount(mi.mesh) > SYNC_TRIS) requestBVH(mi.mesh);
+}
+
+/** Worker builds in flight: count and triangles (for status / tests). */
+export function bvhBuildStatus() {
+  return { jobs: jobs.size, triangles: pendingTris };
+}
+
+/** Resolves when no worker build is in flight. */
+export function bvhIdle(): Promise<void> {
+  if (!jobs.size) return Promise.resolve();
+  return new Promise((res) => {
+    const w = () => {
+      waiters.delete(w);
+      res();
+    };
+    waiters.add(w);
+  });
 }
 
 const inv = new Mat4();
@@ -183,8 +324,16 @@ export class SurfaceRaycaster {
     return this.targets.length;
   }
 
+  /**
+   * Distance along the last cast() ray to the nearest mesh whose triangle data is still pending
+   * (its bounds entry; 0 when the ray starts inside them), Infinity when none was on the way. A hit
+   * beyond this may be wrong: the pending mesh could have a surface in front of it.
+   */
+  pendingT = Infinity;
+
   /** Nearest accepted surface along the ray o + t·d (d unit length). */
   cast(o: V3, d: V3, maxT: number, opts: CastOptions = {}): SceneHit | null {
+    this.pendingT = Infinity;
     let start = 0;
     for (let pass = 0; pass < 12; pass++) {
       const h = this.nearest(o, d, start, maxT, opts);
@@ -246,11 +395,14 @@ export class SurfaceRaycaster {
         const inside = ox >= box.min[0] && ox <= box.max[0] && oy >= box.min[1] && oy <= box.max[1] && oz >= box.min[2] && oz <= box.max[2];
         if (!bh && !inside) continue;
         const mesh = mi.mesh;
-        const bvh = mesh && !mi.skinInstance && !mi.morphInstance ? meshBVH(mesh) : null;
-        if (!bvh) {
-          if (bh && bh.t > 1e-4) best = make(bh.t, [bh.nx, bh.ny, bh.nz], null, { objectId: tg.objectId, part: box, key: tg.key, source: tg.source, approx: true });
+        const state = mesh && !mi.skinInstance && !mi.morphInstance ? meshBVHState(mesh) : null;
+        const node = mi.node?.name || undefined;
+        if (state === 'pending') this.pendingT = Math.min(this.pendingT, start + (bh ? bh.t : 0));
+        if (!state || state === 'pending') {
+          if (bh && bh.t > 1e-4) best = { ...make(bh.t, [bh.nx, bh.ny, bh.nz], null, { objectId: tg.objectId, part: box, key: tg.key, source: tg.source, approx: true }), node, ...(state === 'pending' ? { pending: true } : {}) };
           continue;
         }
+        const bvh = state;
         const W = mi.node.getWorldTransform();
         inv.copy(W).invert();
         inv.transformPoint(tmpO.set(ox, oy, oz), tmpO);
@@ -269,7 +421,7 @@ export class SurfaceRaycaster {
         const nl = Math.hypot(...n) || 1;
         n = [n[0] / nl, n[1] / nl, n[2] / nl];
         if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0) n = [-n[0], -n[1], -n[2]];
-        best = make(h.t, n, wt, { objectId: tg.objectId, part: box, key: tg.key, source: tg.source, approx: false });
+        best = { ...make(h.t, n, wt, { objectId: tg.objectId, part: box, key: tg.key, source: tg.source, approx: false }), node };
       }
     }
     return best;

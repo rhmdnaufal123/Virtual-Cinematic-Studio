@@ -137,6 +137,8 @@ export interface FocusUi {
   lost: boolean;
   /** Why it is lost: out of the frame, hidden behind something, or gone from the scene. */
   lostReason?: 'frame' | 'occluded' | 'missing' | null;
+  /** A large imported mesh in the focus area is still being prepared for exact ray casts (focus holds). */
+  preparing?: boolean;
   /** Focus keys drive the lens now (animated focus): the key's target, pulling or holding. */
   animated?: { target: string | null; transitioning: boolean; fallback: boolean };
 }

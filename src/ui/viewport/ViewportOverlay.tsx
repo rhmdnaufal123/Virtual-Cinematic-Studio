@@ -302,9 +302,9 @@ function FocusIndicator({ gate, cameraId }: { gate: GateRect; cameraId: string }
       </g>
     </svg>
     <div className="absolute" style={{ left: `calc(${gate.x * 100}% + 8px)`, top: `calc(${(gate.y + gate.h) * 100}% - 64px)` }}>
-      <span className="rounded bg-black/55 px-1.5 py-0.5 font-mono text-[11px]" style={{ color: c }} data-testid="focus-hud" data-lost={ui.lost ? ui.lostReason ?? 'lost' : undefined} data-tracking={ui.tracking || undefined}>
+      <span className="rounded bg-black/55 px-1.5 py-0.5 font-mono text-[11px]" style={{ color: c }} data-testid="focus-hud" data-lost={ui.lost ? ui.lostReason ?? 'lost' : undefined} data-tracking={ui.tracking || undefined} data-preparing={ui.preparing || undefined}>
         {ui.mode.toUpperCase()} {ui.tracking ? 'TRACK ' : ''}{ui.locked ? 'LOCK ' : ''}
-        {ui.lost ? (ui.lostReason === 'occluded' ? 'TARGET HIDDEN' : ui.lostReason === 'frame' ? 'TARGET OUT OF FRAME' : 'TARGET LOST') : state === 'searching' ? 'SEARCHING' : state === 'focusing' ? 'FOCUSING' : state === 'failed' ? 'NO FOCUS' : 'FOCUSED'} · {formatDistance(ui.distance)}
+        {ui.lost ? (ui.lostReason === 'occluded' ? 'TARGET HIDDEN' : ui.lostReason === 'frame' ? 'TARGET OUT OF FRAME' : 'TARGET LOST') : ui.preparing ? 'PREPARING SURFACES' : state === 'searching' ? 'SEARCHING' : state === 'focusing' ? 'FOCUSING' : state === 'failed' ? 'NO FOCUS' : 'FOCUSED'} · {formatDistance(ui.distance)}
         {ui.subject ? ` · ${ui.subject}` : ''}
       </span>
     </div>

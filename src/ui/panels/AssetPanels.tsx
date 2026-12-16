@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { discardOriginal, hasOriginal, restoreFullResolution } from '@/assets/FullResolution';
 import { useEditor } from '@/app/store';
 import { ACCEPT, importFiles, placeAsset, type ImportResult } from '@/assets/Importer';
 import { NO_FILTERS, PROVIDERS, type ProviderItem, type ProviderKind, type SearchFilters } from '@/assets/providers';
@@ -240,6 +241,31 @@ export function AssetsPanel() {
                   <Button size="sm" onClick={() => void duplicateAsset(a)} title="Independent copy (own name, folder, tags and material edits)">
                     Duplicate
                   </Button>
+                  {hasOriginal(a) && (
+                    <>
+                      <Button
+                        size="sm"
+                        data-testid="asset-restore-full"
+                        title="Put the full-resolution original back (the textures were reduced on import or by Optimize Scene); every object using this asset reloads"
+                        onClick={() =>
+                          void restoreFullResolution(a.id)
+                            .then((m) => useEditor.getState().toast(`${a.name}: ${m}`, 'success'))
+                            .catch((e: Error) => useEditor.getState().toast(e.message, 'error'))
+                        }
+                      >
+                        Restore full resolution
+                      </Button>
+                      <Button
+                        size="sm"
+                        title="Delete the kept full-resolution original to free storage (the reduced copy stays)"
+                        onClick={() => {
+                          if (confirm(`Delete the full-resolution original of “${a.name}”? The reduced copy stays; this can't be undone.`)) void discardOriginal(a.id);
+                        }}
+                      >
+                        Discard original
+                      </Button>
+                    </>
+                  )}
                   <Button
                     size="sm"
                     variant="danger"
@@ -299,7 +325,7 @@ export function OnlinePanel({ initialProvider = 'polyhaven', initialKind }: { in
   const [total, setTotal] = useState<number | undefined>();
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [res, setRes] = useState<'1k' | '2k' | '4k'>('1k');
+  const [res, setRes] = useState<'1k' | '2k' | '4k' | '8k' | 'max'>('1k');
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
   const [dl, setDl] = useState<{ id: string; p: number; label: string } | null>(null);
   const [health, setHealth] = useState<BackendHealth | null | undefined>(undefined);
@@ -381,7 +407,7 @@ export function OnlinePanel({ initialProvider = 'polyhaven', initialKind }: { in
             <div className="flex-1">
               <SearchField value={q} onChange={setQ} placeholder={`Search ${provider.name}…`} />
             </div>
-            {pid !== 'sketchfab' && <Select className="w-16" value={res} onChange={setRes} options={(['1k', '2k', '4k'] as const).map((r) => ({ value: r, label: r.toUpperCase() }))} />}
+            {pid !== 'sketchfab' && <Select className="w-20" value={res} onChange={setRes} options={(['1k', '2k', '4k', '8k', 'max'] as const).map((r) => ({ value: r, label: r === 'max' ? 'Max (full)' : r.toUpperCase() }))} />}
           </div>
           {provider.filters && (
             <div className="grid grid-cols-3 gap-1" aria-label="Search filters">

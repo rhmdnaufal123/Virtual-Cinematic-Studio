@@ -2,6 +2,7 @@ import { useEditor } from './store';
 import { engine } from './engineRef';
 import { Storage } from '@/project/Storage';
 import { reduceGlbTextures } from '@/assets/GlbOptimizer';
+import { storeReduced } from '@/assets/FullResolution';
 import { formatBytes } from '@/assets/SketchfabCatalog';
 import { deviceClass, recommendedPreset } from '@/engine/Engine';
 import { QUALITY_PRESETS } from '@/engine/CineView';
@@ -14,8 +15,8 @@ export function deviceTextureCap(): number {
 
 /**
  * Optimize Scene: every imported model in the current scene gets its textures reduced to the
- * device cap (the stored file is replaced, every object using it reloads), then GPU copies the
- * scene doesn't use are released. Returns a summary for a toast.
+ * device cap (the stored file is replaced, every object using it reloads; the full-resolution
+ * original is kept and can be restored), then GPU copies the scene doesn't use are released. Returns a summary for a toast.
  */
 export async function optimizeScene(onProgress?: (label: string) => void): Promise<string> {
   const st = useEditor.getState();
@@ -37,11 +38,8 @@ export async function optimizeScene(onProgress?: (label: string) => void): Promi
     try {
       const rep = await reduceGlbTextures(new Uint8Array(await blob.arrayBuffer()), cap);
       if (!rep.resized) continue;
-      await Storage.putBlob(id, new Blob([rep.bytes as BlobPart], { type: 'model/gltf-binary' }));
-      useEditor.getState().updateAsset(id, (m) => {
-        m.size = rep.sizeAfter;
-        m.tags = [...new Set([...(m.tags ?? []), `tex≤${cap}`])];
-      });
+      // the full-resolution original is kept (Assets panel → Restore full resolution)
+      await storeReduced(id, rep.bytes, cap, rep.sizeAfter);
       e?.reloadAsset(id);
       resized += rep.resized;
       models++;
@@ -52,7 +50,7 @@ export async function optimizeScene(onProgress?: (label: string) => void): Promi
     }
   }
   const freed = e?.clearUnused() ?? { containers: 0, textures: 0 };
-  const parts = [models ? `${resized} texture(s) in ${models} model(s) reduced to ≤ ${cap}px (${formatBytes(before)} → ${formatBytes(after)})` : `no model textures above ${cap}px`];
+  const parts = [models ? `${resized} texture(s) in ${models} model(s) reduced to ≤ ${cap}px (${formatBytes(before)} → ${formatBytes(after)}; originals kept — Assets → Restore full resolution)` : `no model textures above ${cap}px`];
   if (freed.containers || freed.textures) parts.push(`${freed.containers} unused model(s) and ${freed.textures} texture(s) released from GPU memory`);
   return `Optimize scene: ${parts.join('; ')}.`;
 }

@@ -91,7 +91,7 @@ import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPos
 import { getLens } from '@/camera/LensDatabase';
 import { ContainerCache } from './ResourceManager';
 import { type SnapMode } from './SnapWorld';
-import { SurfaceRaycaster, type RaycastWorld, type SceneHit } from './SurfaceRaycaster';
+import { SurfaceRaycaster, prewarmBVHs, bvhBuildStatus, bvhIdle, type RaycastWorld, type SceneHit } from './SurfaceRaycaster';
 import {
   SnapStabilizer,
   acceptsSurface,
@@ -277,6 +277,10 @@ interface FocusMeasure {
   reason: 'frame' | 'occluded' | 'missing' | null;
   /** world point measured on the subject */
   point: [number, number, number] | null;
+  /** the part (mesh node) of an imported model the subject is on */
+  part?: string | null;
+  /** a big mesh in the way is still being prepared for exact ray casts: focus holds meanwhile */
+  preparing?: boolean;
 }
 
 export class Engine {
@@ -814,6 +818,9 @@ export class Engine {
       containers: this.containers,
       onAssetLoaded: (objectId, info) => {
         this.gi.markDirty();
+        // exact ray-cast data for big meshes (autofocus, snapping), built in the background now
+        const v = this.views.get(objectId);
+        if (v) prewarmBVHs(v.root);
         const st = useEditor.getState();
         const obj = st.scene().objects[objectId];
         if (obj?.kind === 'model') {
@@ -3307,7 +3314,7 @@ export class Engine {
       const out = { t: null as number | null };
       const accept = this.bodyHit(c, dir, bodies, out);
       this.focusRay.prepare([camId]);
-      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], dist, { accept: (h) => !this.within(h.objectId, target!) && !(h.key.startsWith('obj:') && this.within(h.key.slice(4, h.key.lastIndexOf(':')), target!)) && accept(h) });
+      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], dist, { accept: (h) => !h.pending && !this.within(h.objectId, target!) && !(h.key.startsWith('obj:') && this.within(h.key.slice(4, h.key.lastIndexOf(':')), target!)) && accept(h) });
       this.focusRay.release();
       const ht = hit ? out.t ?? hit.t : Infinity;
       if (ht < dist - Math.max(0.15, dist * 0.04)) return { d: null, subject: target, marker, lost: true, reason: 'occluded', point: null };
@@ -3316,18 +3323,38 @@ export class Engine {
     const pts = samplePattern(f.area, f.areaSize, f.point, tanH / tanV);
     this.focusRay.prepare([camId]);
     const points: Array<[number, number, number] | null> = [];
+    const parts: Array<string | null> = [];
+    // rays that passed a mesh whose triangles are still being prepared (worker build): the true
+    // surface on them is no nearer than this bound (focal-plane distance), but may be anywhere past it
+    let unsure = Infinity;
+    let unsureRays = 0;
     const samples: FocusSample[] = pts.map(([gx, gy]) => {
       const dir = fwd.clone().add(right.clone().mulScalar(gx * tanH)).add(up.clone().mulScalar(gy * tanV)).normalize();
       const out = { t: null as number | null };
-      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], 1000, { accept: this.bodyHit(c, dir, bodies, out) });
+      const body = this.bodyHit(c, dir, bodies, out);
+      // a pending mesh's box face is not a surface: look past it (and remember it was there)
+      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], 1000, { accept: (h) => !h.pending && body(h) });
       const t = hit ? out.t ?? hit.t : null;
+      const cos = dir.dot(fwd);
+      if (this.focusRay.pendingT < (t ?? Infinity) - 1e-3) {
+        unsure = Math.min(unsure, this.focusRay.pendingT * cos);
+        unsureRays++;
+      }
       points.push(t === null ? null : [c.x + dir.x * t, c.y + dir.y * t, c.z + dir.z * t]);
-      return { d: t === null ? Infinity : t * dir.dot(fwd), objectId: hit?.objectId ?? null, gx, gy };
+      parts.push(hit?.node ?? null);
+      return { d: t === null ? Infinity : t * cos, objectId: hit?.objectId ?? null, gx, gy };
     });
     this.focusRay.release();
     const centre: [number, number] = f.area === 'zone' || f.area === 'touch' ? f.point : [0, 0];
     const subj = chooseSubject(samples, f.priority, f.targetId, centre);
-    return { d: subj ? subj.d : null, subject: subj?.objectId ?? null, marker: subj ? [subj.gx, subj.gy] : null, lost: false, reason: null, point: subj ? points[samples.indexOf(subj)] : null };
+    // the choice stands only if no pending surface could change it: the focus target itself, or for
+    // "nearest" a subject closer than every pending bound; otherwise hold until the meshes are ready
+    const certain = subj && ((f.priority === 'target' && f.targetId && subj.objectId === f.targetId) || (f.priority === 'nearest' && subj.d <= unsure));
+    if (unsureRays && !certain) {
+      return { d: null, subject: null, marker: null, lost: false, reason: null, point: null, preparing: true };
+    }
+    const part = subj ? parts[samples.indexOf(subj)] : null;
+    return { d: subj ? subj.d : null, subject: subj?.objectId ?? null, marker: subj ? [subj.gx, subj.gy] : null, lost: false, reason: null, point: subj ? points[samples.indexOf(subj)] : null, part };
   }
 
   private focusUiFor(cv: CameraView, f: FocusSettings, state: FocusUi['state'], distance: number): FocusUi {
@@ -3338,6 +3365,9 @@ export class Engine {
     // the drawn area is the sampled area (same shape)
     const area: FocusUi['area'] = auto && !tracking && f.area !== 'object' ? focusAreaShape(f.area, f.areaSize, f.point, asp) : null;
     const subj = auto ? m.subject : null;
+    const subjObj = subj ? useEditor.getState().scene().objects[subj] ?? null : null;
+    // an imported model is one object made of many parts: name the part focused on (Hall › Seat_12)
+    const partName = subjObj && subjObj.kind === 'model' && m.part && m.part !== subjObj.name && !/^(root|scene|rootnode|gltf|sketchfab_model|node_?\d*|mesh_?\d*|object_?\d*|primitive_?\d*)$/i.test(m.part) ? m.part : null;
     return {
       cameraId: cv.obj.id,
       mode: f.mode,
@@ -3345,7 +3375,8 @@ export class Engine {
       distance,
       area,
       marker: auto ? m.marker : null,
-      subject: subj ? useEditor.getState().scene().objects[subj]?.name ?? null : null,
+      subject: subjObj ? (partName ? `${subjObj.name} › ${partName}` : subjObj.name) : null,
+      preparing: auto && !!m.preparing,
       locked: auto && (f.locked || (f.mode === 'af-s' && state === 'locked')),
       tracking,
       lost: auto && m.lost,
@@ -3361,12 +3392,22 @@ export class Engine {
 
   private publishFocus(ui: FocusUi | null) {
     const now = performance.now();
-    const key = ui ? `${ui.cameraId}|${ui.mode}|${ui.state}|${ui.locked}|${ui.tracking}|${ui.lost}|${ui.subject}|${JSON.stringify(ui.area)}|${JSON.stringify(ui.animated ?? null)}` : 'none';
+    const key = ui ? `${ui.cameraId}|${ui.mode}|${ui.state}|${ui.locked}|${ui.tracking}|${ui.lost}|${ui.preparing}|${ui.subject}|${JSON.stringify(ui.area)}|${JSON.stringify(ui.animated ?? null)}` : 'none';
     if (key === this.focusUiKey && now - this.focusUiAt < 120) return;
     if (key === this.focusUiKey && ui && Math.abs(ui.distance - (useEditor.getState().focusUi?.distance ?? 0)) < 0.005 && (ui.marker?.join() ?? '') === (useEditor.getState().focusUi?.marker?.map((x) => x).join() ?? '')) return;
     this.focusUiKey = key;
     this.focusUiAt = now;
     useEditor.setState({ focusUi: ui });
+  }
+
+  /** Background builds of exact ray-cast data for big meshes: jobs and triangles in flight. */
+  surfaceDataStatus() {
+    return bvhBuildStatus();
+  }
+
+  /** Resolves when the big meshes' ray-cast data is built. */
+  surfaceDataReady() {
+    return bvhIdle();
   }
 
   /** AF button / re-trigger: AF-S focuses again; other AF modes re-acquire now. */

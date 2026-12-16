@@ -3,7 +3,7 @@ import { useEditor } from '@/app/store';
 import type { AssetLicense } from '@/project/types';
 import { Sketchfab, SketchfabRateLimit, sfLicense, sketchfabItem, sketchfabModel, sketchfabPage } from '@/assets/providers/OtherProviders';
 import { SketchfabAccount, type SketchfabRoute } from '@/assets/providers/SketchfabAccount';
-import { DEFAULT_SF_FILTERS, SKETCHFAB_CATALOG, catalogItem, formatBytes, importCheck, loadFavourites, modelDetails, passesClientFilters, sketchfabSearchUrl, toggleFavourite, type SfDetails, type SfFavourite, type SfFilters, type SfLicenseFilter, type SfModel } from '@/assets/SketchfabCatalog';
+import { archiveLabel, archiveOptions, pickArchive, type SfArchiveChoice, type SfArchiveOption, DEFAULT_SF_FILTERS, SKETCHFAB_CATALOG, catalogItem, formatBytes, importCheck, loadFavourites, modelDetails, passesClientFilters, sketchfabSearchUrl, toggleFavourite, type SfDetails, type SfFavourite, type SfFilters, type SfLicenseFilter, type SfModel } from '@/assets/SketchfabCatalog';
 import { Badge, Button, Modal, SearchField, Select, Tabs, cx } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { SketchfabConnect } from '../panels/SketchfabConnect';
@@ -78,6 +78,15 @@ export function SketchfabBrowser() {
   const [account, setAccount] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [dl, setDl] = useState<{ p: number; label: string } | null>(null);
+  // download archive: highest texture resolution by default (remembered on this device)
+  const [archive, setArchiveState] = useState<SfArchiveChoice>(() => {
+    const v = localStorage.getItem('vcs.sf.archive');
+    return v === 'glb' || v === 'gltf' ? v : 'auto';
+  });
+  const setArchive = (v: SfArchiveChoice) => {
+    setArchiveState(v);
+    localStorage.setItem('vcs.sf.archive', v);
+  };
   const abort = useRef<AbortController | null>(null);
   const dlAbort = useRef<AbortController | null>(null);
   const connected = !!route && route.via !== 'none';
@@ -156,9 +165,13 @@ export function SketchfabBrowser() {
     dlAbort.current = ac;
     setDl({ p: 0, label: 'Starting…' });
     try {
+      const pick = pickArchive(archiveOptions(sel.m), archive);
       const r = await Sketchfab.download(sketchfabItem(sel.m, connected), {
         resolution: '1k',
         asEnvironment,
+        // the archive Sketchfab reports with the largest textures (or the one chosen); none
+        // reported: the one chosen, else Sketchfab's default (GLB)
+        archive: pick?.id ?? (archive === 'auto' ? undefined : archive),
         signal: ac.signal,
         onProgress: (p, label) => setDl({ p, label })
       });
@@ -502,6 +515,7 @@ export function SketchfabBrowser() {
               </div>
             )}
             {!connected && check?.reason?.startsWith('Connect') && <SketchfabConnect onChange={refreshRoute} />}
+            <ArchiveChoice options={archiveOptions(sel.m)} value={archive} onChange={setArchive} />
             {dl ? (
               <div className="space-y-1">
                 <div className="h-6 overflow-hidden rounded bg-ink-900">
@@ -542,5 +556,34 @@ export function SketchfabBrowser() {
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Which file to download: the archive with the highest texture resolution (Sketchfab reports it per
+ * archive), or the GLB / glTF ZIP explicitly. Nothing is downsized on import: textures arrive at the
+ * resolution of the archive (environment import offers an optional cap, keeping the original).
+ */
+function ArchiveChoice({ options, value, onChange }: { options: SfArchiveOption[]; value: SfArchiveChoice; onChange: (v: SfArchiveChoice) => void }) {
+  const best = pickArchive(options, 'auto');
+  const known = options.length > 0;
+  const choices = [
+    { value: 'auto', label: known && best ? `Full resolution — best archive (${archiveLabel(best)})` : 'Full resolution — best archive' },
+    ...(known ? options : [{ id: 'glb', textureMaxRes: null, textureCount: null, size: null } as SfArchiveOption, { id: 'gltf', textureMaxRes: null, textureCount: null, size: null } as SfArchiveOption]).map((o) => ({ value: o.id, label: archiveLabel(o) }))
+  ];
+  const chosen = pickArchive(options, value);
+  const differ = known && options.length > 1 && options[0].textureMaxRes !== options[1].textureMaxRes;
+  return (
+    <div className="space-y-1 text-[10px]" data-testid="sf-archive">
+      <div className="flex items-center gap-2">
+        <span className="shrink-0 text-ink-400">Download</span>
+        <Select value={value} onChange={(v) => onChange(v as SfArchiveChoice)} options={choices} />
+      </div>
+      <div className="leading-4 text-ink-500" data-testid="sf-archive-note" data-pick={chosen?.id ?? ''}>
+        {known
+          ? `${chosen ? `Downloads the ${chosen.id === 'glb' ? 'GLB' : 'glTF ZIP'}${chosen.textureMaxRes ? ` (textures up to ${chosen.textureMaxRes} px)` : ''}. ` : ''}${differ ? 'The archives differ in texture resolution. ' : ''}Textures are kept as downloaded (no automatic reduction).`
+          : 'Sketchfab shows each archive’s texture size after you connect your account. Textures are kept as downloaded (no automatic reduction).'}
+      </div>
+    </div>
   );
 }

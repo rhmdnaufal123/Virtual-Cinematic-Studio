@@ -35,9 +35,12 @@ export interface SearchFilters {
 export const NO_FILTERS: SearchFilters = { license: 'any', motion: 'any', poly: 'any' };
 
 export interface DownloadOptions {
-  resolution: '1k' | '2k' | '4k';
+  /** texture / HDRI resolution; 'max' = the highest the provider offers (full resolution) */
+  resolution: '1k' | '2k' | '4k' | '8k' | 'max';
   /** models: open the environment import dialog instead of placing one object */
   asEnvironment?: boolean;
+  /** Sketchfab: which archive to download (glb / gltf ZIP); default the GLB */
+  archive?: 'glb' | 'gltf';
   onProgress?: (p: number, label: string) => void;
   signal?: AbortSignal;
 }

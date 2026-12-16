@@ -291,6 +291,44 @@ export interface SfDetails {
   bodyHint: 'humanoid' | 'non-humanoid' | null;
 }
 
+// ───────────────────────────── archive (download format / texture resolution) ─────────────────────────────
+export type SfArchiveId = 'glb' | 'gltf';
+export type SfArchiveChoice = 'auto' | SfArchiveId;
+
+export interface SfArchiveOption {
+  id: SfArchiveId;
+  /** largest texture side in that archive, px (null = Sketchfab didn't say) */
+  textureMaxRes: number | null;
+  textureCount: number | null;
+  size: number | null;
+}
+
+/** The importable archives a model offers (GLB, glTF ZIP), with their texture resolution and size. */
+export function archiveOptions(m: Pick<SfModel, 'archives'>): SfArchiveOption[] {
+  const a = m.archives ?? {};
+  return (['glb', 'gltf'] as const)
+    .filter((k) => !!a[k])
+    .map((k) => ({ id: k, textureMaxRes: a[k]!.textureMaxResolution ?? null, textureCount: a[k]!.textureCount ?? null, size: a[k]!.size ?? null }));
+}
+
+/**
+ * The archive to download. 'auto' = the highest texture resolution Sketchfab reports (the GLB on
+ * a tie or when unknown: one file, nothing to unpack); a format the model doesn't offer falls back
+ * to the other. Null when the model offers neither (the download then lets Sketchfab decide).
+ */
+export function pickArchive(opts: SfArchiveOption[], choice: SfArchiveChoice): SfArchiveOption | null {
+  if (!opts.length) return null;
+  if (choice !== 'auto') return opts.find((o) => o.id === choice) ?? opts[0];
+  return opts.reduce((best, o) => ((o.textureMaxRes ?? 0) > (best.textureMaxRes ?? 0) ? o : best), opts.find((o) => o.id === 'glb') ?? opts[0]);
+}
+
+/** One line per archive for the download choice ("GLB · textures up to 4096 px · 85 MB"). */
+export function archiveLabel(o: SfArchiveOption): string {
+  const name = o.id === 'glb' ? 'GLB' : 'glTF (ZIP)';
+  const res = o.textureMaxRes ? `textures up to ${o.textureMaxRes} px` : 'texture size not reported';
+  return `${name} · ${res}${o.size ? ` · ${formatBytes(o.size)}` : ''}`;
+}
+
 const RIG_TAG = /^(rigged|rig|rigging|mixamo|armature|skeleton|skinned|humanoid-rig)$/i;
 const HUMANOID_TAG = /^(human|humanoid|man|woman|male|female|people|person|boy|girl|character-human)$/i;
 const NON_HUMANOID_TAG = /^(animal|creature|quadruped|dog|cat|horse|bird|fish|insect|dragon|monster|vehicle)$/i;
@@ -360,7 +398,7 @@ export function importCheck(d: SfDetails, license: { name: string; attributionRe
   if (license.attributionRequired) notes.push('Attribution required: the credit is saved with the asset and exported in CREDITS.txt.');
   if (license.commercialUse === false) notes.push('Non-commercial licence: not for paid / commercial work.');
   if (/NoDerivs|-ND|by-nd/i.test(license.name)) notes.push('NoDerivs licence: you may use it as-is; sharing modified versions is not allowed.');
-  if (d.sizeBytes != null && d.sizeBytes > 150 * 1024 * 1024) notes.push(`Large download (${formatBytes(d.sizeBytes)}): consider Reduce texture size on import.`);
+  if (d.sizeBytes != null && d.sizeBytes > 150 * 1024 * 1024) notes.push(`Large download (${formatBytes(d.sizeBytes)}): on iPad / phones you can cap the texture size when importing it as an environment (the full-resolution original is kept).`);
   if (d.formats.length && !d.formats.includes('glb') && !d.formats.includes('gltf')) return { ok: false, reason: `No glTF / GLB download for this model (only ${d.formats.join(', ')}); convert it in Blender and import the file instead.`, notes };
   return { ok: true, reason: null, notes };
 }
