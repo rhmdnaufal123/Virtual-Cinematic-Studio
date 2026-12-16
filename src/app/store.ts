@@ -192,6 +192,10 @@ export interface EditorState {
   selection: string[];
   gizmoMode: GizmoMode;
   gizmoSpace: 'world' | 'local';
+  /** touch layout: bigger gizmo with wider grab zones (set by the adaptive layout, UI only) */
+  gizmoTouch: boolean;
+  /** precision mode: fine fixed steps (1 cm, 1°, 1 %) while dragging the gizmo */
+  gizmoPrecision: boolean;
   snap: SnapSettings;
   /** "Import as environment" dialog for a stored model asset */
   envImport: { assetId: string } | null;
@@ -408,6 +412,8 @@ export const useEditor = create<EditorState>()(
     selection: [],
     gizmoMode: 'translate',
     gizmoSpace: 'world',
+    gizmoTouch: false,
+    gizmoPrecision: false,
     snap: { ...DEFAULT_SNAP },
     snapHint: null,
     envImport: null,

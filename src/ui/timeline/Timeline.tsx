@@ -7,7 +7,7 @@ import { keySelection } from '@/app/actions';
 import { simulatePhysics } from '@/engine/Physics';
 import type { Interpolation, Keyframe, Track, TrackProperty } from '@/project/types';
 import { Icon } from '../components/Icon';
-import { IconButton, Select, cx } from '../components/ui';
+import { IconButton, NumberField, Select, Vec3Field, cx } from '../components/ui';
 import { Menu } from '../components/Menu';
 
 const PROP_LABEL: Record<TrackProperty, string> = { transform: 'Transform', focalLength: 'Focal length', focusDistance: 'Focus', aperture: 'Aperture', lightOutput: 'Intensity', lightKelvin: 'Kelvin', opacity: 'Opacity', sunTime: 'Time of day', gait: 'Gait (walk)' };
@@ -33,6 +33,12 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const [selKeys, setSelKeys] = useState<KeyRef[]>([]);
   const [curveTrack, setCurveTrack] = useState<string | null>(null);
   const [onlySelected, setOnlySelected] = useState(false);
+  // touch: tap adds / removes keys from the selection (Shift on a keyboard)
+  const [multi, setMulti] = useState(false);
+  const [keyMenu, setKeyMenu] = useState<{ x: number; y: number; trackId: string; frame: number } | null>(null);
+  const touchPts = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ d0: number; z0: number; f: number } | null>(null);
+  const swipe = useRef<number | null>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   useEffect(() => {
@@ -100,17 +106,29 @@ export function Timeline({ compact }: { compact?: boolean }) {
     e.stopPropagation();
     const ref = { trackId: track.id, frame: key.frame };
     const isSel = selKeys.some((k) => k.trackId === ref.trackId && k.frame === ref.frame);
-    const group = e.shiftKey ? (isSel ? selKeys.filter((k) => !(k.trackId === ref.trackId && k.frame === ref.frame)) : [...selKeys, ref]) : isSel ? selKeys : [ref];
+    const additive = e.shiftKey || multi;
+    const group = additive ? (isSel ? selKeys.filter((k) => !(k.trackId === ref.trackId && k.frame === ref.frame)) : [...selKeys, ref]) : isSel ? selKeys : [ref];
     setSelKeys(group);
-    if (e.shiftKey) return;
+    if (additive) return;
     const startX = e.clientX;
+    const startY = e.clientY;
     let delta = 0;
+    let held = false;
+    // long press (touch / pen) on a key = key menu
+    const hold = e.pointerType !== 'mouse' ? window.setTimeout(() => {
+      held = true;
+      navigator.vibrate?.(10);
+      setKeyMenu({ x: startX, y: startY, trackId: track.id, frame: key.frame });
+    }, 500) : 0;
     const move = (ev: PointerEvent) => {
-      delta = Math.round((ev.clientX - startX) / pxPerFrame);
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) window.clearTimeout(hold);
+      if (!held) delta = Math.round((ev.clientX - startX) / pxPerFrame);
     };
     const up = () => {
+      window.clearTimeout(hold);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      if (held) return;
       if (!delta) {
         S().setFrame(key.frame);
         // a camera key opens Keyframe Edit: the camera shows that key and can be adjusted
@@ -136,18 +154,6 @@ export function Timeline({ compact }: { compact?: boolean }) {
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
-  };
-
-  const setInterp = (interp: Interpolation) => {
-    S().mutateScene((s) => {
-      for (const g of selKeys) {
-        const k = s.timeline.tracks.find((x) => x.id === g.trackId)?.keys.find((x) => x.frame === g.frame);
-        if (k) {
-          k.interp = interp;
-          if (interp === 'bezier' && !k.ease) k.ease = [0.42, 0, 0.58, 1];
-        }
-      }
-    });
   };
 
   const addMarker = (cameraCut: boolean) => {
@@ -213,7 +219,6 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const assets = useEditor((s) => s.project.assets);
   const curve = curveTrack ? tl.tracks.find((t) => t.id === curveTrack) : null;
   const playX = fx(frame);
-  const selectedKey = selKeys.length === 1 ? tl.tracks.find((t) => t.id === selKeys[0].trackId)?.keys.find((k) => k.frame === selKeys[0].frame) : null;
 
   return (
     <div className="flex h-full flex-col bg-ink-900 text-[11px]" onWheel={(e) => {
@@ -246,13 +251,9 @@ export function Timeline({ compact }: { compact?: boolean }) {
         <IconButton icon="marker" title="Add marker (M)" onClick={() => addMarker(false)} />
         <IconButton icon="cut" title="Add camera cut to the active camera at playhead" onClick={() => addMarker(true)} />
         <IconButton icon="camera" title="Use camera cuts during playback" active={tl.useCameraCuts} onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} />
-        {selKeys.length > 0 && (
-          <>
-            <div className="mx-1 h-5 w-px bg-ink-700" />
-            <span className="text-ink-400">{selKeys.length} key(s)</span>
-            <Select className="w-28" value={selectedKey?.interp ?? 'smooth'} onChange={(v) => setInterp(v as Interpolation)} options={(Object.keys(INTERPOLATION_LABELS) as Interpolation[]).map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
-          </>
-        )}
+        <button type="button" aria-pressed={multi} onClick={() => setMulti(!multi)} title="Multi-select keys: each tap adds or removes a key (Shift+click on a keyboard)" data-testid="tl-multi" className={cx('ib rounded px-1.5 py-1', multi ? 'bg-accent/20 text-accent' : 'text-ink-300 hover:bg-ink-700')}>
+          Multi
+        </button>
         <div className="ml-auto flex items-center gap-1">
           {!compact && (
             <button type="button" onClick={() => setOnlySelected(!onlySelected)} className={cx('rounded px-1.5 py-1', onlySelected ? 'bg-accent/20 text-accent' : 'text-ink-300 hover:bg-ink-700')} title="Show only tracks of selected objects">
@@ -274,8 +275,48 @@ export function Timeline({ compact }: { compact?: boolean }) {
         </div>
       </div>
 
+      {selKeys.length > 0 && <KeyPanel selKeys={selKeys} setSelKeys={setSelKeys} />}
+      {keyMenu && <KeyMenu at={keyMenu} close={() => setKeyMenu(null)} selKeys={selKeys} setSelKeys={setSelKeys} />}
+
       {/* lanes */}
-      <div ref={lanes} className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <div
+        ref={lanes}
+        className="relative min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden"
+        data-testid="timeline-lanes"
+        onPointerDownCapture={(e) => {
+          if (e.pointerType !== 'touch') return;
+          touchPts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (touchPts.current.size === 2) {
+            // two fingers: pinch to zoom around the midpoint (the frame under it stays put)
+            const [a, b] = [...touchPts.current.values()];
+            pinch.current = { d0: Math.max(10, Math.abs(a.x - b.x)), z0: zoom, f: (Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2 - lanes.current!.getBoundingClientRect().left - labelW + scroll) / pxPerFrame };
+            e.stopPropagation();
+          }
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType !== 'touch' || !touchPts.current.has(e.pointerId)) return;
+          const prev = touchPts.current.get(e.pointerId)!;
+          touchPts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pinch.current && touchPts.current.size >= 2) {
+            const [a, b] = [...touchPts.current.values()];
+            const z = Math.max(1, Math.min(60, pinch.current.z0 * (Math.max(10, Math.abs(a.x - b.x)) / pinch.current.d0)));
+            const mid = (a.x + b.x) / 2 - lanes.current!.getBoundingClientRect().left - labelW;
+            const ppf = (laneW / Math.max(1, tl.durationFrames)) * z;
+            setZoom(z);
+            setScroll(Math.max(0, Math.min(laneW * z - laneW, pinch.current.f * ppf - mid)));
+          } else if (swipe.current === e.pointerId) setScroll((v) => Math.max(0, Math.min(laneW * zoom - laneW, v - (e.clientX - prev.x))));
+        }}
+        onPointerUp={(e) => {
+          touchPts.current.delete(e.pointerId);
+          if (touchPts.current.size < 2) pinch.current = null;
+          if (swipe.current === e.pointerId) swipe.current = null;
+        }}
+        onPointerCancel={(e) => {
+          touchPts.current.delete(e.pointerId);
+          if (touchPts.current.size < 2) pinch.current = null;
+          if (swipe.current === e.pointerId) swipe.current = null;
+        }}
+      >
         {/* ruler + markers */}
         <div className="sticky top-0 z-20 flex h-9 border-b border-ink-700 bg-ink-850">
           <div className="flex shrink-0 items-center px-2 text-ink-400" style={{ width: labelW }}>
@@ -350,7 +391,13 @@ export function Timeline({ compact }: { compact?: boolean }) {
                   <Icon name="trash" size={11} />
                 </button>
               </div>
-              <div className={cx('relative flex-1 overflow-hidden', t.muted && 'opacity-40')} onPointerDown={(e) => e.target === e.currentTarget && (setSelKeys([]), scrub(e))}>
+              <div className={cx('relative flex-1 overflow-hidden', t.muted && 'opacity-40')} onPointerDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                setSelKeys([]);
+                // touch on an empty lane scrolls the timeline sideways; the ruler moves the playhead
+                if (e.pointerType === 'touch') swipe.current = e.pointerId;
+                else scrub(e);
+              }}>
                 {t.keys.length > 1 && <div className="absolute top-1/2 h-px bg-ink-600" style={{ left: fx(t.keys[0].frame), width: (t.keys[t.keys.length - 1].frame - t.keys[0].frame) * pxPerFrame }} />}
                 {t.keys.map((k) => {
                   const isSel = selKeys.some((x) => x.trackId === t.id && x.frame === k.frame);
@@ -461,6 +508,239 @@ function CurveView({ track, fx, width, labelW, pxPerFrame, durationFrames }: { t
         ))}
         {track.keys.map((k) => visible.map((c) => <circle key={`${k.frame}-${c}`} cx={fx(k.frame)} cy={y(k.value[c])} r={3} fill={CH_COLORS[c]} />))}
       </svg>
+    </div>
+  );
+}
+
+const CAMERA_PROPS: Array<[TrackProperty, string, string]> = [
+  ['focusDistance', 'Focus distance', 'm'],
+  ['aperture', 'Aperture', 'T'],
+  ['focalLength', 'Focal length', 'mm']
+];
+
+function editKey(trackId: string, frame: number, fn: (k: Keyframe) => void, key?: string) {
+  S().mutateScene(
+    (s) => {
+      const k = s.timeline.tracks.find((t) => t.id === trackId)?.keys.find((x) => x.frame === frame);
+      if (k) fn(k as Keyframe);
+    },
+    { key }
+  );
+}
+
+/**
+ * The selected key's values, editable with fingers or keys: frame, interpolation, duration to
+ * the next key, and — by track — position / rotation / scale, or focus distance, aperture and
+ * focal length (a camera key also shows its other camera tracks at the same frame).
+ */
+function KeyPanel({ selKeys, setSelKeys }: { selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void }) {
+  const scene = useScene();
+  const tl = scene.timeline;
+  const first = selKeys[0];
+  const track = tl.tracks.find((t) => t.id === first.trackId);
+  const key = track?.keys.find((k) => k.frame === first.frame);
+  if (!track || !key) return null;
+  const target = scene.objects[track.targetId];
+  const many = selKeys.length > 1;
+  const next = track.keys.find((k) => k.frame > key.frame);
+  const field = 'flex items-center gap-1 text-[10px] text-ink-400';
+  const moveTo = (nf: number) => {
+    nf = Math.max(0, Math.round(nf));
+    if (nf === key.frame || track.keys.some((k) => k.frame === nf)) return;
+    S().mutateScene((s) => {
+      const t = s.timeline.tracks.find((x) => x.id === track.id)!;
+      t.keys.find((k) => k.frame === key.frame)!.frame = nf;
+      t.keys.sort((a, b) => a.frame - b.frame);
+    });
+    setSelKeys([{ trackId: track.id, frame: nf }]);
+  };
+  const setDuration = (d: number) => {
+    if (!next) return;
+    const delta = key.frame + Math.max(1, Math.round(d)) - next.frame;
+    if (!delta) return;
+    // ripple: the next key and every later key on this track move by the same amount
+    S().mutateScene((s) => {
+      const t = s.timeline.tracks.find((x) => x.id === track.id)!;
+      for (const k of t.keys) if (k.frame > key.frame) k.frame += delta;
+    });
+  };
+  const setInterp = (interp: Interpolation) =>
+    S().mutateScene((s) => {
+      for (const g of selKeys) {
+        const k = s.timeline.tracks.find((x) => x.id === g.trackId)?.keys.find((x) => x.frame === g.frame);
+        if (k) {
+          k.interp = interp;
+          if (interp === 'bezier' && !k.ease) k.ease = [0.42, 0, 0.58, 1];
+        }
+      }
+    });
+  const vec = (label: string, i0: number) => (
+    <label className={field}>
+      {label}
+      <Vec3Field value={[key.value[i0], key.value[i0 + 1], key.value[i0 + 2]]} step={i0 === 3 ? 1 : 0.05} precision={i0 === 3 ? 1 : 3} onChange={(v) => editKey(track.id, key.frame, (k) => void k.value.splice(i0, 3, ...v), `kp-${track.id}-${key.frame}-${i0}`)} />
+    </label>
+  );
+  const camTracks = target?.kind === 'camera' ? CAMERA_PROPS.map(([p, label, unit]) => ({ p, label, unit, t: tl.tracks.find((t) => t.targetId === target.id && t.property === p) })) : [];
+  return (
+    <div className="flex shrink-0 flex-wrap items-end gap-x-3 gap-y-1.5 border-b border-ink-700 bg-ink-850 px-2 py-1.5" data-testid="key-panel">
+      <div className="min-w-0 text-[11px]">
+        <div className="font-semibold text-accent">{many ? `${selKeys.length} keys` : `${target?.name ?? 'Environment'} · ${PROP_LABEL[track.property]}`}</div>
+        {!many && <div className="text-[10px] text-ink-400">frame {key.frame}</div>}
+      </div>
+      {!many && (
+        <label className={field}>
+          Frame
+          <NumberField value={key.frame} step={1} precision={0} min={0} onChange={moveTo} className="w-16" />
+        </label>
+      )}
+      <label className={field}>
+        Interpolation
+        <Select className="w-28" value={key.interp} onChange={(v) => setInterp(v as Interpolation)} options={(Object.keys(INTERPOLATION_LABELS) as Interpolation[]).map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
+      </label>
+      {!many && next && (
+        <label className={field} title="Frames to the next key on this track (changing it moves the later keys too)">
+          Duration
+          <NumberField value={next.frame - key.frame} step={1} precision={0} min={1} unit="f" onChange={setDuration} className="w-20" />
+        </label>
+      )}
+      {!many && track.property === 'transform' && (
+        <>
+          {vec('Position', 0)}
+          {vec('Rotation', 3)}
+        </>
+      )}
+      {!many && track.property !== 'transform' && (
+        <label className={field}>
+          {PROP_LABEL[track.property]}
+          <NumberField value={key.value[0]} step={track.property === 'aperture' ? 0.1 : 0.05} onChange={(v) => editKey(track.id, key.frame, (k) => void (k.value[0] = v), `kp-${track.id}-${key.frame}`)} className="w-20" />
+        </label>
+      )}
+      {!many &&
+        camTracks
+          .filter((c) => c.t && c.t.id !== track.id)
+          .map((c) => {
+            const k = c.t!.keys.find((x) => x.frame === key.frame);
+            return (
+              <label key={c.p} className={field}>
+                {c.label}
+                {k ? <NumberField value={k.value[0]} unit={c.unit} step={c.p === 'aperture' ? 0.1 : 0.05} onChange={(v) => editKey(c.t!.id, key.frame, (x) => void (x.value[0] = v), `kp-${c.t!.id}-${key.frame}`)} className="w-20" /> : <span className="text-ink-500">not keyed here</span>}
+              </label>
+            );
+          })}
+      {!many && target?.kind === 'camera' && (
+        <span className="text-[10px] text-ink-500" title="ISO, shutter and ND are camera settings, not animation tracks">
+          Exposure: not animated (camera settings)
+        </span>
+      )}
+      <button type="button" className="ib ml-auto rounded px-2 py-1 text-red-300 hover:bg-red-500/10" data-testid="key-delete" onClick={() => {
+        S().mutateScene((s) => {
+          for (const g of selKeys) {
+            const t = s.timeline.tracks.find((x) => x.id === g.trackId);
+            if (t) t.keys = t.keys.filter((x) => x.frame !== g.frame);
+          }
+          s.timeline.tracks = s.timeline.tracks.filter((t) => t.keys.length);
+        });
+        setSelKeys([]);
+      }}>
+        Delete {many ? `${selKeys.length} keys` : 'key'}
+      </button>
+    </div>
+  );
+}
+
+/** Long-press menu of a key (touch): go to, interpolation, select the frame, duplicate to the playhead, delete. */
+function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: number; trackId: string; frame: number }; close: () => void; selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
+    const t = window.setTimeout(() => window.addEventListener('pointerdown', down, true), 0);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('pointerdown', down, true);
+    };
+  }, [close]);
+  const run = (fn: () => void) => () => {
+    fn();
+    close();
+  };
+  const item = 'menu-item flex w-full items-center px-3 py-2 text-left text-[12px] hover:bg-ink-700';
+  const w = 220;
+  const left = Math.max(8, Math.min(at.x - w / 2, window.innerWidth - w - 8));
+  const top = Math.max(8, Math.min(at.y + 12, window.innerHeight - 360));
+  const targets = selKeys.some((k) => k.trackId === at.trackId && k.frame === at.frame) ? selKeys : [{ trackId: at.trackId, frame: at.frame }];
+  return (
+    <div ref={ref} role="menu" aria-label="Key actions" data-testid="key-menu" className="fixed z-[90] max-h-[60vh] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w }}>
+      <button type="button" className={item} onClick={run(() => S().setFrame(at.frame))}>
+        Go to frame {at.frame}
+      </button>
+      <button
+        type="button"
+        className={item}
+        onClick={run(() => {
+          const sc = S().scene();
+          setSelKeys(sc.timeline.tracks.flatMap((t) => (t.keys.some((k) => k.frame === at.frame) ? [{ trackId: t.id, frame: at.frame }] : [])));
+        })}
+      >
+        Select all keys at this frame
+      </button>
+      <button
+        type="button"
+        className={item}
+        onClick={run(() => {
+          const f = Math.round(S().playback.frame);
+          S().mutateScene((s) => {
+            for (const g of targets) {
+              const t = s.timeline.tracks.find((x) => x.id === g.trackId);
+              const k = t?.keys.find((x) => x.frame === g.frame);
+              if (!t || !k || f === g.frame) continue;
+              t.keys = t.keys.filter((x) => x.frame !== f);
+              t.keys.push({ ...JSON.parse(JSON.stringify(k)), frame: f });
+              t.keys.sort((a, b) => a.frame - b.frame);
+            }
+          });
+        })}
+      >
+        Duplicate to playhead
+      </button>
+      <div className="px-3 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">Interpolation</div>
+      {(Object.keys(INTERPOLATION_LABELS) as Interpolation[]).map((i) => (
+        <button
+          key={i}
+          type="button"
+          className={item}
+          onClick={run(() =>
+            S().mutateScene((s) => {
+              for (const g of targets) {
+                const k = s.timeline.tracks.find((x) => x.id === g.trackId)?.keys.find((x) => x.frame === g.frame);
+                if (k) {
+                  k.interp = i;
+                  if (i === 'bezier' && !k.ease) k.ease = [0.42, 0, 0.58, 1];
+                }
+              }
+            })
+          )}
+        >
+          {INTERPOLATION_LABELS[i]}
+        </button>
+      ))}
+      <div className="my-1 border-t border-ink-700" />
+      <button
+        type="button"
+        className={cx(item, 'text-red-300')}
+        data-testid="key-menu-delete"
+        onClick={run(() => {
+          S().mutateScene((s) => {
+            for (const g of targets) {
+              const t = s.timeline.tracks.find((x) => x.id === g.trackId);
+              if (t) t.keys = t.keys.filter((x) => x.frame !== g.frame);
+            }
+            s.timeline.tracks = s.timeline.tracks.filter((t) => t.keys.length);
+          });
+          setSelKeys([]);
+        })}
+      >
+        Delete {targets.length > 1 ? `${targets.length} keys` : 'key'}
+      </button>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export function PipLabel({ camName, top }: { camName: string; top: boolean }) {
   }, []);
   const mode = st?.on ? st.mode : pq.mode;
   return (
-    <div className={cx('pointer-events-auto absolute right-[1.2%] flex items-center gap-1 font-mono text-[10px] text-white/85 [text-shadow:0_1px_2px_#000]', top ? 'top-[86px]' : 'bottom-[3%] -translate-y-1')} data-testid="pip-label">
+    <div className={cx('pointer-events-auto absolute right-[1.2%] flex items-center gap-1 font-mono text-[10px] text-white/85 [text-shadow:0_1px_2px_#000]', top ? 'top-[calc(var(--vp-top,84px)+2px)]' : 'bottom-[3%] -translate-y-1')} data-testid="pip-label">
       <span>PIP · {camName}</span>
       {st?.on && (
         <span className={cx('rounded px-1', st.reduced ? 'bg-amber-500/80 text-ink-950 [text-shadow:none]' : 'bg-emerald-600/70')} data-testid="pip-quality-badge" title={`Rendered at ${st.width}×${st.height} for a ${st.displayWidth}×${st.displayHeight} px PiP`}>

@@ -289,10 +289,10 @@ async function duplicateAsset(a: AssetMeta) {
   useEditor.getState().toast(`Duplicated “${a.name}”`, 'success');
 }
 
-export function OnlinePanel() {
-  const [pid, setPid] = useState('polyhaven');
-  const provider = PROVIDERS.find((p) => p.id === pid)!;
-  const [kind, setKind] = useState<ProviderKind>(provider.kinds[0]);
+export function OnlinePanel({ initialProvider = 'polyhaven', initialKind }: { initialProvider?: string; initialKind?: ProviderKind } = {}) {
+  const [pid, setPid] = useState(initialProvider);
+  const provider = PROVIDERS.find((p) => p.id === pid) ?? PROVIDERS[0];
+  const [kind, setKind] = useState<ProviderKind>(initialKind && provider.kinds.includes(initialKind) ? initialKind : provider.kinds[0]);
   const [q, setQ] = useState('');
   const [items, setItems] = useState<ProviderItem[]>([]);
   const [next, setNext] = useState<string | null>(null);

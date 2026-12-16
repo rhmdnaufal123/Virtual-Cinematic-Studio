@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEditor, type Overlays } from '@/app/store';
 import { addCamera, addGroup, deleteSelection, duplicateSelection, focusSelection, captureShot, toggleFocusView } from '@/app/actions';
 import { saveSelectionAsPrefab } from '@/app/prefabs';
@@ -39,8 +40,8 @@ export function overlayMenuItems(): MenuItem[] {
   return OVERLAY_LABELS.map(([k, label]) => ({ label, checked: s.overlays[k], onClick: () => s.setOverlay(k, !s.overlays[k]) }));
 }
 
-export function TopBar({ compact }: { compact: boolean }) {
-  const s = useEditor();
+function buildMenus() {
+  const s = useEditor.getState();
   const ui = s.ui;
   const dialog = (d: NonNullable<typeof ui.dialog>) => s.setUi({ dialog: d });
   const file: MenuItem[] = [
@@ -115,8 +116,34 @@ export function TopBar({ compact }: { compact: boolean }) {
     { label: 'About & credits', onClick: () => dialog('about') }
   ];
 
+  return { s, ui, dialog, file, edit, interfaceItems, view, add, file2, help };
+}
+
+/** The app menu (File · Edit · Add · View · Help) behind one button — tablet / phone top bars and the phone's landscape tool column. */
+export function MainMenu({ placement = 'below', label }: { placement?: 'below' | 'side'; label?: string }) {
+  useEditor(useShallow((st) => [st.ui, st.history.past.length, st.history.future.length, st.selection.length]));
+  const { file, file2, edit, add, interfaceItems, help, ui } = buildMenus();
   return (
-    <header className="topbar flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
+    <Menu
+      trigger={<Icon name="menu" size={18} />}
+      title={label ?? 'Menu'}
+      testid="main-menu"
+      placement={placement}
+      items={[{ heading: 'File' }, ...file, ...file2, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'View' }, { label: 'Fullscreen viewport', checked: ui.focusView, onClick: () => toggleFocusView() }, ...interfaceItems, { divider: true }, { heading: 'Help' }, ...help]}
+    />
+  );
+}
+
+/**
+ * Top bar. `phone`: project name, save status, undo / redo and the menu only (the phone's tools
+ * live in its tool strip and bottom navigation). Subscribes only to what it shows, so playback
+ * (the frame counter) does not re-render it.
+ */
+export function TopBar({ compact, phone = false }: { compact: boolean; phone?: boolean }) {
+  useEditor(useShallow((st) => [st.ui, st.history.past.length, st.history.future.length, st.selection.length, st.viewMode, st.multiView, st.pip, st.overlays, st.project.name, st.scene().name, st.dirty, st.lastSavedAt, st.playback.playing]));
+  const { s, ui, dialog, file, edit, view, add, file2, help } = buildMenus();
+  return (
+    <header data-testid="topbar" data-variant={phone ? 'phone' : compact ? 'compact' : 'full'} className="topbar flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-2">
       <div className="mr-1 flex items-center gap-2 pr-1">
         <div className="grid h-7 w-7 place-items-center rounded-md bg-gradient-to-br from-accent to-orange-600 text-ink-950">
           <Icon name="film" size={16} strokeWidth={2.2} />
@@ -124,11 +151,7 @@ export function TopBar({ compact }: { compact: boolean }) {
         {!compact && <span className="hidden text-[13px] font-semibold tracking-tight xl:inline">Virtual Cinematic Studio</span>}
       </div>
       {compact ? (
-        <Menu
-          trigger={<Icon name="menu" size={18} />}
-          title="Menu"
-          items={[{ heading: 'File' }, ...file, ...file2, { divider: true }, { heading: 'Edit' }, ...edit.slice(0, 2), { divider: true }, { heading: 'Add' }, ...add, { divider: true }, { heading: 'View' }, { label: 'Fullscreen viewport', checked: ui.focusView, onClick: () => toggleFocusView() }, ...interfaceItems, { divider: true }, { heading: 'Help' }, ...help]}
-        />
+        <MainMenu />
       ) : (
         <nav className="flex items-center">
           <Menu trigger="File" items={[...file, ...file2]} />
@@ -149,15 +172,19 @@ export function TopBar({ compact }: { compact: boolean }) {
         <IconButton icon="undo" title="Undo (Ctrl+Z)" disabled={!s.history.past.length} onClick={s.undo} />
         <IconButton icon="redo" title="Redo (Ctrl+Y)" disabled={!s.history.future.length} onClick={s.redo} />
         {!compact && <IconButton icon="save" title="Save (Ctrl+S)" onClick={() => void saveProject()} />}
-        <span className="mx-1 h-5 w-px bg-ink-700" />
-        <IconButton icon={s.playback.playing ? 'pause' : 'play'} title={s.playback.playing ? 'Pause (Space)' : 'Play (Space)'} active={s.playback.playing} onClick={() => s.setPlaying(!s.playback.playing)} />
+        {!phone && <span className="mx-1 h-5 w-px bg-ink-700" />}
+        {!phone && <IconButton icon={s.playback.playing ? 'pause' : 'play'} title={s.playback.playing ? 'Pause (Space)' : 'Play (Space)'} active={s.playback.playing} onClick={() => s.setPlaying(!s.playback.playing)} />}
         {!compact && <IconButton icon="image" title="Screenshot — 1080p PNG from the active camera (F12)" onClick={() => void quickScreenshot()} />}
         {!compact && <IconButton icon="eye" title="Render preview — one frame at final quality" onClick={() => dialog('renderPreview')} />}
-        <span className="mx-1 h-5 w-px bg-ink-700" />
-        <IconButton icon="storyboard" title="Storyboard" className="max-[479px]:hidden" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
-        <IconButton icon="settings" title="Graphics settings" className="max-[479px]:hidden" onClick={() => dialog('graphics')} />
-        {!compact && <IconButton icon="layout" title="Project settings" onClick={() => dialog('projectSettings')} />}
-        <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
+        {!phone && (
+          <>
+            <span className="mx-1 h-5 w-px bg-ink-700" />
+            <IconButton icon="storyboard" title="Storyboard" active={ui.storyboardOpen} onClick={() => s.setUi({ storyboardOpen: !ui.storyboardOpen })} />
+            <IconButton icon="settings" title="Graphics settings" onClick={() => dialog('graphics')} />
+            {!compact && <IconButton icon="layout" title="Project settings" onClick={() => dialog('projectSettings')} />}
+            <IconButton icon="user" title="Profile & accounts" onClick={() => dialog('profile')} />
+          </>
+        )}
         <button type="button" onClick={() => dialog('render')} className="ib ml-1 flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-semibold text-ink-950 hover:bg-accent-600" title="Render image / video (Ctrl+R)">
           <Icon name="video" size={14} />
           {!compact && 'Render'}

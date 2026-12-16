@@ -1,3 +1,5 @@
+import { classifyTwoFinger, isDoubleTap, isTwoFingerTap, type TwoFingerGesture } from './Gestures';
+import { overlayInsets } from '@/app/overlayInsets';
 import {
   SHADOWUPDATE_NONE,
   SHADOWUPDATE_REALTIME,
@@ -992,7 +994,7 @@ export class Engine {
       this.syncScene(scene, loaded);
       this.syncGi(scene, loaded);
     }
-    if (!prev || prev.selection !== s.selection || prev.gizmoMode !== s.gizmoMode || prev.gizmoSpace !== s.gizmoSpace || prev.snap !== s.snap || prev.viewMode !== s.viewMode) this.syncGizmo(s);
+    if (!prev || prev.selection !== s.selection || prev.gizmoMode !== s.gizmoMode || prev.gizmoSpace !== s.gizmoSpace || prev.gizmoTouch !== s.gizmoTouch || prev.gizmoPrecision !== s.gizmoPrecision || prev.snap !== s.snap || prev.viewMode !== s.viewMode) this.syncGizmo(s);
     if (!prev || prev.nav !== s.nav) this.syncNav(s);
     if (!prev || prev.viewMode !== s.viewMode) this.applyViewMode(s, prev?.viewMode ?? null);
     if (!prev || prev.playback.frame !== s.playback.frame) {
@@ -1121,11 +1123,16 @@ export class Engine {
       if (g !== want) g.detach();
     }
     this.activeGizmo = want;
+    // touch: larger handles and wider grab zones for a finger; precision: fine fixed steps
+    for (const g of Object.values(this.gizmos)) g.size = s.gizmoTouch ? 1.55 : 1.1;
+    (this.gizmos.translate as TranslateGizmo).axisLineTolerance = s.gizmoTouch ? 0.22 : 0.1;
+    (this.gizmos.scale as ScaleGizmo).axisLineTolerance = s.gizmoTouch ? 0.22 : 0.1;
+    (this.gizmos.rotate as RotateGizmo).ringTolerance = s.gizmoTouch ? 0.12 : 0.05;
     if (want) {
       want.coordSpace = s.gizmoSpace;
-      want.snap = s.snap.grid;
-      want.snapIncrement = mode === 'scale' ? s.snap.scale : s.snap.gridSize;
-      want.snapAngleIncrement = s.snap.angle;
+      want.snap = s.snap.grid || s.gizmoPrecision;
+      want.snapIncrement = s.gizmoPrecision ? (mode === 'scale' ? 0.01 : 0.01) : mode === 'scale' ? s.snap.scale : s.snap.gridSize;
+      want.snapAngleIncrement = s.gizmoPrecision ? 1 : s.snap.angle;
       const same = want.nodes.length === entities.length && want.nodes.every((n, i) => n === entities[i]);
       if (!same) want.attach(entities);
     }
@@ -1693,7 +1700,7 @@ export class Engine {
     const ph = Math.min(0.5, (pw * canvasAspect) / optics.gate.aspect);
     // with on-screen joysticks the bottom corners are taken: dock the PiP top-right under the toolbar
     const cssH = Math.max(1, this.app.graphicsDevice.canvas.clientHeight);
-    const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - 84 / cssH) : 0.03;
+    const py = s.ui.joysticks ? Math.max(0.03, 1 - ph - (overlayInsets.top + 2) / cssH) : 0.03;
     const rect: [number, number, number, number] = [1 - pw - 0.012, py, pw, ph];
     const dispW = Math.max(16, Math.round(pw * cw));
     const dispH = Math.max(16, Math.round(ph * ch));
@@ -2162,8 +2169,11 @@ export class Engine {
     const c = this.canvas;
     c.style.touchAction = 'none';
     c.tabIndex = 0;
-    const pointers = new Map<number, { x: number; y: number; button: number; type: string; startX: number; startY: number; moved: boolean; t: number; held?: boolean }>();
+    const pointers = new Map<number, { x: number; y: number; button: number; type: string; startX: number; startY: number; moved: boolean; t: number; held?: boolean; multi?: boolean }>();
     let pinchDist = 0;
+    // two-finger gesture: start state, the gesture it locked to, and the largest finger travel (for the two-finger tap)
+    let two: { t: number; dist0: number; ang0: number; mid0: { x: number; y: number }; lock: TwoFingerGesture | null; maxMove: number; count: number } | null = null;
+    let lastTap: { t: number; x: number; y: number } | null = null;
     // long press (touch / pen) = context menu; any movement or a second finger cancels it
     let holdTimer = 0;
     const cancelHold = () => {
@@ -2202,7 +2212,9 @@ export class Engine {
         pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
         pinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
         pinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      }
+        for (const q of pointers.values()) q.multi = true;
+        if (a.type !== 'mouse' && b.type !== 'mouse') two = { t: performance.now(), dist0: pinchDist, ang0: pinchAngle, mid0: pinchMid, lock: null, maxMove: 0, count: 2 };
+      } else if (pointers.size > 2 && two) two.count = pointers.size;
       if (e.button === 2 || e.button === 1) e.preventDefault();
     };
     const onMove = (e: PointerEvent) => {
@@ -2224,6 +2236,7 @@ export class Engine {
       p.x = e.clientX;
       p.y = e.clientY;
       if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 4) p.moved = true;
+      if (two && p.multi) two.maxMove = Math.max(two.maxMove, Math.hypot(e.clientX - p.startX, e.clientY - p.startY));
       if (holdTimer && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 10) cancelHold();
       if (p.held) return; // the finger rests on the open menu's anchor
       if (this.gizmoDragging) return;
@@ -2235,12 +2248,23 @@ export class Engine {
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         const ang = Math.atan2(b.y - a.y, b.x - a.x);
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if (pinchDist > 0) this.nav.dolly((dist - pinchDist) * 0.02);
-        this.nav.pan(mid.x - pinchMid.x, mid.y - pinchMid.y);
+        // touch: lock to one gesture (pinch = zoom, rotate = twist, two-finger drag = pan) once it is clear
+        let lock: TwoFingerGesture | null = null;
+        if (two) {
+          if (!two.lock) {
+            let a0 = ang - two.ang0;
+            if (a0 > Math.PI) a0 -= 2 * Math.PI;
+            if (a0 < -Math.PI) a0 += 2 * Math.PI;
+            two.lock = classifyTwoFinger(dist - two.dist0, a0, dist, Math.hypot(mid.x - two.mid0.x, mid.y - two.mid0.y));
+          }
+          lock = two.lock;
+        }
+        if (pinchDist > 0 && (!two || lock === 'pinch')) this.nav.dolly((dist - pinchDist) * 0.02);
+        if (!two || lock === 'pan') this.nav.pan(mid.x - pinchMid.x, mid.y - pinchMid.y);
         let da = ((ang - pinchAngle) * 180) / Math.PI;
         if (da > 180) da -= 360;
         if (da < -180) da += 360;
-        if (Math.abs(da) < 20) this.nav.twist(-da);
+        if (Math.abs(da) < 20 && (!two || lock === 'rotate')) this.nav.twist(-da);
         pinchDist = dist;
         pinchAngle = ang;
         pinchMid = mid;
@@ -2267,6 +2291,22 @@ export class Engine {
       if (pointers.size < 2) pinchDist = 0;
       if (!p) return;
       if (p.held) return; // long press opened the context menu
+      if (p.multi) {
+        // the last finger of a two-finger touch lifts: a quick still tap = undo
+        if (two && pointers.size === 0) {
+          const tapped = !two.lock && e.type === 'pointerup' && isTwoFingerTap(performance.now() - two.t, two.maxMove, two.count);
+          two = null;
+          if (tapped && !this.gizmoDragging) {
+            const st = useEditor.getState();
+            if (st.history.past.length) {
+              st.undo();
+              navigator.vibrate?.(8);
+              st.toast('Undo (two-finger tap)', 'info', 1200);
+            }
+          }
+        }
+        return; // no tap-to-select after a multi-finger touch
+      }
       if (p.button === 2 && !p.moved && e.type === 'pointerup' && !this.stroke) {
         // right click without a drag (right-drag looks around) = context menu
         void this.openContextMenu(e.clientX, e.clientY);
@@ -2298,7 +2338,12 @@ export class Engine {
       }
       if (!p.moved && p.button === 0 && performance.now() - p.t < 500 && !this.gizmoDragging) {
         const rect = c.getBoundingClientRect();
-        void this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
+        const now = performance.now();
+        const dbl = isDoubleTap(lastTap, now, e.clientX, e.clientY);
+        lastTap = dbl ? null : { t: now, x: e.clientX, y: e.clientY };
+        const picked = this.pick(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'set');
+        // double tap / double click on an object: the UI frames it and opens its inspector
+        if (dbl) void picked.then((id) => id && window.dispatchEvent(new CustomEvent('vcs:double-tap', { detail: { id } })));
       }
     };
     const onWheel = (e: WheelEvent) => {

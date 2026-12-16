@@ -40,6 +40,37 @@ export const LIGHTING_TEMPLATES: LightingTemplate[] = [
     ]
   },
   {
+    id: 'studio-softbox',
+    name: 'Studio Softbox',
+    description: 'Large softbox key close to camera-side, second softbox as fill, soft background light — clean commercial portrait.',
+    lights: [
+      { role: 'Softbox key', fixture: 'generic-softbox', angle: 35, distance: 2.2, height: 2.1, dimmer: 0.8 },
+      { role: 'Softbox fill', fixture: 'generic-softbox', angle: -45, distance: 2.6, height: 1.8, dimmer: 0.35 },
+      { role: 'Background', fixture: 'generic-led-panel', angle: 180, distance: 2.5, height: 1.2, dimmer: 0.3, aimHeight: 1.4 }
+    ]
+  },
+  {
+    id: 'rim',
+    name: 'Rim Lighting',
+    description: 'Two hard back-lights either side behind the subject outline the silhouette; a very low front fill keeps the face readable.',
+    lights: [
+      { role: 'Rim left', fixture: 'arri-l10', angle: 145, distance: 2.6, height: 2.4, dimmer: 0.8 },
+      { role: 'Rim right', fixture: 'arri-l10', angle: -145, distance: 2.6, height: 2.4, dimmer: 0.8 },
+      { role: 'Front fill', fixture: 'generic-led-panel', angle: 0, distance: 3, height: 1.7, dimmer: 0.08 }
+    ]
+  },
+  {
+    id: 'product',
+    name: 'Product Lighting',
+    description: 'Overhead softbox, two side strip-like softboxes for edge highlights and a low front fill — even, glossy product look.',
+    lights: [
+      { role: 'Top softbox', fixture: 'generic-softbox', angle: 0, distance: 0.6, height: 2.6, dimmer: 0.6, aimHeight: 0.8 },
+      { role: 'Strip left', fixture: 'generic-tube', angle: 70, distance: 1.6, height: 1.4, dimmer: 0.7 },
+      { role: 'Strip right', fixture: 'generic-tube', angle: -70, distance: 1.6, height: 1.4, dimmer: 0.7 },
+      { role: 'Front fill', fixture: 'generic-led-panel', angle: 5, distance: 2.4, height: 1.1, dimmer: 0.2, aimHeight: 0.9 }
+    ]
+  },
+  {
     id: 'rembrandt',
     name: 'Rembrandt',
     description: 'High key light ~45° to the side producing a triangle of light on the shadow cheek, minimal fill.',

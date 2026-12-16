@@ -52,7 +52,7 @@ export function IconButton({ icon, onClick, active, title, size = 16, className,
 export function Section({ title, children, defaultOpen = true, actions }: { title: string; children: ReactNode; defaultOpen?: boolean; actions?: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border-b border-ink-700/70">
+    <div className="border-b border-ink-700/70" data-section={title}>
       <div className="flex items-center">
         <button type="button" className="menu-item flex flex-1 items-center gap-1 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-ink-300 hover:text-ink-100" onClick={() => setOpen(!open)}>
           <Icon name={open ? 'chevdown' : 'chevron'} size={12} />

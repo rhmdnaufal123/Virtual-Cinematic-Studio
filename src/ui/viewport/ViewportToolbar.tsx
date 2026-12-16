@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEditor, SPEED_VALUES, type SnapModeId, type SpeedPreset, type ViewMode } from '@/app/store';
 import { ALIGN_MODES, FEATURE_MODES, SNAP_MODE_LABELS, TARGET_MODES, normaliseModes } from '@/engine/SurfaceSnap';
 import { addCamera, captureShot, focusSelection, snapSelection, toggleFocusView, type SnapAction } from '@/app/actions';
@@ -10,7 +11,9 @@ const VIEW_LABELS: Record<ViewMode, string> = { perspective: 'Perspective', came
 
 /** Floating tool strip over the viewport: transform tools, snapping, view mode, overlays, navigation. */
 export function ViewportToolbar({ compact }: { compact: boolean }) {
-  const s = useEditor();
+  // only what the strip shows (not the playhead), so playback does not re-render it every frame
+  useEditor(useShallow((st) => [st.gizmoMode, st.gizmoSpace, st.viewMode, st.shading, st.pip, st.multiView, st.ui.focusView, st.scene().activeCameraId, st.scene().order, st.scene().objects]));
+  const s = useEditor.getState();
   const mode = s.gizmoMode;
   const scene = s.scene();
   const cams = scene.order.map((id) => scene.objects[id]).filter((o) => o?.kind === 'camera');
@@ -67,13 +70,15 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
   );
 }
 
-function Popover({ icon, title, children, active, align = 'left' }: { icon: string; title: string; children: React.ReactNode; active?: boolean; align?: 'left' | 'right' }) {
+export type PopoverPlacement = 'below' | 'side';
+
+function Popover({ icon, title, children, active, align = 'left', placement = 'below' }: { icon: string; title: string; children: React.ReactNode; active?: boolean; align?: 'left' | 'right'; placement?: PopoverPlacement }) {
   return (
     <details className="group relative">
       <summary title={title} className={cx('ib grid h-8 min-w-8 cursor-pointer list-none place-items-center rounded-md hover:bg-ink-700', active ? 'text-accent' : 'text-ink-200')}>
         <Icon name={icon} size={16} />
       </summary>
-      <div className={cx('absolute top-full z-50 mt-1 max-h-[70vh] w-64 space-y-2 overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 p-3 text-[12px] shadow-2xl', align === 'right' ? 'right-0' : 'left-0')}>{children}</div>
+      <div className={cx('absolute z-50 max-h-[70vh] w-64 max-w-[calc(100vw-1rem)] space-y-2 overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 p-3 text-[12px] shadow-2xl', placement === 'side' ? 'left-full top-0 ml-1 max-h-[calc(var(--app-vh,100vh)-4rem)]' : cx('top-full mt-1', align === 'right' ? 'right-0' : 'left-0'))}>{children}</div>
     </details>
   );
 }
@@ -124,7 +129,7 @@ function ModeChip({ m, on, toggle }: { m: SnapModeId; on: boolean; toggle: (m: S
   );
 }
 
-function SnapPopover() {
+export function SnapPopover({ placement }: { placement?: PopoverPlacement } = {}) {
   const snap = useEditor((s) => s.snap);
   const setSnap = useEditor((s) => s.setSnap);
   const toggle = (m: SnapModeId) => {
@@ -134,7 +139,7 @@ function SnapPopover() {
   };
   const row = 'grid grid-cols-[104px_1fr] items-center gap-2';
   return (
-    <Popover icon="magnet" title="Snapping" active={snap.grid || snap.surface}>
+    <Popover icon="magnet" title="Snapping" active={snap.grid || snap.surface} placement={placement}>
       <div className="font-semibold text-ink-200">Snapping</div>
       <Toggle label="Surface snap while moving (places the object on what the pointer / finger is over)" checked={snap.surface} onChange={(v) => setSnap({ surface: v })} />
       <div className="text-ink-300">Mode</div>
@@ -188,12 +193,12 @@ function SnapPopover() {
   );
 }
 
-function NavPopover() {
+export function NavPopover({ placement }: { placement?: PopoverPlacement } = {}) {
   const nav = useEditor((s) => s.nav);
   const setNav = useEditor((s) => s.setNav);
   const viewMode = useEditor((s) => s.viewMode);
   return (
-    <Popover icon="joystick" title="Navigation settings" active={nav.pilotCamera} align="right">
+    <Popover icon="joystick" title="Navigation settings" active={nav.pilotCamera} align="right" placement={placement}>
       <div className="font-semibold text-ink-200">Navigation</div>
       <div className="grid grid-cols-2 gap-1">
         {(['fly', 'orbit'] as const).map((m) => (

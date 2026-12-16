@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { openPanel } from '@/ui/adaptive/routing';
 import { createPortal } from 'react-dom';
 import { useEditor } from '@/app/store';
 import { addCamera, deleteSelection, duplicateSelection, focusSelection, keySelection, lookThrough, snapSelection } from '@/app/actions';
@@ -65,7 +66,7 @@ export function ViewportContextMenu() {
     const allLocked = sel.every((id) => objects[id].locked);
     items.push(
       { label: 'Frame in view', icon: 'focus', run: focusSelection },
-      { label: 'Properties', icon: 'settings', run: () => (window.innerWidth < 720 ? s().setUi({ sheet: 'inspector' }) : s().setUi({ rightOpen: true })) }
+      { label: 'Properties', icon: 'settings', run: () => openPanel('inspector') }
     );
     if (obj.kind === 'camera' && !many) items.push({ label: 'Look through camera', icon: 'camera', run: () => lookThrough(obj.id) });
     if (obj.kind === 'light' && !many) items.push({ label: 'Aim at… (tap target)', icon: 'target', run: () => useEditor.setState({ aimPick: obj.id }) });
@@ -83,7 +84,7 @@ export function ViewportContextMenu() {
   } else {
     items.push(
       { label: 'Add camera from this view', icon: 'camera', run: () => addCamera({ fromView: true }) },
-      { label: 'Open library', icon: 'folder', run: () => (window.innerWidth < 720 ? s().setUi({ sheet: 'library' }) : s().setUi({ leftOpen: true })) },
+      { label: 'Open library', icon: 'folder', run: () => openPanel('assets') },
       'sep',
       { label: 'Undo', icon: 'undo', run: () => s().undo(), disabled: !s().history.past.length },
       { label: 'Redo', icon: 'redo', run: () => s().redo(), disabled: !s().history.future.length }

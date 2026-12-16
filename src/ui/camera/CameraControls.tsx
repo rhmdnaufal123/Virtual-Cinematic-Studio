@@ -112,7 +112,12 @@ const Sep = () => <div className="mx-0.5 h-5 w-px shrink-0 bg-ink-700" />;
  * Desktop shows labels; tablets get finger-sized buttons and scroll sideways if needed; phones
  * keep the main controls and put the rest under "More".
  */
-export function CameraControlsBar({ layout }: { layout: 'desktop' | 'tablet' | 'phone' }) {
+/**
+ * Camera Controls. Desktop: a full-width bar under the top bar. `floating` (tablet, phone): a
+ * rounded strip over the viewport that scrolls sideways; on the phone it also shows Add Key
+ * and the focus distance / exposure read-out (aperture · ISO · shutter).
+ */
+export function CameraControlsBar({ layout, floating = false }: { layout: 'desktop' | 'tablet' | 'phone'; floating?: boolean }) {
   const cam = useControlledCamera();
   const scene = useScene();
   const viewMode = useEditor((s) => s.viewMode);
@@ -139,7 +144,7 @@ export function CameraControlsBar({ layout }: { layout: 'desktop' | 'tablet' | '
   const afState = fui && fui.cameraId === cam?.id ? fui : null;
 
   return (
-    <div className="relative z-20 shrink-0 border-b border-ink-700 bg-ink-900" data-testid="camera-controls">
+    <div className={floating ? 'pointer-events-auto relative max-w-full overflow-hidden rounded-xl border border-ink-700 bg-ink-900/90 shadow-lg backdrop-blur' : 'relative z-20 shrink-0 border-b border-ink-700 bg-ink-900'} data-testid="camera-controls" data-floating={floating || undefined}>
       <div className="flex items-center gap-0.5 overflow-x-auto px-1.5 py-1 [scrollbar-width:thin]" role="toolbar" aria-label="Camera Controls">
         {layout === 'desktop' && <span className="mr-1 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-ink-400">Camera Controls</span>}
         {/* 1. camera select + live status */}
@@ -174,6 +179,17 @@ export function CameraControlsBar({ layout }: { layout: 'desktop' | 'tablet' | '
             <TB icon="key" label="Update" title={onKey ? 'Update Keyframe — write what the camera shows now into the key at the playhead' : 'Update Keyframe — go to a camera keyframe first'} onClick={updateCameraKeyframe} disabled={!cam || !onKey} testid="cc-key-update" short={short} tone={isUnkeyed && onKey ? '#f5a524' : undefined} />
             <TB icon="stepf" title="Next camera keyframe" onClick={() => stepCameraKeyframe(1)} disabled={!cam || !keys.length} testid="cc-key-next" />
             <TB icon="more" title="More keyframe tools: duplicate, delete, go to, interpolation" onClick={toggle('keys')} active={open?.id === 'keys'} disabled={!cam} testid="cc-keys-more" />
+            <Sep />
+          </>
+        )}
+        {phone && (
+          <>
+            <TB icon="keyadd" title="Add Keyframe — the camera's pose, focus, focal length and aperture at the playhead" onClick={addCameraKeyframe} disabled={!cam} testid="cc-key-add" />
+            {cam && (
+              <button type="button" onClick={toggle('mf')} className="chip shrink-0 rounded border border-ink-600 px-1.5 py-0.5 text-[10px] tabular-nums text-ink-200" title="Focus distance · aperture · ISO · shutter — tap for manual focus" data-testid="cc-readout">
+                {formatDistance(afState?.distance ?? cam.data.settings.focusDistanceM)} · T{cam.data.settings.aperture} · ISO {cam.data.settings.iso} · {cam.data.settings.shutterBySpeed ? `1/${Math.round(1 / Math.max(1e-4, cam.data.settings.shutterSpeed))}` : `${cam.data.settings.shutterAngle}°`}
+              </button>
+            )}
             <Sep />
           </>
         )}

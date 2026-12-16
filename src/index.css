@@ -93,6 +93,13 @@ input[type='range'] {
 .touch-ui input[type='range'] {
   height: 44px;
 }
+/* phone tool strip: nine tools must fit a 375 px screen — 40 px targets, the HIG minimum minus 4 */
+.touch-ui .phone-tools .ib,
+.touch-ui .phone-tools summary {
+  min-width: 40px;
+  min-height: 40px;
+  height: 40px;
+}
 .touch-ui .topbar {
   height: 54px;
 }

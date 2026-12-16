@@ -8,7 +8,7 @@ export type MenuItem =
   | { label: string; onClick?: () => void; shortcut?: string; checked?: boolean; disabled?: boolean; icon?: string };
 
 /** Dropdown menu anchored to a trigger. Closes on outside click, Escape or item click. */
-export function Menu({ trigger, items, align = 'left', className, title }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right'; className?: string; title?: string }) {
+export function Menu({ trigger, items, align = 'left', className, title, placement = 'below', testid }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right'; className?: string; title?: string; placement?: 'below' | 'above' | 'side'; testid?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -26,11 +26,11 @@ export function Menu({ trigger, items, align = 'left', className, title }: { tri
   }, [open]);
   return (
     <div ref={ref} className={cx('relative', className)}>
-      <button type="button" title={title} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={cx('ib flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
+      <button type="button" title={title} aria-label={title} data-testid={testid} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={cx('ib flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
         {trigger}
       </button>
       {open && (
-        <div role="menu" className={cx('absolute top-full z-50 mt-1 max-h-[70vh] min-w-[220px] overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 py-1 shadow-2xl', align === 'right' ? 'right-0' : 'left-0')}>
+        <div role="menu" className={cx('absolute z-50 max-h-[70vh] min-w-[220px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 py-1 shadow-2xl', placement === 'side' ? 'left-full top-0 ml-1 max-h-[calc(var(--app-vh,100vh)-3rem)]' : cx(placement === 'above' ? 'bottom-full mb-1' : 'top-full mt-1', align === 'right' ? 'right-0' : 'left-0'))}>
           {items.map((it, i) => {
             if ('divider' in it) return <div key={i} className="my-1 border-t border-ink-700" />;
             if ('heading' in it)

@@ -57,7 +57,7 @@ export function ExposureMeterOverlay({ gate }: { gate: GateRect }) {
         <div className="absolute h-[9%] rounded-full border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6)]" style={{ left: `${(gate.x + m.spot[0] * gate.w) * 100}%`, top: `${(gate.y + m.spot[1] * gate.h) * 100}%`, aspectRatio: '1', transform: 'translate(-50%,-50%)' }} data-testid="meter-spot" />
       )}
       {overlays.exposureMeter && (
-        <div className="pointer-events-auto absolute left-1/2 top-[110px] z-10 w-[min(94%,440px)] -translate-x-1/2 rounded-lg border border-white/15 bg-black/60 p-2 font-mono text-[11px] text-white backdrop-blur-sm sm:top-[70px]" data-testid="exposure-meter">
+        <div className="pointer-events-auto absolute left-1/2 top-[calc(var(--vp-top,84px)+26px)] z-10 w-[min(94%,440px)] -translate-x-1/2 rounded-lg border border-white/15 bg-black/60 p-2 font-mono text-[11px] text-white backdrop-blur-sm sm:top-[calc(var(--vp-top,44px)+26px)]" data-testid="exposure-meter">
           <div className="flex items-center gap-1.5">
             <select value={m.mode} onChange={(e) => setMeter({ mode: e.target.value as MeterMode })} className="h-7 rounded bg-white/10 px-1 text-[11px] text-white" aria-label="Metering mode" data-testid="meter-mode">
               {MODES.map((x) => (
