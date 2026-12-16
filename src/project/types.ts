@@ -281,6 +281,13 @@ export interface FocusSettings {
   /** Seconds a new subject (or a lost one) must persist before focus moves. */
   hold: number;
   priority: FocusPriority;
+  /**
+   * Which focus source wins where focus keys exist: 'animated' (default) = the keys, playing or
+   * paused, so the focus depends on the playhead only; 'af' = live autofocus when the camera is in
+   * an AF mode (keys only in MF); 'manual' = the lens as set by hand while paused, the keys while
+   * the timeline plays or renders. Outside the keyed range the camera's own mode applies again.
+   */
+  keyPriority?: 'animated' | 'af' | 'manual';
   /** Focus limiter, m (the lens' minimum focus distance still applies). */
   minM: number;
   maxM: number;
@@ -491,6 +498,27 @@ export interface Keyframe {
   interp: Interpolation;
   /** Bezier ease handles (0..1) for the outgoing segment: [x1,y1,x2,y2]. */
   ease?: [number, number, number, number];
+  /** Focus keys (focusDistance tracks) only: what the key focuses on, see camera/FocusAnimation. */
+  focus?: FocusKeyMeta;
+}
+
+/**
+ * Extra data of a focus key. With a target, the key's distance is not a number stored in the
+ * key: it is measured at every evaluated frame, from the camera to the target where both are at
+ * that frame (+ offset), so a pull lands on a moving subject. `value[0]` keeps the distance
+ * measured when the key was set (used when the target no longer exists).
+ */
+export interface FocusKeyMeta {
+  targetId?: string | null;
+  /** added to the measured target distance, m (front focus < 0 < back focus) */
+  offsetM?: number;
+  /** focus mode of the camera when keyed (shown while the keys drive the focus) */
+  mode?: FocusMode;
+  /**
+   * Seconds the change into this key takes, ending at the key; before that the previous key
+   * holds. Absent or 0 = the change takes the whole segment.
+   */
+  transitionS?: number;
 }
 
 export type TrackProperty =

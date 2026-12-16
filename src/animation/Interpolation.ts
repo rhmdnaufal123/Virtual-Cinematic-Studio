@@ -56,7 +56,7 @@ function wrapAngle(d: number): number {
 }
 
 /** Catmull-Rom (cardinal, tension 0) between p1 and p2. */
-function catmull(p0: number, p1: number, p2: number, p3: number, t: number, dt0: number, dt1: number, dt2: number): number {
+export function catmull(p0: number, p1: number, p2: number, p3: number, t: number, dt0: number, dt1: number, dt2: number): number {
   // non-uniform tangents scaled by segment durations
   const m1 = ((p2 - p0) / (dt0 + dt1)) * dt1;
   const m2 = ((p3 - p1) / (dt1 + dt2)) * dt1;
