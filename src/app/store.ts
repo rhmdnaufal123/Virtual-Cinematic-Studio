@@ -1,3 +1,4 @@
+import { dropCutsTo } from '@/animation/cuts';
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { enableMapSet, type Draft } from 'immer';
@@ -561,6 +562,8 @@ export const useEditor = create<EditorState>()(
         for (const id of all) delete s.objects[id];
         s.order = s.order.filter((id) => !all.has(id));
         s.timeline.tracks = s.timeline.tracks.filter((t) => !all.has(t.targetId));
+        // cuts to a deleted camera would show nothing: they go with it
+        dropCutsTo(s.timeline, all);
         if (s.activeCameraId && all.has(s.activeCameraId)) {
           s.activeCameraId = Object.values(s.objects).find((o) => o.kind === 'camera')?.id ?? null;
         }

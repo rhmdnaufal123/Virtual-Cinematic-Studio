@@ -4,6 +4,7 @@ import { engine } from '@/app/engineRef';
 import { Engine } from '@/engine/Engine';
 import type { ObjectOfKind, Vec3T } from '@/project/types';
 import { Button, Row, Section, Toggle } from '../components/ui';
+import { ObjectPicker } from '../components/ObjectPicker';
 
 /** Live distance / beam / illuminance at the aim target (polled from the engine). */
 function useReadout(id: string, active: boolean) {
@@ -65,8 +66,28 @@ export function AimSection({ obj }: { obj: ObjectOfKind<'light'> }) {
   return (
     <Section title="Aim">
       <div className="space-y-1.5" data-testid="aim-section">
+        <Row label="Follow object" hint="The light keeps pointing at this object wherever you move the light or the object (also while playing and in renders).">
+          <div className="min-w-0 flex-1" data-testid="aim-object">
+            <ObjectPicker
+              value={d.aimTargetId && scene.objects[d.aimTargetId] ? d.aimTargetId : null}
+              exclude={obj.id}
+              placeholder={d.aimPoint ? 'A point (picked)' : 'None'}
+              onChange={(id) => {
+                if (id) aim({ id }, true);
+                else
+                  set((x) => {
+                    x.aimTargetId = null;
+                    x.aimFollow = false;
+                  });
+              }}
+            />
+          </div>
+        </Row>
         <Row label="Target">
-          <span className="flex-1 truncate text-[12px]" data-testid="aim-target">{targetName ?? <span className="text-ink-400">none</span>}</span>
+          <span className="flex-1 truncate text-[12px]" data-testid="aim-target">
+            {targetName ?? <span className="text-ink-400">none</span>}
+            {hasTarget && <span className={d.aimFollow ? 'ml-1 text-emerald-300' : 'ml-1 text-ink-400'}>{d.aimFollow ? '· following' : '· aimed once'}</span>}
+          </span>
         </Row>
         {readout && (
           <div className="grid grid-cols-3 gap-1 text-center text-[11px]" data-testid="aim-readout">

@@ -38,11 +38,36 @@ drag, multi-select (Shift), right-click delete, per-track mute / delete / curve 
 options menu has *Simulate physics*, *Clear keys / markers* and *Mute audio*. On tablets and
 phones the timeline is compact (bottom dock or bottom sheet).
 
-### Camera cuts and shots
+### Timeline length
 
-A marker with a `cameraId` is a **cut**: during playback (and in video export) the active
-camera switches at that frame when *Use camera cuts* is on. The cut button adds a cut for the active
-camera at the playhead; the *Camera cuts* toggle turns cutting on or off.
+The frame counter in the transport (`96 / 240 @ 24  10 s`) opens the length panel: seconds or
+frames, *−5 s / +5 s / +10 s*, *Fit to animation* (ends just after the last key, cut, marker or
+audio start). The accent bar at the end of the ruler can also be dragged; the new length is shown
+while dragging. Shortening keeps the playhead inside the timeline. Keys, cuts and markers after the
+end are **kept** (the panel lists them) but not played or rendered; lengthening brings them back.
+The same length is in Inspector → Project & scene and in Project settings (`src/animation/cuts.ts`
+`setDurationFrames`, 1 frame to 2 h).
+
+### Camera cuts and shots (Cameras lane)
+
+A marker with a `cameraId` is a **cut**: from its frame on, playback and rendering go through that
+camera when cuts are on. The timeline's **Cameras** lane shows the shots between cuts as coloured
+blocks (one colour per camera):
+
+* *Cut to <camera> at playhead* (✂ menu in the transport or **+** in the lane). The first cut also
+  pins frame 0 to the camera shown until then, so "A then B" stays A then B whatever camera is made
+  active later. A cut at a frame that already has one replaces it. Adding a cut turns cuts on.
+* Click a shot: *Look through this shot* (playhead to its start, its camera active, camera view),
+  change its camera, or *Remove this cut* (the shot before continues). Before the first cut the
+  lane shows a dashed *Active camera* block that can be pinned to a camera.
+* Drag the white line at a cut to retime it (it stays between its neighbours).
+* *cuts on / off* in the lane (or the camera toggle in the transport): off plays the active camera
+  through the whole timeline; the cuts are kept.
+* Deleting a camera removes its cuts (undo restores both). Every edit is one undo step.
+
+While paused, the viewport shows the active camera (so Camera Controls edit what you see); cuts
+switch the view during playback and in renders (`Engine.renderFrames` reads the same cut list).
+Capturing a storyboard shot takes its range from the cut segment under the playhead.
 
 ## Camera moves (`CameraMoves.ts`)
 

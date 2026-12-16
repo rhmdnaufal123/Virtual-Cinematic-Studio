@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from 'react';
 import { useEditor, useScene } from '@/app/store';
 import { createId } from '@/project/defaults';
-import { INTERPOLATION_LABELS, evaluateTrack, frameToTimecode } from '@/animation/Interpolation';
+import { INTERPOLATION_LABELS, cameraAtFrame, evaluateTrack, frameToTimecode } from '@/animation/Interpolation';
+import { addCut, contentEndFrame, cutRange, cutSegments, moveCut, pastEnd, removeCut, setCutCamera, setDurationFrames, type CutSegment } from '@/animation/cuts';
 import { AudioManager } from '@/audio/AudioManager';
 import { keySelection } from '@/app/actions';
 import { simulatePhysics } from '@/engine/Physics';
-import type { Interpolation, Keyframe, Track, TrackProperty } from '@/project/types';
+import type { Interpolation, Keyframe, ObjectOfKind, SceneDoc, Track, TrackProperty } from '@/project/types';
 import { Icon } from '../components/Icon';
 import { IconButton, NumberField, Select, Vec3Field, cx } from '../components/ui';
 import { Menu } from '../components/Menu';
@@ -39,6 +40,8 @@ export function Timeline({ compact }: { compact?: boolean }) {
   // touch: tap adds / removes keys from the selection (Shift on a keyboard)
   const [multi, setMulti] = useState(false);
   const [keyMenu, setKeyMenu] = useState<{ x: number; y: number; trackId: string; frame: number } | null>(null);
+  const [segMenu, setSegMenu] = useState<{ x: number; y: number; seg: CutSegment } | null>(null);
+  const [endDrag, setEndDrag] = useState<number | null>(null);
   const touchPts = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ d0: number; z0: number; f: number } | null>(null);
   const swipe = useRef<number | null>(null);
@@ -161,15 +164,74 @@ export function Timeline({ compact }: { compact?: boolean }) {
     window.addEventListener('pointerup', up);
   };
 
-  const addMarker = (cameraCut: boolean) => {
+  const addMarker = () => {
     const f = Math.round(frame);
-    const cam = scene.activeCameraId;
-    const camName = cam ? scene.objects[cam]?.name : null;
     S().mutateScene((s) => {
-      s.timeline.markers = s.timeline.markers.filter((m) => !(m.frame === f && !!m.cameraId === cameraCut));
-      s.timeline.markers.push({ id: createId('mk'), frame: f, label: cameraCut ? `Cut → ${camName ?? 'camera'}` : `Marker ${s.timeline.markers.length + 1}`, color: cameraCut ? '#4cc9f0' : '#f5a524', cameraId: cameraCut ? cam : null });
+      s.timeline.markers = s.timeline.markers.filter((m) => !(m.frame === f && !m.cameraId));
+      s.timeline.markers.push({ id: createId('mk'), frame: f, label: `Marker ${s.timeline.markers.length + 1}`, color: '#f5a524', cameraId: null });
       s.timeline.markers.sort((a, b) => a.frame - b.frame);
     });
+  };
+
+  // ── camera cuts (Cameras lane) ──
+  const cams = scene.order.map((id) => scene.objects[id]).filter((o): o is ObjectOfKind<'camera'> => o?.kind === 'camera');
+  const segments = cutSegments(tl, scene.activeCameraId);
+  /** Cut to a camera at the playhead (the first cut also pins the camera shown before it). */
+  const cutTo = (camId: string) => {
+    const f = Math.min(tl.durationFrames - 1, Math.round(frame));
+    const shown = cameraAtFrame(tl, f) ?? scene.activeCameraId;
+    const onCut = tl.markers.some((m) => m.cameraId && m.frame === f);
+    if (shown === camId && !onCut) return S().toast(`${scene.objects[camId]?.name ?? 'That camera'} is already the camera here — move the playhead to where the cut should be`, 'info', 2600);
+    S().mutateScene((s) => void addCut(s, f, camId, shown));
+    S().toast(`Cut to ${scene.objects[camId]?.name} at ${frameToTimecode(f, tl.fps)}`, 'success', 1600);
+  };
+  const cutItems = cams.map((c) => ({ label: `Cut to ${c.name} at playhead`, icon: 'camera', onClick: () => cutTo(c.id) }));
+
+  const dragCut = (e: RPE, seg: CutSegment) => {
+    e.stopPropagation();
+    if (!seg.markerId) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const id = seg.markerId;
+    const [lo, hi] = cutRange(tl, id);
+    const startX = e.clientX;
+    let nf = seg.start;
+    const move = (ev: PointerEvent) => {
+      nf = Math.max(lo, Math.min(hi, seg.start + Math.round((ev.clientX - startX) / pxPerFrame)));
+      el.style.transform = `translateX(${(nf - seg.start) * pxPerFrame}px)`;
+      el.dataset.frame = String(nf);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      el.style.transform = '';
+      if (nf !== seg.start) S().mutateScene((s) => moveCut(s, id, nf));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ── duration: drag the end of the timeline ──
+  const dragEnd = (e: RPE) => {
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const d0 = tl.durationFrames;
+    const ppf = pxPerFrame;
+    const startX = e.clientX;
+    let nd = d0;
+    const move = (ev: PointerEvent) => {
+      nd = Math.max(1, d0 + Math.round((ev.clientX - startX) / ppf));
+      setEndDrag(nd);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setEndDrag(null);
+      if (nd !== d0) changeDuration(nd);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
 
   const dragMarker = (e: RPE, id: string, f0: number) => {
@@ -247,15 +309,13 @@ export function Timeline({ compact }: { compact?: boolean }) {
         <div className="mx-1 rounded bg-ink-950 px-2 py-1 font-mono text-[12px] tabular-nums text-accent" title="Timecode (HH:MM:SS:FF)">
           {frameToTimecode(frame, tl.fps)}
         </div>
-        <div className="font-mono text-ink-400 tabular-nums">
-          {Math.round(frame)} / {tl.durationFrames} @ {tl.fps}
-        </div>
+        <DurationControl frame={frame} />
         <Select className="ml-1 w-16" value={speed} onChange={(v) => S().setPlaybackSpeed(Number(v))} options={[0.25, 0.5, 1, 1.5, 2].map((x) => ({ value: x, label: `${x}×` }))} />
         <div className="mx-1 h-5 w-px bg-ink-700" />
         <IconButton icon="key" title="Key selected transforms (K)" disabled={!selection.length} onClick={keySelection} />
-        <IconButton icon="marker" title="Add marker (M)" onClick={() => addMarker(false)} />
-        <IconButton icon="cut" title="Add camera cut to the active camera at playhead" onClick={() => addMarker(true)} />
-        <IconButton icon="camera" title="Use camera cuts during playback" active={tl.useCameraCuts} onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} />
+        <IconButton icon="marker" title="Add marker (M)" onClick={addMarker} />
+        <Menu testid="tl-cut-menu" title="Camera cut at the playhead: from here on, play / render through the camera you choose" trigger={<Icon name="cut" size={15} />} items={cutItems.length ? [{ heading: 'Cut at the playhead' }, ...cutItems] : [{ label: 'Add a camera first', disabled: true }]} />
+        <IconButton icon="camera" title="Use camera cuts during playback and rendering" active={tl.useCameraCuts} onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} />
         <button type="button" aria-pressed={multi} onClick={() => setMulti(!multi)} title="Multi-select keys: each tap adds or removes a key (Shift+click on a keyboard)" data-testid="tl-multi" className={cx('ib rounded px-1.5 py-1', multi ? 'bg-accent/20 text-accent' : 'text-ink-300 hover:bg-ink-700')}>
           Multi
         </button>
@@ -333,7 +393,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
                 <span className="absolute -top-3.5 left-1 whitespace-nowrap">{ticks.step >= tl.fps ? `${Math.round(f / tl.fps)}s` : f}</span>
               </div>
             ))}
-            {tl.markers.map((m) => (
+            {tl.markers.filter((m) => !(m.cameraId && cams.length)).map((m) => (
               <div
                 key={m.id}
                 title={`${m.label} (frame ${m.frame}) — drag to move, double-click to rename, right-click to delete`}
@@ -353,8 +413,80 @@ export function Timeline({ compact }: { compact?: boolean }) {
                 {m.label}
               </div>
             ))}
+            <div
+              role="slider"
+              aria-label="Timeline length"
+              aria-valuenow={tl.durationFrames}
+              title={`End of the timeline (${(tl.durationFrames / tl.fps).toFixed(2)} s) — drag to change the length`}
+              data-testid="tl-end-handle"
+              onPointerDown={dragEnd}
+              className="absolute bottom-0 top-0 z-20 w-3 cursor-col-resize touch-none"
+              style={{ left: Math.min(laneW, fx(tl.durationFrames)) - 10 + (endDrag !== null ? (endDrag - tl.durationFrames) * pxPerFrame : 0) }}
+            >
+              <div className="absolute right-1 top-0 h-full w-1 rounded bg-accent/70" />
+              {endDrag !== null && (
+                <span className="absolute -top-0.5 right-3 whitespace-nowrap rounded bg-accent px-1 text-[10px] font-semibold text-ink-950" data-testid="tl-end-preview">
+                  {(endDrag / tl.fps).toFixed(2)} s · {endDrag} f
+                </span>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* cameras lane: shot segments between camera cuts */}
+        {cams.length > 0 && (
+          <div className="flex h-8 border-b border-ink-700 bg-ink-900" data-testid="tl-cameras-lane">
+            <div className="flex shrink-0 items-center gap-1 px-2" style={{ width: labelW }}>
+              <Icon name="camera" size={12} className="shrink-0 text-cyan" />
+              <span className="min-w-0 flex-1 truncate font-semibold">Cameras</span>
+              <button type="button" role="switch" aria-checked={tl.useCameraCuts} title={tl.useCameraCuts ? 'Cuts on: playback and renders switch cameras at each cut' : 'Cuts off: the active camera plays the whole timeline'} data-testid="tl-cuts-toggle" onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} className={cx('rounded px-1 text-[10px]', tl.useCameraCuts ? 'bg-cyan/20 text-cyan' : 'text-ink-400 hover:bg-ink-700')}>
+                {tl.useCameraCuts ? 'cuts on' : 'cuts off'}
+              </button>
+              <Menu testid="tl-lane-cut" title="Cut to a camera at the playhead" trigger={<Icon name="plus" size={12} />} items={[{ heading: 'Cut at the playhead' }, ...cutItems]} />
+            </div>
+            <div className={cx('relative flex-1 overflow-hidden', !tl.useCameraCuts && 'opacity-40')} onPointerDown={(e) => e.target === e.currentTarget && scrub(e)}>
+              {segments.map((seg) => {
+                const c = seg.cameraId ? scene.objects[seg.cameraId] : null;
+                const color = camColor(scene, seg.cameraId);
+                const left = fx(seg.start);
+                const w = (seg.end - seg.start) * pxPerFrame;
+                if (left > laneW || left + w < 0) return null;
+                return (
+                  <button
+                    key={`${seg.markerId ?? 'pre'}-${seg.start}`}
+                    type="button"
+                    data-testid="tl-seg"
+                    data-camera={seg.cameraId ?? ''}
+                    data-start={seg.start}
+                    data-end={seg.end}
+                    title={`${c?.name ?? 'Active camera'} · ${frameToTimecode(seg.start, tl.fps)} – ${frameToTimecode(seg.end, tl.fps)}${seg.markerId ? '' : ' (before the first cut: the active camera)'} — click for options`}
+                    onClick={(e) => setSegMenu({ x: e.clientX, y: e.clientY, seg })}
+                    className="absolute bottom-1 top-1 flex items-center overflow-hidden rounded border px-1.5 text-left text-[10px] font-semibold text-ink-950"
+                    style={{ left, width: Math.max(2, w - 1), background: seg.markerId ? color : 'transparent', borderColor: color, color: seg.markerId ? undefined : color, borderStyle: seg.markerId ? 'solid' : 'dashed' }}
+                  >
+                    <span className="truncate">{c?.name ?? 'Active camera'}</span>
+                  </button>
+                );
+              })}
+              {segments.filter((seg) => seg.markerId && seg.start > 0).map((seg) => (
+                <div
+                  key={`h-${seg.markerId}`}
+                  role="slider"
+                  aria-label="Cut position"
+                  aria-valuenow={seg.start}
+                  data-testid="tl-cut-handle"
+                  title="Drag to move the cut"
+                  onPointerDown={(e) => dragCut(e, seg)}
+                  className="absolute bottom-0 top-0 z-10 w-3 -translate-x-1/2 cursor-col-resize touch-none"
+                  style={{ left: fx(seg.start) }}
+                >
+                  <div className="mx-auto h-full w-0.5 bg-white/80" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {segMenu && <SegMenu at={segMenu} cams={cams} close={() => setSegMenu(null)} />}
 
         {/* audio rows */}
         {tl.audio.map((a) => {
@@ -797,6 +929,141 @@ function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: numbe
       >
         Delete {targets.length > 1 ? `${targets.length} keys` : 'key'}
       </button>
+    </div>
+  );
+}
+
+const CAM_COLORS = ['#4cc9f0', '#f5a524', '#a78bfa', '#34d399', '#f472b6', '#f2555a', '#e2e8f0'];
+/** A stable colour per camera (its place among the scene's cameras). */
+function camColor(scene: SceneDoc, id: string | null) {
+  if (!id) return '#9aa4b2';
+  const i = scene.order.filter((x) => scene.objects[x]?.kind === 'camera').indexOf(id);
+  return CAM_COLORS[(i < 0 ? 0 : i) % CAM_COLORS.length];
+}
+
+/** Changes the length; the playhead stays inside it. Keys and cuts past the end are kept. */
+function changeDuration(frames: number) {
+  S().mutateScene((s) => setDurationFrames(s.timeline, frames));
+  const tl = S().scene().timeline;
+  if (S().playback.frame > tl.durationFrames) S().setFrame(tl.durationFrames);
+}
+
+/** Frame counter + timeline length (seconds / frames), fit to the animation, +/- steps. */
+function DurationControl({ frame }: { frame: number }) {
+  const tl = useScene().timeline;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [open]);
+  const secs = tl.durationFrames / tl.fps;
+  const past = pastEnd(tl, tl.durationFrames);
+  const end = contentEndFrame(tl);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="tl-duration" title="Timeline length — click to change it (or drag the end of the ruler)" className="flex items-center gap-1 rounded px-1.5 py-1 font-mono tabular-nums text-ink-300 hover:bg-ink-700">
+        {Math.round(frame)} / {tl.durationFrames} @ {tl.fps}
+        <span className="rounded bg-ink-800 px-1 text-[10px] text-ink-200">{secs.toFixed(secs % 1 ? 2 : 0)} s</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 w-64 space-y-2 rounded-lg border border-ink-600 bg-ink-850 p-2.5 text-[12px] shadow-2xl" data-testid="tl-duration-panel">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">Timeline length</div>
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-ink-300">Seconds</span>
+            <NumberField className="w-28" value={secs} min={1 / tl.fps} step={0.5} precision={2} unit="s" onChange={(v) => changeDuration(v * tl.fps)} />
+          </label>
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-ink-300">Frames</span>
+            <NumberField className="w-28" value={tl.durationFrames} min={1} step={1} precision={0} unit="f" onChange={(v) => changeDuration(v)} />
+          </label>
+          <div className="text-[11px] text-ink-400">Ends at {frameToTimecode(tl.durationFrames, tl.fps)} · {tl.fps} fps</div>
+          <div className="grid grid-cols-3 gap-1">
+            {[-5, 5, 10].map((d) => (
+              <button key={d} type="button" className="rounded border border-ink-600 py-1 hover:bg-ink-700" onClick={() => changeDuration(tl.durationFrames + d * tl.fps)}>
+                {d > 0 ? '+' : '−'}
+                {Math.abs(d)} s
+              </button>
+            ))}
+          </div>
+          <button type="button" disabled={end <= 0} data-testid="tl-fit" className="w-full rounded border border-ink-600 py-1 hover:bg-ink-700 disabled:opacity-40" title="Make the timeline end just after the last key, cut, marker or audio start" onClick={() => changeDuration(end + 1)}>
+            Fit to animation ({((end + 1) / tl.fps).toFixed(2)} s)
+          </button>
+          {(past.keys > 0 || past.cuts > 0 || past.markers > 0) && (
+            <p className="rounded bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200" data-testid="tl-past-end">
+              After the end: {[past.keys && `${past.keys} key(s)`, past.cuts && `${past.cuts} cut(s)`, past.markers && `${past.markers} marker(s)`].filter(Boolean).join(', ')} — kept, but not played or rendered. Lengthen the timeline to use them again.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Options of one shot segment of the Cameras lane. */
+function SegMenu({ at, cams, close }: { at: { x: number; y: number; seg: CutSegment }; cams: ObjectOfKind<'camera'>[]; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
+    const t = window.setTimeout(() => window.addEventListener('pointerdown', down, true), 0);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('pointerdown', down, true);
+    };
+  }, [close]);
+  const { seg } = at;
+  const scene = S().scene();
+  const fps = scene.timeline.fps;
+  const run = (fn: () => void) => () => {
+    fn();
+    close();
+  };
+  const item = 'menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] hover:bg-ink-700 disabled:opacity-40';
+  const w = 240;
+  const left = Math.max(8, Math.min(at.x - w / 2, window.innerWidth - w - 8));
+  const H = 300;
+  const top = at.y + 16 + H <= window.innerHeight - 8 ? at.y + 16 : Math.max(8, at.y - 16 - H);
+  const name = seg.cameraId ? scene.objects[seg.cameraId]?.name : 'Active camera';
+  return (
+    <div ref={ref} role="menu" aria-label="Shot options" data-testid="seg-menu" className="fixed z-[90] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w, maxHeight: H }}>
+      <div className="px-3 pb-1 pt-1 text-[11px] text-ink-400">
+        {name} · {frameToTimecode(seg.start, fps)} – {frameToTimecode(seg.end, fps)}
+      </div>
+      <button
+        type="button"
+        className={item}
+        data-testid="seg-show"
+        onClick={run(() => {
+          S().setPlaying(false);
+          S().setFrame(seg.start);
+          if (seg.cameraId && S().scene().activeCameraId !== seg.cameraId) S().setActiveCamera(seg.cameraId);
+          S().setViewMode('camera');
+        })}
+      >
+        <Icon name="camera" size={13} /> Look through this shot
+      </button>
+      <div className="px-3 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">{seg.markerId ? 'Camera of this shot' : 'Pin this part to'}</div>
+      {cams.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          className={item}
+          data-testid={`seg-cam-${c.id}`}
+          disabled={!!seg.markerId && c.id === seg.cameraId}
+          onClick={run(() => S().mutateScene((s) => (seg.markerId ? setCutCamera(s, seg.markerId, c.id) : void addCut(s, 0, c.id, null))))}
+        >
+          <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: camColor(scene, c.id) }} />
+          {c.name}
+          {seg.markerId && c.id === seg.cameraId && <Icon name="check" size={12} className="ml-auto text-accent" />}
+        </button>
+      ))}
+      {seg.markerId && (
+        <button type="button" className={cx(item, 'text-red-300')} data-testid="seg-remove" onClick={run(() => S().mutateScene((s) => removeCut(s, seg.markerId!)))}>
+          <Icon name="trash" size={13} /> Remove this cut (the shot before continues)
+        </button>
+      )}
     </div>
   );
 }

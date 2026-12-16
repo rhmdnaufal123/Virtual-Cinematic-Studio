@@ -95,7 +95,12 @@ history like any other property.
 
 ### Aim at object (Inspector → Light → Aim)
 
-*Aim at object…* then tap an object (the beam goes to its focus point) or any floor / wall point
+**Follow object** (a list of the scene's objects): choosing one aims the light at it and turns
+*Follow target* on, so wherever the light or the object is moved — by the gizmo, the inspector, a
+keyframed animation during playback or a render — the beam keeps pointing at it (checked: error
+< 0.02° after moving the light to four places, moving the object and playing an animated move).
+*None* stops following and keeps the current direction. The inspector shows *· following* next to
+the target. *Aim at object…* then tap an object (the beam goes to its focus point) or any floor / wall point
 in the viewport (Esc or *Cancel* stops). *Aim at selection* (Shift+click the light and the
 target), *Aim at centre* (of the characters and props), *Aim at camera*, *Clear target*,
 *Reset direction* (target cleared, light levelled, heading kept). *Follow target* keeps the light

@@ -9,6 +9,7 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/timeline-cuts.test.ts` | Camera cuts: the first cut pins frame 0 to the camera shown before (A then B stays A then B when another camera is made active); A → B → A; a cut at the same frame replaces the old one; change / move (kept between neighbours) / remove; cuts to a deleted camera dropped. Duration: rounding and clamping (1 frame minimum, non-numbers ignored), keys and cuts past the end kept and counted, content end. |
 | `tests/ui-custom.test.ts` | UI customisation: invalid stored / imported values are clamped or dropped (scale 0.85–1.3, widths, theme, accent, groups); theme and accent write the Tailwind colour variables and Studio clears them; camera-bar groups toggle; presets save, replace by name, apply (look + presentation + control size) and delete; export → import round trip merges presets by name; non-JSON and foreign files are refused; Ctrl+Shift+L cycles Auto → Desktop → Tablet → Phone → Auto. |
 | `tests/autofocus-options.test.ts` | Autofocus follows the chosen options: every area samples exactly the shape drawn on the frame (spot, centre, wide, zone, touch, three sizes); Area size scales Wide and Zone; zones / touch points stay inside the frame; tracking only in AF / AF-C with a target; ray ↔ bone-segment distance; body-accurate hits on a skinned character (a ray beside the body inside its bounds passes). |
 | `tests/focus-animation.test.ts` | Animated focus evaluator: near ↔ far pulls in every curve hit the keys exactly and never hunt back; dioptre blending; step; target keys measured at the evaluated frame with a moving camera and a walking subject (offset included); pull from one moving subject to another; missing target → stored distance; transition time (hold, then exactly that long); uneven key spacing; play / pause-resume / shuffled scrubbing give identical values; keyed range; curve sampling; focus source priority (Animated / AF / Manual, AF returns after the range, held edits). |
@@ -18,6 +19,23 @@
 `npm run build` runs `tsc -b` (strict TypeScript over `src` and `tests`) before the Vite build.
 
 ## Browser checks performed (headless Chromium, WebGL 2 fallback)
+
+Timeline length, camera cuts and light aim (30 checks, desktop 1440 × 900):
+
+* Length: 15 s typed → 360 frames; 300 frames typed → 12.5 s; +5 s; the counter showed 17.50 s;
+  dragging the end of the ruler to the middle of the lane gave 210 frames with a live
+  "8.75 s · 210 f" label; a key at frame 300 past the end was listed as kept; *Fit to animation*
+  → 301 frames with both keys still there; shortening to 5 s moved the playhead to frame 120.
+* Cuts: one *Active camera* shot before any cut; *Cut to B Cam* at 4 s gave A 0–96 and B 96–240
+  (frame 0 pinned to A) and turned cuts on; making B active did not change the edit; Ctrl+Z
+  removed the cut in one step and Ctrl+Y restored it; playback from frame 84 showed A until the
+  cut and B after it; `renderFrames` for frames 40 and 150 rendered through A, then B (the view at
+  each camera's position); a shot's camera was changed and changed back; *Look through this shot*
+  went to frame 96 with B active in camera view; dragging the cut 1 s moved it to frame 120;
+  A → B → A, then removing the last cut; deleting B removed its cuts and undo restored both.
+* Light aim: choosing the Interviewee in *Follow object* aimed the key light (error 0°) and turned
+  follow on; moving the light to four places, moving the Interviewee and playing a keyframed move
+  of the Interviewee kept the error ≤ 0.01°; *None* stopped following; no page errors.
 
 Interface switch and UI customisation (38 checks, desktop 1440 × 900 and iPhone 13 emulation):
 
