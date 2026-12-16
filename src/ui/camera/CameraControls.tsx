@@ -369,6 +369,8 @@ function ManualFocus({ cam }: { cam: ObjectOfKind<'camera'> }) {
   );
 }
 
+const LOST_TEXT = { frame: 'Target out of frame', occluded: 'Target hidden behind something', missing: 'Target lost' } as const;
+
 /** Focus mode, area, tracking and the autofocus parameters (toolbar and inspector). */
 export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
   const f = focusSettings(cam.data.focus);
@@ -386,7 +388,7 @@ export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
         <span className="font-semibold">Focus</span>
         {st && f.mode !== 'manual' && (
           <span className="flex items-center gap-1 text-[11px]" style={{ color: FOCUS_STATE_COLOR[st.state] }}>
-            ● {st.lost ? 'target lost' : st.state} · {formatDistance(st.distance)}
+            ● {st.lost ? LOST_TEXT[st.lostReason ?? 'missing'] : st.state} · {formatDistance(st.distance)}
             {st.subject ? ` · ${st.subject}` : ''}
           </span>
         )}
@@ -432,8 +434,21 @@ export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
           </Button>
         </div>
         <ObjectPicker value={f.targetId} exclude={id} placeholder="Pick a focus target…" onChange={(v) => (v ? setFocusTarget(id, v) : clearFocusTarget(id))} />
-        <Toggle label="Track selected object (keep it in focus as it moves)" checked={f.track} onChange={(v) => trackSelectedObject(id, v)} />
-        {st?.lost && <div className="text-[11px] text-red-300">Target lost — holding the last focus.</div>}
+        <Toggle label="Track focus target (follow it anywhere in the frame)" checked={f.track} onChange={(v) => trackSelectedObject(id, v)} />
+        <p className="text-[10px] leading-4 text-ink-400" data-testid="focus-target-help">
+          {!f.targetId
+            ? 'No target: autofocus uses the focus area. Pick a target, or tap a subject in AF-C to track it.'
+            : f.track && (f.mode === 'af' || f.mode === 'af-c')
+              ? `Tracking ${target?.name ?? 'the target'} at ${f.trackPoint ? 'the point you tapped' : target && (target.kind === 'character' || target.kind === 'model') ? 'its eyes / head (or middle)' : 'its middle'}; it is held when it leaves the frame or is hidden.`
+              : f.track && f.mode === 'af-s'
+                ? 'AF-S focuses on the target once, then locks. Use AF or AF-C to keep tracking it.'
+                : f.track
+                  ? 'Tracking needs AF or AF-C (switching on tracking selects AF-C).'
+                  : f.mode === 'manual'
+                    ? 'In MF the target is used by focus pulls and keys only.'
+                    : 'The target wins whenever it is inside the focus area (priority: Focus target first).'}
+        </p>
+        {st?.lost && <div className="text-[11px] text-red-300" data-testid="focus-lost">{LOST_TEXT[st.lostReason ?? 'missing']} — holding the last focus.</div>}
       </div>
       {f.mode !== 'manual' && (
         <details className="rounded border border-ink-700 p-2" open>

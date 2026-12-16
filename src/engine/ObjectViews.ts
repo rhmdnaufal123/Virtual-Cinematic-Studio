@@ -222,6 +222,26 @@ export abstract class ObjectView {
   focusPoint(): Vec3 {
     return this.root.getPosition().clone();
   }
+  /** Centre of the visible meshes' world bounds (null when nothing is rendered). */
+  protected boundsCentre(root: Entity = this.root): Vec3 | null {
+    let lo: Vec3 | null = null;
+    let hi: Vec3 | null = null;
+    for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; enabled: boolean; meshInstances: readonly MeshInstance[] }>) {
+      if (!r.entity.enabled || !r.enabled) continue;
+      for (const mi of r.meshInstances) {
+        const mn = mi.aabb.getMin();
+        const mx = mi.aabb.getMax();
+        if (!lo || !hi) {
+          lo = mn.clone();
+          hi = mx.clone();
+        } else {
+          lo.set(Math.min(lo.x, mn.x), Math.min(lo.y, mn.y), Math.min(lo.z, mn.z));
+          hi.set(Math.max(hi.x, mx.x), Math.max(hi.y, mx.y), Math.max(hi.z, mx.z));
+        }
+      }
+    }
+    return lo && hi ? lo.add(hi).mulScalar(0.5) : null;
+  }
   destroy() {
     this.root.destroy();
   }
@@ -248,6 +268,10 @@ export class PropView extends ObjectView {
       destroyClones(this.matCache);
     }
     applyMaterialOverride(this.model!, d.material, this.matCache, this.ctx);
+  }
+  /** A prop is focused (and aimed at) at its middle, not at its base on the floor. */
+  focusPoint(): Vec3 {
+    return this.boundsCentre() ?? this.root.getPosition().clone();
   }
   destroy() {
     super.destroy();
@@ -878,6 +902,57 @@ export class ModelView extends ObjectView {
   /** Clip names of the loaded model and their durations (seconds). */
   clips(): Array<{ name: string; duration: number }> {
     return [...this.tracks.entries()].map(([name, t]) => ({ name, duration: t.track.duration }));
+  }
+
+  /**
+   * Where focus and look-at aim: a rigged character's eyes (the midpoint of its eye bones), else its
+   * head (between the head bone and the head-top end, about eye level), else the middle of the
+   * model. The origin of an imported model is usually at its feet, which is no place to focus.
+   */
+  focusPoint(): Vec3 {
+    if (this.bones.size) {
+      const names = [...this.bones.keys()];
+      const pick = (re: RegExp, not: RegExp) => names.filter((n) => re.test(n) && !not.test(n));
+      const eyes = pick(/eye/i, /(brow|lid|lash|end|nub|target|socket)/i).slice(0, 2);
+      if (eyes.length) {
+        const p = new Vec3();
+        for (const n of eyes) p.add(this.bones.get(n)!.e.getPosition());
+        return p.mulScalar(1 / eyes.length);
+      }
+      const head = pick(/head/i, /(top|end|nub|front|tip|band|set|light)/i)[0];
+      if (head) {
+        const h = this.bones.get(head)!.e.getPosition().clone();
+        const top = pick(/head.?(top|end)|head_?nub/i, /^$/)[0];
+        return top ? h.add(this.bones.get(top)!.e.getPosition()).mulScalar(0.5) : h;
+      }
+      // no head bone: the top of the neck chain (the head sits right on it)
+      const neck = pick(/neck/i, /(end|nub)/i);
+      if (neck.length) return neck.map((n) => this.bones.get(n)!.e.getPosition()).reduce((a, b) => (b.y > a.y ? b : a)).clone();
+    }
+    return (this.model && this.boundsCentre(this.model)) || this.root.getPosition().clone();
+  }
+
+  /** True when the model is skinned: its mesh bounds then cover the pose loosely. */
+  get skinned(): boolean {
+    return this.bones.size > 0;
+  }
+
+  /** Bone segments (parent → child, world space) of the skeleton, for body-accurate focus rays. */
+  boneSegments(): Array<[[number, number, number], [number, number, number]]> {
+    const set = new Set([...this.bones.values()].map((b) => b.e));
+    const out: Array<[[number, number, number], [number, number, number]]> = [];
+    for (const b of set) {
+      let p = b.parent as Entity | null;
+      while (p && !set.has(p)) p = p.parent as Entity | null;
+      if (!p) continue;
+      const a = p.getPosition();
+      const c = b.getPosition();
+      out.push([
+        [a.x, a.y, a.z],
+        [c.x, c.y, c.z]
+      ]);
+    }
+    return out;
   }
 
   /** Bone names of the loaded skeleton. */

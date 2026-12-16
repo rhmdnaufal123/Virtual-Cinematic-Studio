@@ -286,25 +286,43 @@ export function setFocusLocked(id: string, locked: boolean) {
   if (!locked) engine()?.triggerAutofocus();
 }
 
-/** Focus Target = the selected object (or a given one); Track keeps it in focus as it moves. */
+/**
+ * Focus Target = the selected object (or a given one). Choosing a target means autofocus focuses on
+ * it: without tracking the target wins whenever it is inside the focus area (priority "Focus target
+ * first"); with tracking it is followed anywhere in the frame. A new target forgets a tapped point.
+ */
 export function setFocusTarget(id: string, targetId?: string | null, track?: boolean) {
   const t = targetId ?? S().selection.find((x) => x !== id) ?? null;
   if (!t) return S().toast('Select the object to focus on first', 'warning', 2000);
-  patchFocus(id, { targetId: t, ...(track !== undefined ? { track } : {}) });
+  const o = S().scene().objects[id];
+  const f = focusSettings(o?.kind === 'camera' ? o.data.focus : undefined);
+  const tracking = track ?? f.track;
+  patchFocus(id, { targetId: t, trackPoint: null, ...(track !== undefined ? { track } : {}), ...(!tracking ? { priority: 'target' as const } : {}) });
   engine()?.triggerAutofocus();
 }
 
 export function clearFocusTarget(id: string) {
-  patchFocus(id, { targetId: null, track: false });
+  const o = S().scene().objects[id];
+  const f = focusSettings(o?.kind === 'camera' ? o.data.focus : undefined);
+  patchFocus(id, { targetId: null, track: false, trackPoint: null, ...(f.priority === 'target' ? { priority: 'nearest' as const } : {}) });
+  engine()?.triggerAutofocus();
 }
 
+/**
+ * Tracking on / off. It tracks the chosen focus target; with none chosen, the selected object
+ * becomes the target. Tracking needs a continuously measuring mode: MF and AF-S switch to AF-C.
+ */
 export function trackSelectedObject(id: string, on: boolean) {
   const s = S();
   const f = focusSettings((s.scene().objects[id] as { data?: { focus?: Partial<FocusSettings> } })?.data?.focus);
-  if (!on) return patchFocus(id, { track: false });
-  const t = s.selection.find((x) => x !== id) ?? f.targetId;
-  if (!t) return s.toast('Select the object to track first', 'warning', 2000);
-  patchFocus(id, { track: true, targetId: t, locked: false, ...(f.mode === 'manual' ? { mode: 'af-c' as const } : {}) });
+  if (!on) {
+    patchFocus(id, { track: false, trackPoint: null });
+    engine()?.triggerAutofocus();
+    return;
+  }
+  const t = f.targetId ?? s.selection.find((x) => x !== id) ?? null;
+  if (!t) return s.toast('Choose a focus target (or select the object to track) first', 'warning', 2000);
+  patchFocus(id, { track: true, targetId: t, locked: false, ...(t !== f.targetId ? { trackPoint: null } : {}), ...(f.mode === 'manual' || f.mode === 'af-s' ? { mode: 'af-c' as const } : {}) });
   engine()?.triggerAutofocus();
 }
 
@@ -349,6 +367,11 @@ export function recordFocusPull(spec: FocusPullSpec) {
   const { fromM, toM, seconds, interp } = spec;
   const hold = Math.max(0, spec.holdS ?? 0);
   const s = S();
+  // never write NaN keys: they break evaluation and every focus readout downstream
+  if (![fromM, toM, seconds, hold].every(Number.isFinite) || seconds <= 0) {
+    s.toast('Focus pull needs finite distances and a duration above 0 s', 'warning', 3000);
+    return;
+  }
   const id = controlledCameraId();
   if (!id) return;
   const o = s.scene().objects[id];

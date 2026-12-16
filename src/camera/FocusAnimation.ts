@@ -6,8 +6,9 @@ import type { FocusMode, Keyframe, Track } from '@/project/types';
  *
  * - A key with a focus target has no fixed distance: its distance is measured at the evaluated
  *   frame (camera to target, both where they are at that frame) plus the key's offset, so a pull
- *   lands on a moving subject and a hold keeps a walking actor sharp. `value[0]` (the distance
- *   when the key was set) is used when the target is gone or behind the camera.
+ *   lands on a moving subject and a hold keeps a walking actor sharp. A target that comes up to or
+ *   passes behind the lens holds at minimum focus (no jump back to a stored distance mid-shot);
+ *   `value[0]` (the distance when the key was set) is used only when the target is gone.
  * - Distances blend in focus-ring space (dioptres, 1/m): a linear pull from 1 m to 20 m changes
  *   the blur evenly instead of spending nearly the whole move on the far half.
  * - A key's transition time makes the previous key hold until `transitionS` before this key.
@@ -19,7 +20,10 @@ export const MIN_FOCUS_M = 0.02;
 const MAX_FOCUS_M = 100000;
 
 export interface FocusEvalContext {
-  /** Focal-plane distance from the camera to a target at the evaluated frame, or null if unavailable. */
+  /**
+   * Signed focal-plane distance from the camera to a target at the evaluated frame (0 or less when
+   * the target is at or behind the lens), or null when the target is missing or hidden.
+   */
   measure: (targetId: string) => number | null;
   fps: number;
 }
@@ -36,7 +40,7 @@ export interface FocusEval {
   transitioning: boolean;
   /** Focus mode recorded on the key the segment starts at (display only). */
   mode: FocusMode | null;
-  /** A target key fell back to its stored distance (target missing or behind the camera). */
+  /** A target key fell back to its stored distance (target missing or hidden). */
   fallback: boolean;
 }
 
@@ -47,7 +51,8 @@ export function focusKeyDistance(k: Keyframe, measure: FocusEvalContext['measure
   const id = k.focus?.targetId;
   if (id) {
     const m = measure(id);
-    if (m !== null && Number.isFinite(m) && m > 0) return { d: clampD(m + (k.focus?.offsetM ?? 0)), fallback: false };
+    // continuous as the target closes in: at or behind the lens it holds at minimum focus
+    if (m !== null && Number.isFinite(m)) return { d: clampD(Math.max(m, MIN_FOCUS_M) + (k.focus?.offsetM ?? 0)), fallback: false };
     return { d: clampD(k.value[0] ?? 1), fallback: true };
   }
   return { d: clampD(k.value[0] ?? 1), fallback: false };

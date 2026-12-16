@@ -79,10 +79,34 @@ undo step.
 AF-C (continuous: follows moving subjects), AF-S (focuses once, then locks; *Refocus* or a tap
 focuses again). *Lock focus* freezes any AF mode.
 
-**Areas**: Center, Wide, Zone (movable, sized), Spot, Selected object, Touch (tap point).
-**Tracking**: *Focus target* (pick an object), *Track selected object*, *Clear target*. In AF-C
-a tap on an object starts tracking it. A tracked target that is hidden, deleted or leaves the
-frame is **lost**: the lens holds the last distance and the indicator turns red.
+**Areas**: Center, Wide (sized), Zone (movable, sized), Spot, Selected object, Touch (tap
+point). One definition (`focusAreaShape`) gives both the shape drawn on the frame and the region
+the rays sample, so the box you see is exactly where autofocus looks. *Area size* scales Zone
+(10–100 % of the frame height) and Wide (45–90 % of the gate). A zone or touch point near the edge
+is kept inside the frame.
+
+**Focus target and tracking** (what each choice does):
+
+| Choice | AF / AF-C | AF-S | MF |
+| --- | --- | --- | --- |
+| No target | the focus area, by priority | the focus area, once, then lock | — |
+| Target, tracking off | the target wins whenever it is inside the area (choosing a target sets priority *Focus target first*; clearing it returns to *Nearest*) | same, once | used by focus pulls / keys only |
+| Target, tracking on | followed anywhere in the frame (dashed box, `TRACK` in the HUD) | focuses on it once, then locks (no live tracking; the panel says so) | — (switching tracking on selects AF-C) |
+
+*Track focus target* tracks the chosen target; only when none is chosen does the selected object
+become the target (the selection no longer overrides a chosen target). In AF-C a tap on an object
+starts tracking it: a prop or model is tracked at **the point tapped** (stored in the object's own
+space, so it moves and turns with it); a character is tracked at its eyes / head.
+
+**Where a subject is focused**: procedural characters at the head; imported rigged characters at
+their eye bones (midpoint), else between the head bone and the head-top end, else the top of the
+neck chain; unrigged models and props at the middle of their bounds (an imported model's origin
+is usually at its feet).
+
+A tracked target is **lost** and the lens holds the last distance (indicator red) when it leaves
+the frame (`TARGET OUT OF FRAME`), is hidden behind a wall or another subject
+(`TARGET HIDDEN`: a ray from the lens to the tracked point hits something else first), or is
+deleted / hidden (`TARGET LOST`). It is reacquired as soon as it is visible again.
 
 **Parameters**: focus speed (Slow 1.4 s, Normal 0.55 s, Fast 0.18 s, Custom), transition
 (Smooth: critically damped, no overshoot; Ease; Linear: constant ring speed), sensitivity
@@ -90,11 +114,18 @@ frame is **lost**: the lens holds the last distance and the indicator turns red.
 distance.
 
 **How it measures** (honestly): about 15 times per second the engine casts CPU rays from the
-camera head through the area's sample points (1–25 rays), against the location's triangles
-(the snapping grid), the ground height field and the bounding boxes of every visible mesh part
-(each tagged with its object). Objects win over set geometry; the priority picks among them.
-Distances are along the optical axis (the focal plane). It is not image-based contrast or
-phase-detection AF, and mesh-part boxes are coarser than the real silhouettes.
+camera head through the area's sample points (1–25 rays) with the same triangle-accurate ray
+caster as surface snapping (`SurfaceRaycaster`: the location's triangles, the ground height field
+and every visible mesh through a per-mesh BVH). Skinned meshes (imported rigged characters) have
+no triangle data on the CPU, and their bounds are far larger than the body, so a ray inside their
+bounds must also pass within a limb (a bone segment, radius about 7.5 % of the skeleton height) to
+hit them; a ray between arm and hip passes through. Objects win over set geometry; the priority
+picks among them. Distances are along the optical axis (the focal plane). It is not image-based
+contrast or phase-detection AF.
+
+**Lens limits**: no focus (autofocus, keys, tracking) goes closer than the lens' minimum focus
+distance (MOD). The lens database lists a MOD only where it is confirmed; otherwise 0.1 m is the
+floor. MF may still be set closer (the optics panel then warns).
 
 **Lens servo**: moves in diopter space (1 / distance), like a real focus ring, with the chosen
 speed and transition. States: Idle, Searching (white), Focusing (amber), Locked (green),
@@ -114,7 +145,7 @@ over the keys until it is keyed or the playhead moves. AF never writes the store
 switching AF → MF keeps the distance the lens is at.
 
 **Touch focus**: tap the frame in camera view. With AF on, the focus point moves there (AF-C also
-tracks the object tapped). In MF a tap is a one-shot "push AF": the lens pulls to what is under
+tracks the object tapped, at the point tapped). In MF a tap is a one-shot "push AF": the lens pulls to what is under
 the finger and stays manual.
 
 ### Animated focus (focus keys)
@@ -124,7 +155,8 @@ The camera's *Focus* track (`focusDistance`) is evaluated by `src/camera/FocusAn
 * **Target keys**: a key can focus on an object instead of a fixed distance. Its distance is
   measured at every evaluated frame, from the camera head to the target's focus point where both
   are at that frame (camera and target animation included), plus the key's **offset** (− front
-  focus, + back focus). The stored number is used only if the target is gone or behind the camera
+  focus, + back focus). A target that comes up to or passes behind the lens holds at minimum focus
+  (continuous, no jump). The stored number is used only if the target is gone or hidden
   (the HUD then says *target missing*).
 * **Curves**: Linear, Ease In, Ease Out, Ease In Out, Smooth (through the neighbouring keys, no
   overshoot) and Bezier (handles editable in the key panel and the Focus Pull editor). Step holds.

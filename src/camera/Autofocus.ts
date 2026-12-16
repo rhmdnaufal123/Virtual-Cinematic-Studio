@@ -43,36 +43,114 @@ export function focusSeconds(speed: FocusSpeed, custom: number): number {
   return 0.55;
 }
 
-/** Sample points (gate coords −1..1, y up) for a focus area. */
-export function samplePattern(area: FocusArea, size: number, point: [number, number], aspect: number): Array<[number, number]> {
+/** A focus area as drawn on the frame: gate coords −1..1, y up (half extents). */
+export interface FocusAreaShape {
+  kind: 'box' | 'circle';
+  cx: number;
+  cy: number;
+  hx: number;
+  hy: number;
+}
+
+/**
+ * The focus area exactly as the autofocus measures it. The viewport draws this same shape, so the
+ * box on screen is the region the rays sample. Sizes are fractions of the frame height (x is
+ * divided by the gate aspect to stay square on screen), except Wide, which covers the gate.
+ */
+export function focusAreaShape(area: FocusArea, size: number, point: [number, number], aspect: number): FocusAreaShape | null {
+  const a = Math.max(0.2, aspect);
   const s = Math.max(0.05, Math.min(1, size));
-  // sizes are fractions of the frame height: convert the x half-extent to gate units
-  const hx = (s / Math.max(0.2, aspect)) * 1;
-  const hy = s;
-  const grid = (cx: number, cy: number, ex: number, ey: number, n: number) => {
+  // keep an off-centre zone / point inside the frame
+  const inside = (cx: number, cy: number, hx: number, hy: number): FocusAreaShape => ({ kind: 'box', cx: Math.max(-1 + hx, Math.min(1 - hx, cx)), cy: Math.max(-1 + hy, Math.min(1 - hy, cy)), hx, hy });
+  switch (area) {
+    case 'spot':
+      return { kind: 'circle', cx: 0, cy: 0, hx: 0.025 / a, hy: 0.025 };
+    case 'center':
+      return { kind: 'box', cx: 0, cy: 0, hx: 0.09 / a, hy: 0.09 };
+    case 'wide': {
+      // Area size scales the wide area too: 0.1 → 45 % of the gate, 1 → 90 %
+      const h = 0.4 + 0.5 * s;
+      return { kind: 'box', cx: 0, cy: 0, hx: h, hy: h };
+    }
+    case 'zone':
+      return inside(point[0], point[1], (s * 0.5) / a, s * 0.5);
+    case 'touch': {
+      const b = inside(point[0], point[1], 0.05 / a, 0.05);
+      return { ...b, kind: 'circle' };
+    }
+    case 'object':
+      return null;
+  }
+}
+
+/** Sample points (gate coords −1..1, y up) for a focus area: a grid inside its shape. */
+export function samplePattern(area: FocusArea, size: number, point: [number, number], aspect: number): Array<[number, number]> {
+  const sh = focusAreaShape(area, size, point, aspect);
+  if (!sh || area === 'spot') return [[0, 0]];
+  const grid = (ex: number, ey: number, n: number) => {
     const out: Array<[number, number]> = [];
     for (let j = 0; j < n; j++)
       for (let i = 0; i < n; i++) {
         const u = n === 1 ? 0 : (i / (n - 1)) * 2 - 1;
         const v = n === 1 ? 0 : (j / (n - 1)) * 2 - 1;
-        out.push([clamp1(cx + u * ex), clamp1(cy + v * ey)]);
+        out.push([clamp1(sh.cx + u * ex), clamp1(sh.cy + v * ey)]);
       }
     return out;
   };
-  switch (area) {
-    case 'spot':
-      return [[0, 0]];
-    case 'center':
-      return grid(0, 0, 0.06 / Math.max(0.2, aspect), 0.06, 3);
-    case 'wide':
-      return grid(0, 0, 0.8, 0.8, 5);
-    case 'zone':
-      return grid(point[0], point[1], hx * 0.5, hy * 0.5, 3);
-    case 'touch':
-      return grid(point[0], point[1], 0.04 / Math.max(0.2, aspect), 0.04, 3);
-    case 'object':
-      return [[0, 0]];
+  // a circle's grid stays inside the circle (corners at the rim)
+  const k = sh.kind === 'circle' ? Math.SQRT1_2 : 1;
+  const n = area === 'wide' ? 5 : area === 'zone' && size >= 0.5 ? 5 : 3;
+  return grid(sh.hx * k, sh.hy * k, n);
+}
+
+/**
+ * Tracking follows the focus target anywhere in the frame. It needs a continuously measuring mode:
+ * AF or AF-C. AF-S focuses once (on the target if there is one) and then locks; MF never moves.
+ */
+export function trackingActive(f: Pick<FocusSettings, 'mode' | 'track' | 'targetId'>): boolean {
+  return (f.mode === 'af' || f.mode === 'af-c') && f.track && !!f.targetId;
+}
+
+/**
+ * Body test for a skinned character (its bounds are far bigger than the body): distance along the
+ * ray (d unit length) to the nearest bone segment the ray passes within `radius` of, or null when
+ * the ray passes beside the body.
+ */
+export function rayBonesHit(o: [number, number, number], d: [number, number, number], segments: Array<[[number, number, number], [number, number, number]]>, radius: number): number | null {
+  let best: number | null = null;
+  for (const [a, b] of segments) {
+    const r = raySegment(o, d, a, b);
+    if (r.dist <= radius && r.t > 0 && (best === null || r.t < best)) best = r.t;
   }
+  // the ray meets the surface of the limb, not its axis
+  return best === null ? null : Math.max(1e-3, best - radius * 0.7);
+}
+
+/** Closest approach between a ray o + t·d (t ≥ 0) and a segment a–b: t along the ray, distance. */
+export function raySegment(o: [number, number, number], d: [number, number, number], a: [number, number, number], b: [number, number, number]): { t: number; dist: number } {
+  const u: [number, number, number] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const w: [number, number, number] = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+  const dot = (x: number[], y: number[]) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+  const A = dot(d, d);
+  const B = dot(d, u);
+  const C = dot(u, u);
+  const D = dot(d, w);
+  const E = dot(u, w);
+  const den = A * C - B * B;
+  let t = 0;
+  let sg = 0;
+  if (C < 1e-12) {
+    t = Math.max(0, -D / A);
+  } else {
+    sg = den > 1e-12 ? Math.max(0, Math.min(1, (A * E - B * D) / den)) : 0;
+    t = Math.max(0, (B * sg - D) / A);
+    // re-project the segment parameter for the clamped t
+    sg = Math.max(0, Math.min(1, (dot(u, [o[0] + d[0] * t - a[0], o[1] + d[1] * t - a[1], o[2] + d[2] * t - a[2]])) / C));
+    t = Math.max(0, (B * sg - D) / A);
+  }
+  const p = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+  const q = [a[0] + u[0] * sg, a[1] + u[1] * sg, a[2] + u[2] * sg];
+  return { t, dist: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) };
 }
 
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));

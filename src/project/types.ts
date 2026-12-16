@@ -268,8 +268,13 @@ export interface FocusSettings {
   point: [number, number];
   /** Focus target object (Track Selected Object / Selected Object area). */
   targetId: string | null;
-  /** Keep the target in focus wherever it moves. */
+  /** Keep the target in focus wherever it moves (AF and AF-C; AF-S focuses on it once). */
   track: boolean;
+  /**
+   * Point on the target that tracking follows, in the target's own space (set by tapping a prop or
+   * model in AF-C). Null = the target's focus point (a character's eyes / head, an object's centre).
+   */
+  trackPoint?: [number, number, number] | null;
   /** Focus locked: autofocus stops changing the distance. */
   locked: boolean;
   speed: FocusSpeed;

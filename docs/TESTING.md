@@ -9,6 +9,7 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/autofocus-options.test.ts` | Autofocus follows the chosen options: every area samples exactly the shape drawn on the frame (spot, centre, wide, zone, touch, three sizes); Area size scales Wide and Zone; zones / touch points stay inside the frame; tracking only in AF / AF-C with a target; ray ↔ bone-segment distance; body-accurate hits on a skinned character (a ray beside the body inside its bounds passes). |
 | `tests/focus-animation.test.ts` | Animated focus evaluator: near ↔ far pulls in every curve hit the keys exactly and never hunt back; dioptre blending; step; target keys measured at the evaluated frame with a moving camera and a walking subject (offset included); pull from one moving subject to another; missing target → stored distance; transition time (hold, then exactly that long); uneven key spacing; play / pause-resume / shuffled scrubbing give identical values; keyed range; curve sampling; focus source priority (Animated / AF / Manual, AF returns after the range, held edits). |
 | `tests/environment-relight.test.ts` | Baked-lighting detection (plain PBR = none; unlit, lightmap on architecture, emitter, file lights; name / shared-image / majority rules; baked AO; colour named baked); material plan per mode (Scene relights unlit and zeroes lightmaps, emitters untouched; Preserve keeps the authored look with no scene shadows on lightmapped surfaces; Hybrid albedo and baked shares sum to 1); presets (Match no change, day → night hours in order, Studio template, HDRI needs an HDRI, Custom values); import stores mode and report. |
 | `tests/camera-control.test.ts` | Autofocus sample patterns, subject choice (objects before the set; nearest / centre / target), focal-plane distance; the focus servo: MF never moves, AF-S locks and holds until re-triggered, AF-C follows a moving subject, AF waits for the hold time, lost subject → failed after the hold, lock and min / max clamps, diopter transitions without overshoot; Ease In / Out / In Out / Step key interpolation; rig-aware *Reset Camera Position* (tripod legs stay, slider carriage centred, free supports within their height range). |
@@ -18,6 +19,25 @@
 ## Browser checks performed (headless Chromium, WebGL 2 fallback)
 
 Camera Controls (scripts drive the real toolbar buttons and read the store and engine):
+
+* Autofocus options and tracking (16 checks): for every area (spot, centre, wide 0.3 / 1,
+  zone, touch) the shape drawn equals the sampled shape; Area size changed Wide (0.55 → 0.90);
+  choosing the Interviewee as target set priority *Focus target first* and AF focused on them;
+  *Track* kept that target while another object was selected and showed `TRACK`; the subject
+  walked 1.2 m away and the lens followed to the head distance (3.635 vs 3.629 m); a wall placed
+  between them gave `TARGET HIDDEN` and the focus held (3.628 m); a tap on the wall in AF-C tracked
+  the tapped point (stored in the wall's space) and, with the wall moved 1 m back, the focus
+  followed (1.737 → 2.737 m, point 2.737 m); the wall removed, the subject was reacquired; moved
+  out of the frame it was held (`TARGET OUT OF FRAME`); AF-S with a target focused once and locked
+  (no tracking, panel explains); tracking on from AF-S selected AF-C; imported rigged characters
+  focus at the head (Fox: `b_Head_05`; RiggedFigure: top of the neck), not at the feet; spot AF on
+  the skinned RiggedFigure measured its body (3.09 m vs 3.15 m to the chest bone axis); a focus key
+  at 5 cm held at the floor (0.1 m: the lens lists no MOD). No page errors.
+* Integration (7 checks): a baked environment imported in Scene mode, the exposure meter read
+  EV 15.2 at noon and 6.5 at 22:30 (studio lights at night: 7.1 vs 6.5), relit materials use scene
+  lights and the sky; a dolly plus a target-to-target focus pull played with TAA on: paused at
+  frame 40 the lens equalled the evaluator (2.095 m), the DOF range contained it, no TAA history
+  reset, no page errors.
 
 * Desktop 1440 × 900: the bar is full width under the top bar (canvas starts below it, no
   overlap, nothing cut off). Reset Speed changed only the speed (7.5 → Normal, sensitivity and

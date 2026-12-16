@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateFocusTrack, focusSource, sampleFocusCurve, type FocusEvalContext } from '@/camera/FocusAnimation';
+import { evaluateFocusTrack, focusSource, sampleFocusCurve, MIN_FOCUS_M, type FocusEvalContext } from '@/camera/FocusAnimation';
 import type { Interpolation, Keyframe, Track } from '@/project/types';
 
 const FPS = 24;
@@ -70,6 +70,23 @@ describe('animated focus evaluator', () => {
     const r = evaluateFocusTrack(t, 0, still)!;
     expect(r.distance).toBe(3.5);
     expect(r.fallback).toBe(true);
+  });
+
+  it('a target that closes in and passes behind the lens holds at minimum focus (no jump to the stored distance)', () => {
+    // the target approaches at 0.1 m per frame from 1 m and is behind the lens from frame 10 on
+    const t = track([key(0, 1, 'step', { focus: { targetId: 'a' } }), key(40, 3, 'linear')]);
+    const ctx = (f: number): FocusEvalContext => ({ fps: FPS, measure: () => 1 - 0.1 * f });
+    let prev = at(t, 0, ctx(0));
+    for (let f = 1; f <= 14; f++) {
+      const r = evaluateFocusTrack(t, f, ctx(f))!;
+      expect(r.fallback).toBe(false);
+      expect(Number.isFinite(r.distance)).toBe(true);
+      // moves with the target (0.1 m a frame), never pops back to the stored 1 m when it goes behind
+      expect(Math.abs(r.distance - prev)).toBeLessThan(0.1 + 1e-9);
+      expect(r.distance).toBeGreaterThanOrEqual(MIN_FOCUS_M);
+      prev = r.distance;
+    }
+    expect(at(t, 12, ctx(12))).toBe(MIN_FOCUS_M);
   });
 
   it('transition time: the previous key holds, then the change takes exactly that long', () => {

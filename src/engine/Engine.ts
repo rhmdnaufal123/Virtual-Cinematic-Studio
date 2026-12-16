@@ -39,6 +39,7 @@ import {
   TONEMAP_ACES2,
   TranslateGizmo,
   Vec3,
+  Mat4,
   createGraphicsDevice,
   type GraphicsDevice,
   type TransformGizmo
@@ -52,7 +53,7 @@ import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
 import { cameraAtFrame, easeFor, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { evaluateFocusTrack, focusSource, type FocusEval } from '@/camera/FocusAnimation';
 import type { EnvLighting } from '@/lighting/EnvironmentRelight';
-import { chooseSubject, focalPlaneDistance, focusSettings, FocusServo, samplePattern, type FocusSample } from '@/camera/Autofocus';
+import { chooseSubject, focalPlaneDistance, focusAreaShape, focusSettings, FocusServo, rayBonesHit, samplePattern, trackingActive, type FocusSample } from '@/camera/Autofocus';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
 import { configureDecoders } from './Decoders';
@@ -89,7 +90,7 @@ import { thinKeys } from './Physics';
 import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
 import { getLens } from '@/camera/LensDatabase';
 import { ContainerCache } from './ResourceManager';
-import { rayBox, type SnapBox, type SnapMode } from './SnapWorld';
+import { type SnapMode } from './SnapWorld';
 import { SurfaceRaycaster, type RaycastWorld, type SceneHit } from './SurfaceRaycaster';
 import {
   SnapStabilizer,
@@ -267,6 +268,17 @@ const BOX_EDGES: Array<[number, number]> = [
   [0, 4], [1, 5], [2, 6], [3, 7]
 ];
 
+/** One autofocus measurement (subject distance, what and where it is, whether a target was lost). */
+interface FocusMeasure {
+  d: number | null;
+  subject: string | null;
+  marker: [number, number] | null;
+  lost: boolean;
+  reason: 'frame' | 'occluded' | 'missing' | null;
+  /** world point measured on the subject */
+  point: [number, number, number] | null;
+}
+
 export class Engine {
   app!: Application;
   device!: GraphicsDevice;
@@ -322,7 +334,9 @@ export class Engine {
   /** Autofocus servo per camera, last measurement and indicator state. */
   private focusServos = new Map<string, FocusServo>();
   private afTimer = 0;
-  private afMeasure: { d: number | null; subject: string | null; marker: [number, number] | null; lost: boolean } = { d: null, subject: null, marker: null, lost: false };
+  private afMeasure: FocusMeasure = { d: null, subject: null, marker: null, lost: false, reason: null, point: null };
+  /** Triangle-accurate rays for autofocus (prepared per measurement, released after). */
+  private focusRay = new SurfaceRaycaster(() => this.raycastWorld());
   private focusUiAt = 0;
   private focusUiKey = '';
   /** Live focus pull preview. */
@@ -335,6 +349,9 @@ export class Engine {
   /** Shot identity for TAA history resets: camera, view mode, FOV and render size. */
   private historyKey = '';
   private historyFov = 0;
+  private historyFrame = 0;
+  /** why the viewport's temporal history was last discarded (diagnostics) */
+  historyResetReason = '';
   private historyPos = new Vec3();
   /** Gate of the active camera inside the canvas (fractions), for touch focus. */
   private gateRect: GateRect | null = null;
@@ -1687,13 +1704,22 @@ export class Engine {
     {
       // a FOV jump (cut to another focal length) resets; gradual changes (zoom keys, the focus
       // breathing of a pull) reproject like camera motion and keep the history
-      const fovJump = Math.abs(cam.fov - this.historyFov) > 1;
+      // during playback the limits are per timeline frame: a slow device that renders every few
+      // frames of the timeline must not read the continuous motion of those frames as a cut
+      const frame = s.playback.frame;
+      const span = s.playback.playing ? Math.min(12, Math.max(1, Math.abs(frame - this.historyFrame))) : 1;
+      this.historyFrame = frame;
+      const fovDelta = Math.abs(cam.fov - this.historyFov);
+      const fovJump = fovDelta > span;
       this.historyFov = cam.fov;
       const hk = `${camMode ? (activeCam?.obj.id ?? 'none') : 'editor'}|${camMode ? (camData?.lensId ?? '') : ''}|${this.nav.ortho ? 'o' : 'p'}|${this.app.graphicsDevice.width}x${this.app.graphicsDevice.height}|${q.renderScale}|${scene.id}|${scene.environment.presetId}`;
       const pos = ve.getPosition();
-      const jumped = this.historyPos.distance(pos) > 1.5;
+      const jumped = this.historyPos.distance(pos) > 1.5 * span;
       if (hk !== this.historyKey || jumped || fovJump) {
-        if (this.historyKey) this.view.resetHistory();
+        if (this.historyKey) {
+          this.historyResetReason = hk !== this.historyKey ? `view changed: ${this.historyKey} → ${hk}` : jumped ? `camera jumped ${this.historyPos.distance(pos).toFixed(2)} m over ${span} frame(s)` : `FOV jumped ${fovDelta.toFixed(2)}° over ${span} frame(s)`;
+          this.view.resetHistory();
+        }
         this.historyKey = hk;
       }
       this.historyPos.copy(pos);
@@ -3104,10 +3130,16 @@ export class Engine {
           const c = head.getPosition();
           const fwd = head.forward;
           const p = tv.focusPoint();
-          const d = focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
-          return d > 0.05 ? d : null;
+          // signed: a target at or behind the lens holds at minimum focus (continuous), only a
+          // missing or hidden target falls back to the key's stored distance
+          return focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
         }
       });
+      // the lens cannot focus closer than its minimum focus distance (MOD): a key or a target closer
+      // than that holds at the MOD, as on a real lens (no breathing beyond the ring's end stop). The
+      // database lists a MOD only where confirmed; otherwise the autofocus floor (0.1 m) applies.
+      const mod = getLens(v.data.lensId).minFocusM ?? 0.1;
+      if (ev && ev.distance < mod) ev.distance = mod;
       if (ev) {
         // Animated priority: the keys win over the camera control mode too (Manual control moves
         // the camera by hand; focus keys still pull, measured from where it is); a held manual
@@ -3204,101 +3236,107 @@ export class Engine {
     return { c, fwd, right, up, tanH, tanV };
   }
 
-  /** Boxes of every visible mesh part (objects and location props), tagged with their object. */
-  private focusBoxes(excludeId: string): Array<SnapBox & { id: string | null }> {
-    const out: Array<SnapBox & { id: string | null }> = [];
-    const allowed = new Set([this.app.scene.layers.getLayerByName('World')!.id, this.bodyLayer.id]);
+  /** Is `id` the object `top` or one of its descendants? */
+  private within(id: string | null, top: string): boolean {
     const objects = useEditor.getState().scene().objects;
-    const push = (root: Entity, id: string | null) => {
-      for (const r of root.findComponents('render') as unknown as Array<{ entity: Entity; enabled: boolean; layers: number[]; meshInstances: readonly MeshInstance[] }>) {
-        if (!r.entity.enabled || !r.enabled || !r.layers.some((l) => allowed.has(l))) continue;
-        for (const mi of r.meshInstances) {
-          const b = mi.aabb;
-          out.push({ min: [b.getMin().x, b.getMin().y, b.getMin().z], max: [b.getMax().x, b.getMax().y, b.getMax().z], id });
-        }
+    for (let p: string | null = id; p; p = objects[p]?.parentId ?? null) if (p === top) return true;
+    return false;
+  }
+
+  /** The point tracking follows on a target: the tapped spot on a prop / model, else its focus point. */
+  private trackPointOf(tv: ObjectView, f: FocusSettings): Vec3 {
+    const character = tv instanceof CharacterView || (tv instanceof ModelView && tv.skinned);
+    if (f.trackPoint && !character) return tv.root.getWorldTransform().transformPoint(new Vec3(f.trackPoint[0], f.trackPoint[1], f.trackPoint[2]));
+    return tv.focusPoint();
+  }
+
+  /**
+   * Accept filter for focus rays: a skinned character's bounds are much bigger than its body, so a
+   * ray inside them must also pass within a limb (bone segment) to hit it; its distance is then the
+   * body's, not the box face's. `out.t` receives the refined distance along the ray.
+   */
+  private bodyHit(o: Vec3, d: Vec3, cache: Map<string, { segs: Array<[[number, number, number], [number, number, number]]>; r: number }>, out: { t: number | null }) {
+    return (h: SceneHit) => {
+      out.t = null;
+      if (!h.approx || !h.key.startsWith('obj:')) return true;
+      const id = h.key.slice(4, h.key.lastIndexOf(':'));
+      const v = this.views.get(id);
+      if (!(v instanceof ModelView) || !v.skinned) return true;
+      let body = cache.get(id);
+      if (!body) {
+        const segs = v.boneSegments();
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const [a, b] of segs) (lo = Math.min(lo, a[1], b[1])), (hi = Math.max(hi, a[1], b[1]));
+        body = { segs, r: Math.max(0.04, Math.min(0.3, (Number.isFinite(hi - lo) ? hi - lo : 1.7) * 0.075)) };
+        cache.set(id, body);
       }
+      if (!body.segs.length) return true;
+      const t = rayBonesHit([o.x, o.y, o.z], [d.x, d.y, d.z], body.segs, body.r);
+      if (t === null) return false;
+      out.t = t;
+      return true;
     };
-    for (const v of this.views.values()) {
-      if (!v.root.enabled || v.obj.id === excludeId) continue;
-      // skip what rides on the camera (its own parts / children)
-      let p = v.obj.parentId;
-      let skip = false;
-      while (p && !skip) {
-        if (p === excludeId) skip = true;
-        p = objects[p]?.parentId ?? null;
-      }
-      if (skip) continue;
-      // characters and groups name the top-level object the user knows
-      let top = v.obj.id;
-      while (objects[top]?.parentId && objects[objects[top].parentId!]?.kind === 'group') top = objects[top].parentId!;
-      push(v.root, top);
-    }
-    if (this.env.propRoot) push(this.env.propRoot, null);
-    return out;
   }
 
-  /** Nearest surface along a ray: location geometry, ground, object parts (t along the ray). */
-  private castFocusRay(c: Vec3, dir: Vec3, boxes: Array<SnapBox & { id: string | null }>): { t: number; id: string | null } | null {
-    let best: { t: number; id: string | null } | null = null;
-    const g = this.env.snapGrid?.raycast(c.x, c.y, c.z, dir.x, dir.y, dir.z, 500);
-    if (g && g.t > 0.05) best = { t: g.t, id: null };
-    if (dir.y < -1e-4) {
-      const t = (this.env.heightAt(c.x, c.z) - c.y) / dir.y;
-      if (t > 0.05 && (!best || t < best.t)) best = { t, id: null };
-    }
-    for (const b of boxes) {
-      const h = rayBox(b, c.x, c.y, c.z, dir.x, dir.y, dir.z, best ? best.t : 500);
-      if (h && h.t > 0.05 && (!best || h.t < best.t)) best = { t: h.t, id: b.id };
-    }
-    return best;
-  }
-
-  /** One autofocus measurement: the subject distance (focal plane) for the focus area / target. */
-  private measureFocus(cv: CameraView, f: FocusSettings, s: EditorState): { d: number | null; subject: string | null; marker: [number, number] | null; lost: boolean } {
+  /**
+   * One autofocus measurement: the subject distance (focal plane) for the focus area or target.
+   * Rays are triangle-accurate (BVH per mesh); skinned characters are hit on their limbs. A target
+   * (tracking, the Selected object area, or AF-S with a target) is measured directly and is lost when
+   * it leaves the frame, is hidden behind something, or is gone, so focus holds instead of jumping.
+   */
+  private measureFocus(cv: CameraView, f: FocusSettings, s: EditorState): FocusMeasure {
     const { c, fwd, right, up, tanH, tanV } = this.cameraRays(cv);
     const camId = cv.obj.id;
     const selected = s.selection.find((x) => x !== camId) ?? null;
     const target = f.track && f.targetId ? f.targetId : f.area === 'object' ? f.targetId ?? selected : null;
+    const bodies = new Map<string, { segs: Array<[[number, number, number], [number, number, number]]>; r: number }>();
     if (target || (f.area === 'object' && !selected)) {
       const tv = target ? this.views.get(target) : null;
-      if (!tv || !tv.root.enabled) return { d: null, subject: target, marker: null, lost: !!target };
-      const p = tv.focusPoint();
+      if (!tv || !tv.root.enabled) return { d: null, subject: target, marker: null, lost: !!target, reason: target ? 'missing' : null, point: null };
+      const p = this.trackPointOf(tv, f);
       const d = focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
-      if (d <= 0.05) return { d: null, subject: target, marker: null, lost: true };
+      if (d <= 0.05) return { d: null, subject: target, marker: null, lost: true, reason: 'frame', point: null };
       const rel = p.clone().sub(c);
       const marker: [number, number] = [rel.dot(right) / (d * tanH), rel.dot(up) / (d * tanV)];
       // a target that has left the frame is lost: hold focus instead of chasing it off-screen
-      if (Math.abs(marker[0]) > 1.05 || Math.abs(marker[1]) > 1.05) return { d: null, subject: target, marker: null, lost: true };
-      return { d, subject: target, marker, lost: false };
+      if (Math.abs(marker[0]) > 1.05 || Math.abs(marker[1]) > 1.05) return { d: null, subject: target, marker: null, lost: true, reason: 'frame', point: null };
+      // hidden behind a wall or another actor: hold (the hold time bridges a brief pass)
+      const dist = rel.length();
+      const dir = rel.clone().mulScalar(1 / dist);
+      const out = { t: null as number | null };
+      const accept = this.bodyHit(c, dir, bodies, out);
+      this.focusRay.prepare([camId]);
+      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], dist, { accept: (h) => !this.within(h.objectId, target!) && !(h.key.startsWith('obj:') && this.within(h.key.slice(4, h.key.lastIndexOf(':')), target!)) && accept(h) });
+      this.focusRay.release();
+      const ht = hit ? out.t ?? hit.t : Infinity;
+      if (ht < dist - Math.max(0.15, dist * 0.04)) return { d: null, subject: target, marker, lost: true, reason: 'occluded', point: null };
+      return { d, subject: target, marker, lost: false, reason: null, point: [p.x, p.y, p.z] };
     }
     const pts = samplePattern(f.area, f.areaSize, f.point, tanH / tanV);
-    const boxes = this.focusBoxes(camId);
+    this.focusRay.prepare([camId]);
+    const points: Array<[number, number, number] | null> = [];
     const samples: FocusSample[] = pts.map(([gx, gy]) => {
       const dir = fwd.clone().add(right.clone().mulScalar(gx * tanH)).add(up.clone().mulScalar(gy * tanV)).normalize();
-      const hit = this.castFocusRay(c, dir, boxes);
-      return { d: hit ? hit.t * dir.dot(fwd) : Infinity, objectId: hit?.id ?? null, gx, gy };
+      const out = { t: null as number | null };
+      const hit = this.focusRay.cast([c.x, c.y, c.z], [dir.x, dir.y, dir.z], 1000, { accept: this.bodyHit(c, dir, bodies, out) });
+      const t = hit ? out.t ?? hit.t : null;
+      points.push(t === null ? null : [c.x + dir.x * t, c.y + dir.y * t, c.z + dir.z * t]);
+      return { d: t === null ? Infinity : t * dir.dot(fwd), objectId: hit?.objectId ?? null, gx, gy };
     });
+    this.focusRay.release();
     const centre: [number, number] = f.area === 'zone' || f.area === 'touch' ? f.point : [0, 0];
     const subj = chooseSubject(samples, f.priority, f.targetId, centre);
-    return { d: subj ? subj.d : null, subject: subj?.objectId ?? null, marker: subj ? [subj.gx, subj.gy] : null, lost: false };
+    return { d: subj ? subj.d : null, subject: subj?.objectId ?? null, marker: subj ? [subj.gx, subj.gy] : null, lost: false, reason: null, point: subj ? points[samples.indexOf(subj)] : null };
   }
 
   private focusUiFor(cv: CameraView, f: FocusSettings, state: FocusUi['state'], distance: number): FocusUi {
     const m = this.afMeasure;
     const auto = f.mode !== 'manual';
-    const tracking = auto && (f.track && !!f.targetId);
-    const asp = (() => {
-      const o = this.currentOptics;
-      return o ? o.gate.aspect : 1.78;
-    })();
-    let area: FocusUi['area'] = null;
-    if (auto && !tracking && f.area !== 'object') {
-      if (f.area === 'spot') area = { kind: 'circle', cx: 0, cy: 0, hx: 0.035 / asp, hy: 0.035 };
-      else if (f.area === 'center') area = { kind: 'box', cx: 0, cy: 0, hx: 0.09 / asp, hy: 0.09 };
-      else if (f.area === 'wide') area = { kind: 'box', cx: 0, cy: 0, hx: 0.85, hy: 0.85 };
-      else if (f.area === 'zone') area = { kind: 'box', cx: f.point[0], cy: f.point[1], hx: (f.areaSize * 0.55) / asp, hy: f.areaSize * 0.55 };
-      else area = { kind: 'circle', cx: f.point[0], cy: f.point[1], hx: 0.06 / asp, hy: 0.06 };
-    }
+    const tracking = trackingActive(f);
+    const asp = this.currentOptics ? this.currentOptics.gate.aspect : 1.78;
+    // the drawn area is the sampled area (same shape)
+    const area: FocusUi['area'] = auto && !tracking && f.area !== 'object' ? focusAreaShape(f.area, f.areaSize, f.point, asp) : null;
     const subj = auto ? m.subject : null;
     return {
       cameraId: cv.obj.id,
@@ -3311,6 +3349,7 @@ export class Engine {
       locked: auto && (f.locked || (f.mode === 'af-s' && state === 'locked')),
       tracking,
       lost: auto && m.lost,
+      lostReason: auto && m.lost ? m.reason : null,
       ...(() => {
         const k = this.keyedFocus(useEditor.getState(), cv);
         if (k.src !== 'keys' || !k.ev) return {};
@@ -3381,12 +3420,20 @@ export class Engine {
       this.pullAnim = { id, from, to, dur: Math.min(1.2, 0.25 + Math.abs(1 / from - 1 / to) * 0.15), interp: 'ease-in-out', t: 0 };
       return true;
     }
+    // AF-C tracking follows the spot tapped on a prop or model (in its own space, so it moves with
+    // it); a character is tracked at its eyes / head, like eye AF
+    let trackPoint: [number, number, number] | null = null;
+    const tv = probe.subject ? this.views.get(probe.subject) : null;
+    if (tv && probe.point && !(tv instanceof CharacterView) && !(tv instanceof ModelView && tv.skinned)) {
+      const lp = new Mat4().copy(tv.root.getWorldTransform()).invert().transformPoint(new Vec3(...probe.point));
+      trackPoint = [round(lp.x, 4), round(lp.y, 4), round(lp.z, 4)];
+    }
     s.updateObject(
       id,
       (o) => {
         if (o.kind !== 'camera') return;
         const tracks = f.mode === 'af-c' && !!probe.subject;
-        o.data.focus = { ...(o.data.focus ?? {}), area: 'touch', point: [round(gx, 3), round(gy, 3)], locked: false, track: tracks, targetId: tracks ? probe.subject : (o.data.focus?.targetId ?? null) };
+        o.data.focus = { ...(o.data.focus ?? {}), area: 'touch', point: [round(gx, 3), round(gy, 3)], locked: false, track: tracks, targetId: tracks ? probe.subject : (o.data.focus?.targetId ?? null), trackPoint: tracks ? trackPoint : (o.data.focus?.trackPoint ?? null) };
       },
       `focus-touch-${id}`
     );
