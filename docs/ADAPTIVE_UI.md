@@ -1,0 +1,127 @@
+# Adaptive UI (desktop, tablet, phone)
+
+One application core with three presentations. Panels, inspector, timeline and library are the
+same components everywhere; only their containers and the interaction change.
+
+Source: `src/ui/adaptive/` (`layoutMode.ts`, `workspace.ts`, `routing.ts`, `panels.tsx`,
+`Sheet.tsx`, `TabletShell.tsx`, `PhoneShell.tsx`, `SettingsPanel.tsx`), `src/app/App.tsx`,
+`src/engine/Gestures.ts`, `src/ui/timeline/Timeline.tsx`, `src/ui/mobile/Joysticks.tsx`.
+
+## Layout engine (`layoutMode.ts`)
+
+`classifyLayout(metrics, override)` from the window width, the visible height
+(`visualViewport`, ignoring the on-screen keyboard while typing), the primary pointer (coarse /
+fine, hover), touch points and pixel density:
+
+| Rule | Mode |
+| --- | --- |
+| short side < 540 px, or width < 600 px | phone-portrait / phone-landscape |
+| touch-first (coarse pointer, or touch without hover) and long side ≤ 1400 px | tablet-portrait / tablet-landscape |
+| width < 900 px (mouse) | tablet |
+| otherwise | desktop |
+
+One rAF-coalesced listener set (resize, orientationchange, visualViewport, pointer media
+queries) feeds `useLayoutInfo()` / `useLayoutMode()`; components re-render only when the mode or
+size changes, never per frame. `<html>` gets `data-platform`, `data-layout-mode` and `--app-vh`.
+Settings → Layout → *Presentation* overrides the detection (`vcs.layoutOverride`).
+
+`App.tsx` keeps `<main>` (viewport, PlayCanvas canvas) at the same position in the React tree in
+every mode, so rotating or resizing re-arranges the panels around it without remounting the
+engine (checked in the E2E test: the canvas element survives rotation).
+
+## Workspace store (`workspace.ts`)
+
+Per platform, saved on the device (`vcs.ws.tablet`, `vcs.ws.phone`, `vcs.ws.last`), restored on
+the next visit, merged over defaults so new fields get their defaults:
+
+- tablet: split preset, left panel, inspector open + presentation (side / floating / sheet),
+  dock widths, timeline height, floating window rect, portrait sheet + snap, camera strip,
+  custom split, sticks;
+- phone: open tab, sheet snap, Scene view (objects / inspector), asset category, More panel,
+  camera strip, sticks.
+
+It is UI state only: nothing in it touches the scene or the project, and changes record no undo
+step. The desktop keeps its existing panel prefs (`vcs.ui`). Settings → *Reset workspace*.
+
+`routing.ts` (`openPanel`, `openInspector`, `openTimeline`, `closePanel`) sends "open the
+inspector / library / timeline" to where the current layout shows it — used by the context
+menu, the double tap and the toolbars.
+
+## Tablet
+
+Landscape: panel rail (Scene, Inspector, Assets, Online, Characters, Environment, Lighting,
+Camera, Animation, Materials, Storyboard, Settings, Timeline) → one panel in a resizable left
+column; inspector docked right (resizable), floating (drag by title, resize from the corner) or
+as a bottom sheet; timeline docked under the viewport with a drag handle. With both side docks
+open each is capped so the viewport keeps about half the width. Split presets in the rail's
+workspace menu: Viewport only, Viewport + Inspector, Viewport + Scene, Viewport + Timeline,
+Custom (*Save current as Custom*). Portrait: every panel opens as a bottom sheet, the timeline
+as its own sheet. Floating Camera Controls strip (collapsible) and a contextual bottom toolbar.
+
+## Phone
+
+Portrait: top bar (project · save status · undo / redo · menu), tool strip (Select, Move,
+Rotate, Scale, Snap, Undo, Redo, Delete, More), floating camera strip (camera, Manual /
+Preview / Keyframe, AF, Add Key, focus distance · aperture · ISO · shutter read-out, reset,
+settings), bottom navigation and sheets:
+
+- **Scene**: objects list, or the selection's inspector with section chips (Transform, Lens,
+  Focus, Shadow… — whatever the selected object's inspector has).
+- **Assets**: category chips Characters, Props, Environments, Locations (Sketchfab browser),
+  HDRI and Textures (Poly Haven), Materials, Lighting, Cameras, Online, My files; 2-column
+  cards with rendered / downloaded thumbnails; Import in the sheet header.
+- **Camera**: camera settings (movement, reset, keyframes, focus, focus pull), bodies, lenses.
+- **Lighting**: the selected light's controls, quick presets, fixtures.
+- **Animation**: the timeline with full key editing, camera-move generator.
+- **More**: Online, Environment, Materials, Looks / FX, Storyboard, Settings, Render, Graphics,
+  Projects, Import, Accounts, Controls.
+
+Sheets snap to peek (96 px) / half / full: drag the grabber, flick to jump, tap it to cycle,
+drag below the peek to close. Landscape: tools in a left column, navigation rail on the right,
+sheets open beside the viewport.
+
+## Timeline on touch
+
+Swipe an empty lane to scroll sideways, pinch the lanes to zoom (the frame under the fingers
+stays put), drag the ruler to move the playhead, tap a key to select it (Multi = each tap adds
+/ removes), drag keys to move them, long-press a key for its menu (go to, select the frame,
+duplicate to playhead, interpolation, delete). The key panel edits frame, interpolation,
+duration to the next key (moving the later keys), position / rotation, and for camera keys the
+focus distance, aperture and focal length keyed at that frame. Exposure (ISO / shutter / ND) is
+a camera setting, not an animation track, and is shown as such.
+
+## Lighting quick presets
+
+Three Point, Studio Softbox, Rembrandt, Butterfly, Split, Rim, Product — each places real light
+objects (rendered PlayCanvas lights) through the lighting template system, grouped, around the
+selected subject relative to the active camera.
+
+## Performance
+
+- Layout changes are rAF-coalesced; no per-frame React work from the layout system.
+- Top bar, viewport toolbar and phone tools subscribe to the fields they show; playback does not
+  re-render them per frame (E2E: ≤ 8 DOM mutations in the top bar over 2 s of playback, 0 in the
+  rail).
+- Panel open + close: ~90 ms React render + commit for the Assets panel (median of 20, E2E).
+- No heap growth after 20 open / close cycles (after GC).
+
+## Tests
+
+- Unit: `tests/adaptive-layout.test.ts` — layout classification (phones, iPads, desktop, touch
+  monitor, override), split presets, sheet snapping, gesture classification, workspace
+  persistence and reset.
+- E2E (Playwright, Chromium with SwiftShader, device emulation; not real devices): phone
+  portrait / landscape, iPad Pro 11 landscape / portrait, desktop 1440 × 900 — overlap and
+  offscreen checks of the floating controls, sheets, tabs, asset thumbnails, quick lighting
+  preset → real lights, key panel, long-press key menu, two-finger-tap undo, rotation keeps
+  selection / camera / scene / open tab and the canvas, docks and drag handles, split presets,
+  floating inspector, contextual toolbar, workspace restored after reload, toggle timing,
+  playback re-render check, heap check.
+
+## Not supported / limits
+
+- Apple Pencil: treated as a precise pointer (pen events); no pressure or hover features.
+- No real-device testing in this environment (no iPad / iPhone hardware); everything above was
+  verified in device emulation.
+- The phone tool strip uses 40 px targets (9 tools must fit 375 px); everything else is ≥ 44 px.
+- Exposure is not keyable (not an animation track).

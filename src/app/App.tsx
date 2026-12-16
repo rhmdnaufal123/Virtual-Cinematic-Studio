@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { placePrefab } from './prefabs';
 import { useEffect, useRef, useState } from 'react';
 import { installHint, requestPersistentStorage } from './pwa';
@@ -81,6 +82,7 @@ export function App() {
   // desktop: the library / inspector dock beside the viewport when there is room, else overlay
   const dock = !desktop || info.width >= 1000;
   const setUi = useEditor((s) => s.setUi);
+  const tws = useWorkspace(useShallow((s) => ({ left: s.tablet.left, right: s.tablet.right, inspectorAs: s.tablet.inspectorAs })));
   const [ready, setReady] = useState(false);
   useShortcuts();
 
@@ -168,7 +170,9 @@ export function App() {
   const leftW = compactUi ? 248 : 300;
   const rightW = compactUi ? 280 : 330;
   // tablet docks never squeeze the viewport below ~55 % of the width
-  const dockMax = Math.max(260, Math.round(info.width * 0.36));
+  // (both docks open: each gets at most a quarter of what is left, so the viewport keeps ~half the width)
+  const bothDocks = tablet && landscape && !!tws.left && tws.right && tws.inspectorAs === 'side';
+  const dockMax = bothDocks ? Math.max(240, Math.round((info.width * 0.5 - 56) / 2)) : Math.max(260, Math.round(info.width * 0.36));
 
   return (
     <div className={cx('flex h-full flex-col overflow-hidden', !(phone && landscape) && 'pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]', desktop && 'pb-[env(safe-area-inset-bottom)]', touch && 'touch-ui', compactUi && 'compact-ui')} data-layout={platform} data-mode={info.mode} data-dock={dock ? 'docked' : 'overlay'}>

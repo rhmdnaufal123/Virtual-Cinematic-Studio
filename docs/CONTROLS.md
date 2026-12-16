@@ -6,12 +6,19 @@ shortcuts** (or **?**) shows the same table in the app.
 
 ## Layouts
 
-| Width | Layout |
+Three presentations of one app, chosen from the viewport size, orientation and pointer (not
+the user agent) — details, workspace persistence and tests in [ADAPTIVE_UI.md](ADAPTIVE_UI.md).
+
+| Mode | Layout |
 | --- | --- |
-| ≥ 1180 px (desktop; touch screens from 1366 px) | Menu bar, left icon rail + library panel (300 px), viewport with floating toolbars, inspector on the right (330 px), resizable bottom dock (timeline and / or storyboard). |
-| Tablet, ≥ 1000 px wide (iPad 11" landscape 1194 × 834) | Same four areas **docked**: library left (264 px), viewport centre, inspector right (296 px), timeline bottom; compact top bar and toolbars. |
-| Tablet, 720–999 px (iPad portrait 834 × 1194, Split View) | Compact top bar; library and inspector slide **over** the viewport, one at a time (opening one closes the other); compact timeline. On touch devices the PIP docks top-right so it never sits under a joystick. |
-| < 720 px (phone) | Viewport full width; bottom tab bar (Library, Scene / Edit, Timeline, Shots, Sticks) opening bottom sheets above the tab bar; on-screen joysticks; the Mobile graphics preset. |
+| Desktop (mouse / trackpad, ≥ 900 px; touch screens with a long side > 1400 px) | Menu bar, Camera Controls bar, left icon rail + library panel (300 px), viewport with floating toolbars, inspector on the right (330 px), resizable bottom dock (timeline and / or storyboard). Narrower than 1000 px the library and inspector slide over the viewport. |
+| Tablet landscape (iPad 11" 1194 × 834, 13" 1376 × 1032) | Compact top bar; panel rail on the left; one panel in a resizable left column; inspector docked right, floating or as a sheet; floating Camera Controls strip; contextual bottom toolbar; timeline dock with a drag handle. Split presets: Viewport only / + Inspector / + Scene / + Timeline / Custom. |
+| Tablet portrait (iPad 834 × 1194) | Viewport full width under a compact top bar; every panel — inspector and timeline included — opens as a peek / half / full bottom sheet. |
+| Phone portrait (short side < 540 px) | Top bar (project, save status, undo / redo, menu); tool strip and floating camera strip over a full viewport; bottom navigation Scene · Assets · Camera · Lighting · Animation · More opening bottom sheets. |
+| Phone landscape | Tools in a left column, navigation in a right rail, sheets open beside the viewport; no top bar (menu and save status in the tool column). |
+
+Settings → Layout can force a presentation. Rotating or resizing never changes the scene, the
+selection or the camera, and the viewport is not re-created.
 
 ## Viewport navigation (fly mode is the default; **O** toggles orbit)
 
@@ -79,14 +86,24 @@ fullscreen. Esc (with nothing selected) or Shift+F leaves it.
 
 | Gesture | Action |
 | --- | --- |
-| 1-finger drag | Look (fly) or orbit (orbit mode) |
-| Pinch | Dolly (spread = in) |
+| 1-finger drag | On a gizmo handle: move / rotate / scale; elsewhere look (fly) or orbit (orbit mode) |
 | 2-finger drag | Pan |
-| 2-finger twist | Orbit around the pivot |
-| Tap | Select |
+| Pinch | Dolly (spread = in) |
+| 2-finger twist | Orbit / roll around the pivot |
+| Tap | Select; on empty space: deselect |
+| Double tap (on an object) | Frame it and open its inspector (side panel, floating window or sheet, per layout) |
+| 2-finger tap (quick, fingers still) | Undo |
+
+A two-finger gesture locks to **one** of pinch, twist or pan — whichever moves clearly first
+(14 px) — until the fingers lift, so zooming does not also pan or twist. Priority: gizmo handle
+→ long press → two-finger gesture → one-finger drag → tap. On touch layouts the gizmo is drawn
+larger with wider grab zones; *Precision mode* (tool strip → More) moves in 1 cm / 1° / 1 % steps.
+
+| Gesture | Action |
+| --- | --- |
 | Long press (550 ms, finger still) | Context menu for the object under the finger, which gets selected: Frame, Properties, Look through (cameras), Aim at… (lights), Snap to floor / onto surface, Keyframe transform, Duplicate, Hide / Show, Lock / Unlock, Delete. On empty space: Add camera from this view, Open library, Undo, Redo. Right-click without dragging opens the same menu with a mouse. |
-| Quick bar (left edge of the viewport, touch only) | Undo, Redo, Frame selection, Duplicate, Delete, Fullscreen viewport — within thumb reach. |
-| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), the **Gimbal Speed** control (the same value as the Camera Controls speed) — *compact*: a pill with the speed and − / + (×0.8 / ×1.25 per press); *expanded* (⤢): slider + number, presets XS / S / N / F / XF and *Reset ▾* (Reset Speed / Reset Camera Position / Full Camera Reset, see [CAMERA_CONTROLS.md](CAMERA_CONTROLS.md)). When piloting, the bar shows the rig and disabled buttons show what it can't do. Drag the speed control by its ⋮⋮ grip anywhere in the viewport (double-click / double-tap the grip to put it back); on release it moves off the sticks and their buttons, it stays inside the viewport when it is resized or rotated, and its place and mode are remembered on the device (`vcs.gimbalSpeed`). The sticks are drawn above it, so on a tiny landscape phone where the expanded panel cannot fit beside them they still take the touch. Toggle from the *Sticks* tab or View → On-screen joysticks. |
+| Tool strip (phone) / contextual toolbar (tablet) | Phone: Select, Move, Rotate, Scale, Snap, Undo, Redo, Delete, More (World / Local, precision, view, overlays, PiP, joysticks). Tablet: with a selection Frame, Properties, Look (camera), Key, Floor, Duplicate, Delete; without one Camera, Assets, Lighting, Timeline. |
+| Joysticks | Left = move, right = look (dead zone + quadratic response), ▲ / ▼ = up / down, ⟲ / ⟳ roll, − / + dolly (or zoom when piloting), the **Gimbal Speed** control (the same value as the Camera Controls speed) — *compact*: a pill with the speed and − / + (×0.8 / ×1.25 per press); *expanded* (⤢): slider + number, presets XS / S / N / F / XF and *Reset ▾* (Reset Speed / Reset Camera Position / Full Camera Reset, see [CAMERA_CONTROLS.md](CAMERA_CONTROLS.md)). When piloting, the bar shows the rig and disabled buttons show what it can't do. Drag the speed control by its ⋮⋮ grip anywhere in the viewport (double-click / double-tap the grip to put it back); on release it moves off the sticks and their buttons, it stays inside the viewport when it is resized or rotated, and its place and mode are remembered on the device (`vcs.gimbalSpeed`). The sticks are drawn above it, so on a tiny landscape phone where the expanded panel cannot fit beside them they still take the touch. Toggle from Settings → Camera sticks, the tool strip's More menu or View → On-screen joysticks. Sticks can be **moved** (Settings → *Arrange*, then drag; positions are kept per device as fractions of the viewport, so they survive rotation), put in **one-handed** mode (both on the left or right) and **resized** (75–125 %). On a narrow phone in portrait the roll / zoom buttons stack above the look stick. |
 
 A pen (Apple Pencil, Wacom) acts as a precise pointer: tap to select, drag gizmo handles,
 scrub the timeline and drag keys.

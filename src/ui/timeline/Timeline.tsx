@@ -39,6 +39,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const touchPts = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ d0: number; z0: number; f: number } | null>(null);
   const swipe = useRef<number | null>(null);
+  const lastPointer = useRef('mouse');
   const lanes = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   useEffect(() => {
@@ -104,6 +105,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
 
   const dragKey = (e: RPE, track: Track, key: Keyframe) => {
     e.stopPropagation();
+    lastPointer.current = e.pointerType;
     const ref = { trackId: track.id, frame: key.frame };
     const isSel = selKeys.some((k) => k.trackId === ref.trackId && k.frame === ref.frame);
     const additive = e.shiftKey || multi;
@@ -275,13 +277,13 @@ export function Timeline({ compact }: { compact?: boolean }) {
         </div>
       </div>
 
-      {selKeys.length > 0 && <KeyPanel selKeys={selKeys} setSelKeys={setSelKeys} />}
+      {selKeys.length > 0 && <KeyPanel selKeys={selKeys} setSelKeys={setSelKeys} compact={!!compact} />}
       {keyMenu && <KeyMenu at={keyMenu} close={() => setKeyMenu(null)} selKeys={selKeys} setSelKeys={setSelKeys} />}
 
       {/* lanes */}
       <div
         ref={lanes}
-        className="relative min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden"
+        className="relative min-h-[132px] flex-1 touch-pan-y overflow-y-auto overflow-x-hidden"
         data-testid="timeline-lanes"
         onPointerDownCapture={(e) => {
           if (e.pointerType !== 'touch') return;
@@ -409,7 +411,8 @@ export function Timeline({ compact }: { compact?: boolean }) {
                       onPointerDown={(e) => dragKey(e, t, k)}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        S().removeKey(t.id, k.frame);
+                        // right click deletes; the contextmenu a long touch press fires opens the key menu instead
+                        if (lastPointer.current === 'mouse') S().removeKey(t.id, k.frame);
                       }}
                       className={cx('absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border', isSel ? 'border-white bg-accent' : k.interp === 'step' ? 'border-ink-300 bg-ink-500' : k.interp === 'linear' ? 'border-cyan bg-cyan/70' : 'border-accent bg-accent/60')}
                       style={{ left: fx(k.frame) }}
@@ -533,8 +536,10 @@ function editKey(trackId: string, frame: number, fn: (k: Keyframe) => void, key?
  * the next key, and — by track — position / rotation / scale, or focus distance, aperture and
  * focal length (a camera key also shows its other camera tracks at the same frame).
  */
-function KeyPanel({ selKeys, setSelKeys }: { selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void }) {
+function KeyPanel({ selKeys, setSelKeys, compact }: { selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void; compact: boolean }) {
   const scene = useScene();
+  // compact layouts (tablet / phone): values fold away so the lanes keep their room
+  const [open, setOpen] = useState(!compact);
   const tl = scene.timeline;
   const first = selKeys[0];
   const track = tl.tracks.find((t) => t.id === first.trackId);
@@ -582,12 +587,17 @@ function KeyPanel({ selKeys, setSelKeys }: { selKeys: KeyRef[]; setSelKeys: (k: 
   );
   const camTracks = target?.kind === 'camera' ? CAMERA_PROPS.map(([p, label, unit]) => ({ p, label, unit, t: tl.tracks.find((t) => t.targetId === target.id && t.property === p) })) : [];
   return (
-    <div className="flex shrink-0 flex-wrap items-end gap-x-3 gap-y-1.5 border-b border-ink-700 bg-ink-850 px-2 py-1.5" data-testid="key-panel">
+    <div className="flex max-h-[45%] shrink-0 flex-wrap items-end gap-x-3 gap-y-1.5 overflow-y-auto border-b border-ink-700 bg-ink-850 px-2 py-1.5" data-testid="key-panel" data-open={open || undefined}>
       <div className="min-w-0 text-[11px]">
         <div className="font-semibold text-accent">{many ? `${selKeys.length} keys` : `${target?.name ?? 'Environment'} · ${PROP_LABEL[track.property]}`}</div>
         {!many && <div className="text-[10px] text-ink-400">frame {key.frame}</div>}
       </div>
-      {!many && (
+      {compact && (
+        <button type="button" className="ib rounded border border-ink-600 px-2 py-1 text-[11px] text-ink-200" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="key-values-toggle">
+          {open ? 'Hide values ▴' : 'Edit values ▾'}
+        </button>
+      )}
+      {open && !many && (
         <label className={field}>
           Frame
           <NumberField value={key.frame} step={1} precision={0} min={0} onChange={moveTo} className="w-16" />
@@ -597,25 +607,26 @@ function KeyPanel({ selKeys, setSelKeys }: { selKeys: KeyRef[]; setSelKeys: (k: 
         Interpolation
         <Select className="w-28" value={key.interp} onChange={(v) => setInterp(v as Interpolation)} options={(Object.keys(INTERPOLATION_LABELS) as Interpolation[]).map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
       </label>
-      {!many && next && (
+      {open && !many && next && (
         <label className={field} title="Frames to the next key on this track (changing it moves the later keys too)">
           Duration
           <NumberField value={next.frame - key.frame} step={1} precision={0} min={1} unit="f" onChange={setDuration} className="w-20" />
         </label>
       )}
-      {!many && track.property === 'transform' && (
+      {open && !many && track.property === 'transform' && (
         <>
           {vec('Position', 0)}
           {vec('Rotation', 3)}
         </>
       )}
-      {!many && track.property !== 'transform' && (
+      {open && !many && track.property !== 'transform' && (
         <label className={field}>
           {PROP_LABEL[track.property]}
           <NumberField value={key.value[0]} step={track.property === 'aperture' ? 0.1 : 0.05} onChange={(v) => editKey(track.id, key.frame, (k) => void (k.value[0] = v), `kp-${track.id}-${key.frame}`)} className="w-20" />
         </label>
       )}
-      {!many &&
+      {open &&
+        !many &&
         camTracks
           .filter((c) => c.t && c.t.id !== track.id)
           .map((c) => {
@@ -627,7 +638,7 @@ function KeyPanel({ selKeys, setSelKeys }: { selKeys: KeyRef[]; setSelKeys: (k: 
               </label>
             );
           })}
-      {!many && target?.kind === 'camera' && (
+      {open && !many && target?.kind === 'camera' && (
         <span className="text-[10px] text-ink-500" title="ISO, shutter and ND are camera settings, not animation tracks">
           Exposure: not animated (camera settings)
         </span>
@@ -659,17 +670,22 @@ function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: numbe
       window.removeEventListener('pointerdown', down, true);
     };
   }, [close]);
+  // the click a touch release fires right after a long press must not hit an item
+  const opened = useRef(performance.now());
   const run = (fn: () => void) => () => {
+    if (performance.now() - opened.current < 450) return;
     fn();
     close();
   };
   const item = 'menu-item flex w-full items-center px-3 py-2 text-left text-[12px] hover:bg-ink-700';
   const w = 220;
   const left = Math.max(8, Math.min(at.x - w / 2, window.innerWidth - w - 8));
-  const top = Math.max(8, Math.min(at.y + 12, window.innerHeight - 360));
+  // below the finger if it fits, else above it — never under the finger
+  const H = Math.min(360, window.innerHeight * 0.6);
+  const top = at.y + 28 + H <= window.innerHeight - 8 ? at.y + 28 : Math.max(8, at.y - 28 - H);
   const targets = selKeys.some((k) => k.trackId === at.trackId && k.frame === at.frame) ? selKeys : [{ trackId: at.trackId, frame: at.frame }];
   return (
-    <div ref={ref} role="menu" aria-label="Key actions" data-testid="key-menu" className="fixed z-[90] max-h-[60vh] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w }}>
+    <div ref={ref} role="menu" aria-label="Key actions" data-testid="key-menu" className="fixed z-[90] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w, maxHeight: H }}>
       <button type="button" className={item} onClick={run(() => S().setFrame(at.frame))}>
         Go to frame {at.frame}
       </button>

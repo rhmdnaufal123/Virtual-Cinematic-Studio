@@ -126,7 +126,7 @@ export function TabletLeftDock({ maxW }: { maxW: number }) {
           <WsPanelContent panel={t.left} />
         </div>
       </aside>
-      <DragHandle label="Left panel width" value={w} set={(v) => setTablet({ leftW: v })} min={240} max={maxW} dir={1} />
+      <DragHandle label="Left panel width" value={w} set={(v) => setTablet({ leftW: v })} min={Math.min(240, maxW)} max={maxW} dir={1} />
     </>
   );
 }
@@ -151,7 +151,7 @@ export function TabletRightDock({ maxW }: { maxW: number }) {
   const w = Math.min(t.rightW, maxW);
   return (
     <>
-      <DragHandle label="Inspector width" value={w} set={(v) => setTablet({ rightW: v })} min={260} max={maxW} dir={-1} />
+      <DragHandle label="Inspector width" value={w} set={(v) => setTablet({ rightW: v })} min={Math.min(260, maxW)} max={maxW} dir={-1} />
       <aside style={{ width: w }} className="flex shrink-0 flex-col bg-ink-850" aria-label="Inspector" data-testid="tablet-inspector">
         <DockHeader title={title} onClose={() => setTablet({ right: false, split: splitFor(t.left, false, t.bottom) })} />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
