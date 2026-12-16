@@ -1,7 +1,7 @@
 import { useEditor, DEFAULT_NAV, type CameraControlMode } from './store';
 import { engine } from './engineRef';
 import { focusSettings } from '@/camera/Autofocus';
-import type { FocusSettings, Interpolation, SceneDoc, TrackProperty } from '@/project/types';
+import type { FocusKeyMeta, FocusSettings, Interpolation, SceneDoc, TrackProperty } from '@/project/types';
 import { formatDistance } from '@/camera/Optics';
 import { createId } from '@/project/defaults';
 
@@ -116,6 +116,7 @@ function liveValues(id: string): Partial<Record<TrackProperty, number[]>> | null
 
 /** Writes keys of several tracks at one frame as one undo step (existing keys keep their interpolation). */
 function writeKeys(id: string, frame: number, values: Partial<Record<TrackProperty, number[]>>, interp: Interpolation) {
+  const meta = focusKeyMeta(id);
   S().mutateScene((sc) => {
     for (const [prop, value] of Object.entries(values) as Array<[TrackProperty, number[]]>) {
       let track = sc.timeline.tracks.find((t) => t.targetId === id && t.property === prop);
@@ -124,13 +125,27 @@ function writeKeys(id: string, frame: number, values: Partial<Record<TrackProper
         sc.timeline.tracks.push(track);
       }
       const k = track.keys.find((x) => x.frame === frame);
-      if (k) k.value = [...value];
-      else {
-        track.keys.push({ frame, value: [...value], interp, ...(interp === 'bezier' ? { ease: [0.42, 0, 0.58, 1] as [number, number, number, number] } : {}) });
+      if (k) {
+        k.value = [...value];
+        if (prop === 'focusDistance') k.focus = { ...(k.focus ?? {}), ...meta };
+      } else {
+        track.keys.push({ frame, value: [...value], interp, ...(interp === 'bezier' ? { ease: [0.42, 0, 0.58, 1] as [number, number, number, number] } : {}), ...(prop === 'focusDistance' ? { focus: { ...meta } } : {}) });
         track.keys.sort((a, b) => a.frame - b.frame);
       }
     }
   });
+}
+
+/**
+ * Focus data of a key written now: the camera's focus mode, and its focus target while autofocus
+ * tracks one (the key then follows that subject at every frame instead of a fixed distance).
+ */
+function focusKeyMeta(id: string): FocusKeyMeta {
+  const o = S().scene().objects[id];
+  if (o?.kind !== 'camera') return {};
+  const f = focusSettings(o.data.focus);
+  const tracking = f.mode !== 'manual' && !!f.targetId && (f.track || f.area === 'object');
+  return { mode: f.mode, targetId: tracking ? f.targetId : null, offsetM: 0 };
 }
 
 /** Add Keyframe: the camera's pose, focus, focal length and aperture at the playhead. Control stays manual. */
@@ -300,23 +315,48 @@ export function focusDistanceTo(targetId: string, frame?: number): number | null
 }
 
 /** Live preview of a focus pull (ends in MF at the end distance). */
-export function previewFocusPull(fromM: number, toM: number, seconds: number, interp: Interpolation) {
+export function previewFocusPull(fromM: number, toM: number, seconds: number, interp: Interpolation, ease?: [number, number, number, number], holdS = 0) {
   const id = controlledCameraId();
   if (!id) return;
-  engine()?.previewFocusPull(id, fromM, toM, seconds, interp);
+  engine()?.previewFocusPull(id, fromM, toM, seconds, interp, ease, holdS);
+}
+
+export interface FocusPullSpec {
+  fromM: number;
+  toM: number;
+  /** pull time, s */
+  seconds: number;
+  interp: Interpolation;
+  /** bezier handles for interp 'bezier' */
+  ease?: [number, number, number, number];
+  /** seconds focus holds on A before the pull starts */
+  holdS?: number;
+  /** focus targets: the keys measure them at every frame (a moving subject stays sharp) */
+  targetA?: string | null;
+  targetB?: string | null;
+  /** front (−) / back (+) focus added to the measured target distance, m */
+  offsetA?: number;
+  offsetB?: number;
 }
 
 /**
- * Records a focus pull: focus keys at the playhead (start) and after `seconds` (end) with the
- * chosen ease; while those keys play, they drive the focus (autofocus steps aside).
+ * Records a focus pull: a key at the playhead (A) and one after hold + pull time (B). With a hold,
+ * B's transition time makes A hold first. Keys with targets measure them at every evaluated frame.
+ * While the keys play (or the playhead is inside them, with focus priority Animated) they drive
+ * the lens; autofocus steps aside and comes back after the last key.
  */
-export function recordFocusPull(fromM: number, toM: number, seconds: number, interp: Interpolation) {
+export function recordFocusPull(spec: FocusPullSpec) {
+  const { fromM, toM, seconds, interp } = spec;
+  const hold = Math.max(0, spec.holdS ?? 0);
   const s = S();
   const id = controlledCameraId();
   if (!id) return;
+  const o = s.scene().objects[id];
+  const mode = o?.kind === 'camera' ? focusSettings(o.data.focus).mode : undefined;
   const tl = s.scene().timeline;
   const start = Math.round(s.playback.frame);
-  const end = Math.min(tl.durationFrames, start + Math.max(1, Math.round(seconds * tl.fps)));
+  const end = Math.min(tl.durationFrames, start + Math.max(1, Math.round((hold + seconds) * tl.fps)));
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
   s.mutateScene((sc) => {
     let track = sc.timeline.tracks.find((t) => t.targetId === id && t.property === 'focusDistance');
     if (!track) {
@@ -324,8 +364,9 @@ export function recordFocusPull(fromM: number, toM: number, seconds: number, int
       sc.timeline.tracks.push(track);
     }
     track.keys = track.keys.filter((k) => k.frame < start || k.frame > end);
-    track.keys.push({ frame: start, value: [Math.round(fromM * 1000) / 1000], interp, ...(interp === 'bezier' ? { ease: [0.42, 0, 0.58, 1] as [number, number, number, number] } : {}) });
-    track.keys.push({ frame: end, value: [Math.round(toM * 1000) / 1000], interp: 'smooth' });
+    const ease = interp === 'bezier' ? spec.ease ?? ([0.42, 0, 0.58, 1] as [number, number, number, number]) : undefined;
+    track.keys.push({ frame: start, value: [r3(fromM)], interp, ...(ease ? { ease: [...ease] as [number, number, number, number] } : {}), focus: { targetId: spec.targetA ?? null, offsetM: r3(spec.offsetA ?? 0), mode } });
+    track.keys.push({ frame: end, value: [r3(toM)], interp: 'smooth', focus: { targetId: spec.targetB ?? null, offsetM: r3(spec.offsetB ?? 0), mode, ...(hold > 0 ? { transitionS: seconds } : {}) } });
     track.keys.sort((a, b) => a.frame - b.frame);
   });
   s.toast(`Focus pull ${formatDistance(fromM)} → ${formatDistance(toM)} keyed at frames ${start}–${end}`, 'success', 2500);

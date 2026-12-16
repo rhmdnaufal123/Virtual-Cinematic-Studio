@@ -134,6 +134,8 @@ export interface FocusUi {
   tracking: boolean;
   /** The tracked target disappeared (focus held). */
   lost: boolean;
+  /** Focus keys drive the lens now (animated focus): the key's target, pulling or holding. */
+  animated?: { target: string | null; transitioning: boolean; fallback: boolean };
 }
 
 export interface Toast {

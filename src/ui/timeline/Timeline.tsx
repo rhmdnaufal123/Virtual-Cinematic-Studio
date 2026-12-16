@@ -9,6 +9,9 @@ import type { Interpolation, Keyframe, Track, TrackProperty } from '@/project/ty
 import { Icon } from '../components/Icon';
 import { IconButton, NumberField, Select, Vec3Field, cx } from '../components/ui';
 import { Menu } from '../components/Menu';
+import { ObjectPicker } from '../components/ObjectPicker';
+import { EaseCurveEditor, FocusTrackCurve } from '../camera/FocusCurveEditor';
+import { FOCUS_MODE_LABELS } from '@/camera/Autofocus';
 
 const PROP_LABEL: Record<TrackProperty, string> = { transform: 'Transform', focalLength: 'Focal length', focusDistance: 'Focus', aperture: 'Aperture', lightOutput: 'Intensity', lightKelvin: 'Kelvin', opacity: 'Opacity', sunTime: 'Time of day', gait: 'Gait (walk)' };
 const CHANNELS: Record<TrackProperty, string[]> = { transform: ['X', 'Y', 'Z', 'Rx', 'Ry', 'Rz', 'Sx', 'Sy', 'Sz'], focalLength: ['mm'], focusDistance: ['m'], aperture: ['T'], lightOutput: ['cd'], lightKelvin: ['K'], opacity: ['α'], sunTime: ['h'], gait: ['m/s', 'm'] };
@@ -638,6 +641,43 @@ function KeyPanel({ selKeys, setSelKeys, compact }: { selKeys: KeyRef[]; setSelK
               </label>
             );
           })}
+      {open && !many && track.property === 'focusDistance' && target?.kind === 'camera' && (
+        <div className="flex w-full flex-wrap items-end gap-x-3 gap-y-1.5" data-testid="focus-key-fields">
+          <label className={field} title="The key focuses on this object, measured at every frame (empty = the fixed distance)">
+            Focus target
+            <ObjectPicker value={key.focus?.targetId ?? null} exclude={target.id} placeholder="Fixed distance" onChange={(v) => editKey(track.id, key.frame, (k) => void (k.focus = { ...(k.focus ?? {}), targetId: v }))} />
+          </label>
+          {key.focus?.targetId && (
+            <label className={field} title="Added to the measured distance: − front focus, + back focus">
+              Offset
+              <NumberField value={key.focus?.offsetM ?? 0} step={0.05} unit="m" onChange={(v) => editKey(track.id, key.frame, (k) => void (k.focus = { ...(k.focus ?? {}), offsetM: v }), `kpo-${track.id}-${key.frame}`)} className="w-20" />
+            </label>
+          )}
+          {track.keys[0] !== key && (
+            <label className={field} title="Seconds the change into this key takes; before that the previous key holds (0 = the whole segment)">
+              Transition
+              <NumberField value={key.focus?.transitionS ?? 0} min={0} step={0.1} unit="s" onChange={(v) => editKey(track.id, key.frame, (k) => void (k.focus = { ...(k.focus ?? {}), transitionS: Math.max(0, v) }), `kpt-${track.id}-${key.frame}`)} className="w-20" />
+            </label>
+          )}
+          {key.focus?.mode && <span className="text-[10px] text-ink-500">keyed in {FOCUS_MODE_LABELS[key.focus.mode]}</span>}
+          {next && (
+            <EaseCurveEditor
+              interp={key.interp}
+              ease={key.ease}
+              testid="key-ease-curve"
+              onChange={(h) =>
+                editKey(track.id, key.frame, (k) => {
+                  k.interp = 'bezier';
+                  k.ease = h;
+                }, `kpe-${track.id}-${key.frame}`)
+              }
+            />
+          )}
+          <div className="min-w-[200px] flex-1">
+            <FocusTrackCurve camId={target.id} />
+          </div>
+        </div>
+      )}
       {open && !many && target?.kind === 'camera' && (
         <span className="text-[10px] text-ink-500" title="ISO, shutter and ND are camera settings, not animation tracks">
           Exposure: not animated (camera settings)

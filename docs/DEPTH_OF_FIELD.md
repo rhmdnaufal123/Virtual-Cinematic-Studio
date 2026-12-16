@@ -71,8 +71,17 @@ field off, Blur amount 0, or a CoC under a quarter pixel at 1080 p.
 ## Temporal stability
 
 DOF runs after the TAA resolve, so blurred pixels never enter the TAA history. The TAA history is
-discarded (`CineView.resetHistory`) on a camera cut, a change of view mode, orthographic mode,
-field of view, canvas size or render scale, and when the camera jumps more than 1.5 m in a frame.
+discarded (`CineView.resetHistory`) on a camera cut, a lens swap, a change of view mode,
+orthographic mode, canvas size or render scale, another scene or location, a field-of-view jump of
+more than 1° in one frame, and when the camera jumps (teleport, reset) more than 1.5 m in a frame.
+Gradual changes — zoom keys, the focus breathing of a pull — reproject like camera motion and keep
+the history. Focus changes alone (pulls, animated focus) never reset it: DOF is not in the history,
+so it cannot leave a ghost of the previous focus. Checked in the browser: a 0.33 m focus change
+during a pull caused 0 resets, a lens swap 1.
+
+DOF quality presets (Graphics → Depth of field, or per camera in the Inspector): Performance,
+Balanced, Cinematic, Ultra — kernel rings and maximum blur radius (`DOF_QUALITY` in
+`src/rendering/CinematicDof.ts`); final renders use at least Cinematic.
 Checked: camera moves with TAA on show no trails; cutting to another camera gives a clean frame.
 
 ## Limits

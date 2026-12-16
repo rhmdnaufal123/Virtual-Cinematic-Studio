@@ -108,19 +108,53 @@ The camera HUD shows the live distance (`⌀ 3.93 m AF`).
 DOF pipeline (aperture, focal length, sensor size / circle of confusion, bokeh quality) uses it
 in the viewport, previews and renders; the DOF readout (near–far) follows it.
 
-**Precedence**: a running focus pull > a keyed focus track during playback / capture > AF >
-the focus track (unless manually held) > the stored distance. AF never writes the stored MF
-distance; switching AF → MF keeps the distance the lens is at.
+**Precedence**: a running focus-pull preview > the focus keys (per the *Priority* setting below,
+inside the keyed range) > AF > the stored distance. A held manual focus edit at the playhead wins
+over the keys until it is keyed or the playhead moves. AF never writes the stored MF distance;
+switching AF → MF keeps the distance the lens is at.
 
 **Touch focus**: tap the frame in camera view. With AF on, the focus point moves there (AF-C also
 tracks the object tapped). In MF a tap is a one-shot "push AF": the lens pulls to what is under
 the finger and stays manual.
 
+### Animated focus (focus keys)
+
+The camera's *Focus* track (`focusDistance`) is evaluated by `src/camera/FocusAnimation.ts`:
+
+* **Target keys**: a key can focus on an object instead of a fixed distance. Its distance is
+  measured at every evaluated frame, from the camera head to the target's focus point where both
+  are at that frame (camera and target animation included), plus the key's **offset** (− front
+  focus, + back focus). The stored number is used only if the target is gone or behind the camera
+  (the HUD then says *target missing*).
+* **Curves**: Linear, Ease In, Ease Out, Ease In Out, Smooth (through the neighbouring keys, no
+  overshoot) and Bezier (handles editable in the key panel and the Focus Pull editor). Step holds.
+* **Focus-ring space**: distances blend in dioptres (1/m), so a linear 1 m → 20 m pull changes the
+  blur evenly instead of spending most of the move on the far half.
+* **Transition time** per key: the previous key holds until that many seconds before this key,
+  then the change takes exactly that long.
+* **Playhead only**: nothing is carried between frames, so play, pause, resume, scrubbing in any
+  order and frame-by-frame renders give the same focus at the same frame.
+* **Priority** (Focus Pull editor): *Animated* (default) — the keys drive the lens inside the keyed
+  range, playing or paused, in any control mode; *Autofocus* — AF drives while the camera is in
+  an AF mode (keys only in MF); *Manual while paused* — the lens as set by hand while paused, the
+  keys while playing or rendering.
+* **Outside the keyed range** an AF camera returns to autofocus (its previous mode), starting
+  from the last keyed distance; an MF camera holds the nearest key like other animated values.
+* Each key records the focus mode it was set in (shown in the key panel). *Add Key* links the
+  focus key to the AF target while AF tracks one.
+* The HUD shows `ANIM HOLD` / `ANIM PULLING`, the distance and the key's target; the Camera
+  Controls bar shows *Focus keys* / *Focus pull (keys)*.
+
+Key panel (timeline → select a Focus key): focus target, offset, transition, the ease curve with
+draggable Bezier handles, and the camera's animated focus curve over the keyed range (sampled
+with the same evaluator; tap / drag on it scrubs).
+
 ### Focus pull
 
-Inspector → Camera → *Focus & autofocus* → *Focus pull*: start and end focus distances (typed,
-or filled from *Target A* / *Target B*: the focal-plane distance to that object at the start /
-end frame, animation included), duration and focus ease. *Preview pull* runs it live (ending in
-MF at the end distance); *Record to timeline* writes focus-distance keys at the playhead and at
-the end, with the chosen ease on the first key, so it plays and renders from the timeline over
-autofocus.
+Inspector → Camera → *Focus & autofocus* → *Focus pull*: **A** and **B** are a target (with an
+offset) or a typed distance (A defaults to where the lens is now), then **hold** (seconds on A
+before the pull), **duration**, **focus ease** and the ease curve (drag the handles for Bezier).
+*Preview pull* runs the lens move live (ending in MF at the end distance; the preview uses the
+targets' distances at the start and end frame). *Record to timeline* writes a key at the playhead
+and one after hold + duration (with the duration as its transition time); target keys keep
+following their subjects when played. The animated focus curve appears below once keys exist.

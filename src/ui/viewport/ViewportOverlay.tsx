@@ -65,7 +65,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const camId = playbackCam ?? scene.activeCameraId;
   const camObj = camId ? scene.objects[camId] : null;
   const cam = camObj?.kind === 'camera' ? camObj : null;
-  const liveFocus = useEditor((s) => (cam && s.focusUi?.cameraId === cam.id && s.focusUi.mode !== 'manual' ? s.focusUi.distance : null));
+  const liveFocus = useEditor((s) => (cam && s.focusUi?.cameraId === cam.id && (s.focusUi.mode !== 'manual' || s.focusUi.animated) ? s.focusUi.distance : null));
   const g = camMode && gate ? gate : null;
   const roll = cam?.transform.rotation[2] ?? 0;
 
@@ -250,7 +250,21 @@ const FOCUS_COLORS: Record<string, string> = { idle: 'rgba(255,255,255,0.55)', s
  */
 function FocusIndicator({ gate, cameraId }: { gate: GateRect; cameraId: string }) {
   const ui = useEditor((s) => s.focusUi);
-  if (!ui || ui.cameraId !== cameraId || ui.mode === 'manual') return null;
+  if (!ui || ui.cameraId !== cameraId) return null;
+  if (ui.animated) {
+    // focus keys drive the lens: no AF area (autofocus is not measuring), the keyed state instead
+    const an = ui.animated;
+    return (
+      <div className="absolute" style={{ left: `calc(${gate.x * 100}% + 8px)`, top: `calc(${(gate.y + gate.h) * 100}% - 64px)` }}>
+        <span className="rounded bg-black/55 px-1.5 py-0.5 font-mono text-[11px] text-sky-300" data-testid="focus-hud" data-animated="true">
+          ANIM {an.transitioning ? 'PULLING' : 'HOLD'} · {formatDistance(ui.distance)}
+          {an.target ? ` · ${an.target}` : ''}
+          {an.fallback ? ' · target missing (stored distance)' : ''}
+        </span>
+      </div>
+    );
+  }
+  if (ui.mode === 'manual') return null;
   const state = ui.lost ? 'failed' : ui.state;
   const c = FOCUS_COLORS[state] ?? FOCUS_COLORS.idle;
   const X = (gx: number) => ((gx + 1) / 2) * 1000;

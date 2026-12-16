@@ -9,6 +9,7 @@
 | `tests/assets.test.ts` | OBJ / MTL parsing and triangulation; binary and ASCII STL with Z-up → Y-up; PLY mesh parsing and Gaussian-splat detection; GLB build → parse round trip; glTF packing with external buffers and missing-file reporting; invalid GLB rejection; `.cube` LUT parsing, trilinear sampling, the 256×16 strip layout and invalid-LUT errors. |
 | `tests/templates.test.ts` | All 11 project templates reference existing environments, cameras, lenses, fixtures, props and characters; lighting templates reference existing fixtures. |
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
+| `tests/focus-animation.test.ts` | Animated focus evaluator: near ↔ far pulls in every curve hit the keys exactly and never hunt back; dioptre blending; step; target keys measured at the evaluated frame with a moving camera and a walking subject (offset included); pull from one moving subject to another; missing target → stored distance; transition time (hold, then exactly that long); uneven key spacing; play / pause-resume / shuffled scrubbing give identical values; keyed range; curve sampling; focus source priority (Animated / AF / Manual, AF returns after the range, held edits). |
 | `tests/camera-control.test.ts` | Autofocus sample patterns, subject choice (objects before the set; nearest / centre / target), focal-plane distance; the focus servo: MF never moves, AF-S locks and holds until re-triggered, AF-C follows a moving subject, AF waits for the hold time, lost subject → failed after the hold, lock and min / max clamps, diopter transitions without overshoot; Ease In / Out / In Out / Step key interpolation; rig-aware *Reset Camera Position* (tripod legs stay, slider carriage centred, free supports within their height range). |
 
 `npm run build` runs `tsc -b` (strict TypeScript over `src` and `tests`) before the Vite build.
@@ -57,6 +58,14 @@ Done with Playwright during development; screenshots were inspected, not only sa
   token rejected with a message, connect, *Import* downloads and places the model with licence and
   author, connection survives reload, disconnect clears it. Search filters against the live API.
 * GI WGSL validated with the browser's WebGPU shader compiler.
+* Animated focus (Interview template, 23 checks): a pull recorded Interviewer → Interviewee
+  (hold 1 s, 1.5 s ease-in-out) with the Interviewee walking 2 m away; at frames 0 / 12 / 24 / 36 /
+  48 / 60 the lens matched the evaluator (distances measured at that frame) to < 1 cm, HUD showed
+  ANIM HOLD / ANIM PULLING; after the last key AF-C took over again; re-scrubbing in another order
+  and pausing playback gave the same values; with the camera dollying by keys the lens still
+  matched; priority AF handed the range to autofocus; TAA history kept during a focus-only change
+  (0 resets) and reset on a lens swap (1); Focus Pull editor, ease curve and animated focus curve
+  shown in the Inspector, dragging an ease handle switched to Bezier; no page errors.
 
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple

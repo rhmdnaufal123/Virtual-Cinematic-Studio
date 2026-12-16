@@ -32,6 +32,8 @@ import { INTERPOLATION_LABELS } from '@/animation/Interpolation';
 import { getLens } from '@/camera/LensDatabase';
 import { formatDistance } from '@/camera/Optics';
 import { RIG_LABELS } from '@/camera/CameraRig';
+import { FOCUS_PRIORITY_LABELS, type FocusKeyPriority } from '@/camera/FocusAnimation';
+import { EaseCurveEditor, FocusTrackCurve } from './FocusCurveEditor';
 import type { FocusSettings, Interpolation, ObjectOfKind } from '@/project/types';
 import { Icon } from '../components/Icon';
 import { Button, NumberField, Select, Slider, Toggle, cx } from '../components/ui';
@@ -201,7 +203,8 @@ export function CameraControlsBar({ layout, floating = false }: { layout: 'deskt
         <div className="ml-auto flex shrink-0 items-center gap-1 pl-2 text-[10px]" data-testid="cc-status">
           {cam && <StatusChip tone={mode === 'manual' ? 'ok' : mode === 'preview' ? 'info' : 'accent'}>{phone ? MODE_LABEL[mode].split(' ')[0] : MODE_LABEL[mode]}</StatusChip>}
           {playing && <StatusChip tone="info">Playing</StatusChip>}
-          {afOn && afState && <StatusChip tone={afState.state === 'locked' ? 'ok' : afState.state === 'failed' ? 'bad' : afState.state === 'focusing' ? 'accent' : 'muted'}>{afState.lost ? 'Target lost' : afState.locked ? 'Focus locked' : afState.state === 'searching' ? 'Searching' : afState.state === 'focusing' ? 'Focusing' : afState.state === 'failed' ? 'No focus' : 'In focus'}</StatusChip>}
+          {afState?.animated && <StatusChip tone="accent">{afState.animated.transitioning ? 'Focus pull (keys)' : 'Focus keys'}</StatusChip>}
+          {afOn && afState && !afState.animated && <StatusChip tone={afState.state === 'locked' ? 'ok' : afState.state === 'failed' ? 'bad' : afState.state === 'focusing' ? 'accent' : 'muted'}>{afState.lost ? 'Target lost' : afState.locked ? 'Focus locked' : afState.state === 'searching' ? 'Searching' : afState.state === 'focusing' ? 'Focusing' : afState.state === 'failed' ? 'No focus' : 'In focus'}</StatusChip>}
           {isUnkeyed && (
             <button type="button" className="chip rounded border border-amber-400/50 px-1.5 py-0.5 text-amber-300 hover:bg-amber-400/10" title={onKey ? 'Changes not in the key — click to Update Keyframe' : 'Changes not keyed — Add Keyframe to keep them in the animation'} onClick={onKey ? updateCameraKeyframe : addCameraKeyframe} data-testid="cc-unkeyed">
               Unkeyed
@@ -478,56 +481,120 @@ export function FocusPanel({ cam }: { cam: ObjectOfKind<'camera'> }) {
   );
 }
 
-/** Focus Pull: from target / distance A to B over a duration, previewed live or keyed on the timeline. */
+/**
+ * Focus Pull editor: from A (a target or a distance) to B over a duration, after an optional hold,
+ * with an ease curve (Bezier handles editable). Target keys are measured at every frame, so a pull
+ * lands on a subject that moves. Preview plays the lens move live; Record writes the keys.
+ */
 export function FocusPullPanel({ camId }: { camId: string }) {
   const [a, setA] = useState<string | null>(null);
   const [b, setB] = useState<string | null>(null);
   const [startM, setStartM] = useState<number | null>(null);
   const [endM, setEndM] = useState<number | null>(null);
+  const [offA, setOffA] = useState(0);
+  const [offB, setOffB] = useState(0);
   const [seconds, setSeconds] = useState(2);
+  const [hold, setHold] = useState(0);
   const [ease, setEase] = useState<Interpolation>('ease-in-out');
-  const fps = useScene().timeline.fps;
+  const [handles, setHandles] = useState<[number, number, number, number]>([0.42, 0, 0.58, 1]);
+  const tl = useScene().timeline;
+  const fps = tl.fps;
   const frame = useEditor((s) => Math.round(s.playback.frame));
-  const endFrame = frame + Math.round(seconds * fps);
-  const start = startM ?? (a ? focusDistanceTo(a, frame) : null);
-  const end = endM ?? (b ? focusDistanceTo(b, endFrame) : null);
+  const priority = useEditor((s) => {
+    const o = s.scene().objects[camId];
+    return o?.kind === 'camera' ? focusSettings(o.data.focus).keyPriority ?? 'animated' : 'animated';
+  });
+  const endFrame = frame + Math.round((hold + seconds) * fps);
+  const measuredA = a ? focusDistanceTo(a, frame) : null;
+  const measuredB = b ? focusDistanceTo(b, endFrame) : null;
+  const start = a ? (measuredA !== null ? measuredA + offA : null) : startM ?? engine()?.liveFocusDistance(camId) ?? null;
+  const end = b ? (measuredB !== null ? measuredB + offB : null) : endM;
   const ok = start !== null && end !== null && start > 0 && end > 0;
+  const hasKeys = tl.tracks.some((t) => t.targetId === camId && t.property === 'focusDistance' && t.keys.length);
+  const row = 'grid grid-cols-[84px_1fr] items-center gap-2';
   return (
     <div className="space-y-1.5" data-testid="focus-pull">
       <div className="font-semibold">Focus pull</div>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
+      <label className={row}>
         <span className="text-ink-300">Target A</span>
-        <ObjectPicker value={a} exclude={camId} placeholder="Choose…" onChange={(v) => (setA(v), setStartM(null))} />
+        <ObjectPicker value={a} exclude={camId} placeholder="None (distance)" onChange={(v) => (setA(v), setStartM(null))} />
       </label>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
-        <span className="text-ink-300">Start focus</span>
-        <NumberField value={start !== null ? Math.round(start * 100) / 100 : 0} min={0.05} step={0.05} unit="m" onChange={(v) => setStartM(Math.max(0.05, v))} />
-      </label>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
+      {a ? (
+        <label className={row} title="Added to the measured distance: − front focus, + back focus">
+          <span className="text-ink-300">Offset A</span>
+          <NumberField value={offA} step={0.05} unit="m" onChange={setOffA} />
+        </label>
+      ) : (
+        <label className={row}>
+          <span className="text-ink-300">Start focus</span>
+          <NumberField value={start !== null ? Math.round(start * 100) / 100 : 0} min={0.05} step={0.05} unit="m" onChange={(v) => setStartM(Math.max(0.05, v))} />
+        </label>
+      )}
+      <label className={row}>
         <span className="text-ink-300">Target B</span>
-        <ObjectPicker value={b} exclude={camId} placeholder="Choose…" onChange={(v) => (setB(v), setEndM(null))} />
+        <ObjectPicker value={b} exclude={camId} placeholder="None (distance)" onChange={(v) => (setB(v), setEndM(null))} />
       </label>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
-        <span className="text-ink-300">End focus</span>
-        <NumberField value={end !== null ? Math.round(end * 100) / 100 : 0} min={0.05} step={0.05} unit="m" onChange={(v) => setEndM(Math.max(0.05, v))} />
+      {b ? (
+        <label className={row} title="Added to the measured distance: − front focus, + back focus">
+          <span className="text-ink-300">Offset B</span>
+          <NumberField value={offB} step={0.05} unit="m" onChange={setOffB} />
+        </label>
+      ) : (
+        <label className={row}>
+          <span className="text-ink-300">End focus</span>
+          <NumberField value={end !== null ? Math.round(end * 100) / 100 : 0} min={0.05} step={0.05} unit="m" onChange={(v) => setEndM(Math.max(0.05, v))} />
+        </label>
+      )}
+      <label className={row} title="Focus stays on A this long before the pull starts">
+        <span className="text-ink-300">Hold</span>
+        <NumberField value={hold} min={0} step={0.25} unit="s" onChange={(v) => setHold(Math.max(0, v))} />
       </label>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
+      <label className={row}>
         <span className="text-ink-300">Duration</span>
         <NumberField value={seconds} min={0.1} step={0.25} unit="s" onChange={(v) => setSeconds(Math.max(0.1, v))} />
       </label>
-      <label className="grid grid-cols-[96px_1fr] items-center gap-2">
+      <label className={row}>
         <span className="text-ink-300">Focus ease</span>
-        <Select value={ease} onChange={(v) => setEase(v as Interpolation)} options={INTERPS.filter((i) => i !== 'step' && i !== 'smooth').map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
+        <Select value={ease} onChange={(v) => setEase(v as Interpolation)} options={INTERPS.filter((i) => i !== 'step').map((i) => ({ value: i, label: INTERPOLATION_LABELS[i] }))} />
       </label>
-      <div className="flex gap-1">
-        <Button size="sm" disabled={!ok} onClick={() => ok && previewFocusPull(start!, end!, seconds, ease)} title="Play the pull live (ends in manual focus at the end distance)">
+      <div className="flex items-start gap-2">
+        <EaseCurveEditor interp={ease} ease={handles} onChange={(h) => (setHandles(h), setEase('bezier'))} testid="pull-ease-curve" />
+        <div className="text-[10px] leading-4 text-ink-400">
+          {ok ? (
+            <>
+              {formatDistance(start!)} → {formatDistance(end!)}
+              <br />
+              frames {frame}
+              {hold > 0 ? `, hold to ${frame + Math.round(hold * fps)}` : ''} → {endFrame}
+            </>
+          ) : (
+            'Choose A and B'
+          )}
+          <br />
+          Drag the orange handles for a custom (Bezier) curve.
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" disabled={!ok} onClick={() => ok && previewFocusPull(start!, end!, seconds, ease, ease === 'bezier' ? handles : undefined, hold)} title="Play the lens move live (ends in manual focus at the end distance)" data-testid="pull-preview">
           Preview pull
         </Button>
-        <Button size="sm" variant="primary" disabled={!ok} onClick={() => ok && recordFocusPull(start!, end!, seconds, ease)} title={`Key focus at frames ${frame} and ${endFrame}`}>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!ok}
+          onClick={() => ok && recordFocusPull({ fromM: start!, toM: end!, seconds, interp: ease, ease: ease === 'bezier' ? handles : undefined, holdS: hold, targetA: a, targetB: b, offsetA: offA, offsetB: offB })}
+          title={`Key focus at frames ${frame} and ${endFrame}`}
+          data-testid="pull-record"
+        >
           <Icon name="key" size={12} /> Record to timeline
         </Button>
       </div>
-      <p className="text-[10px] leading-4 text-ink-400">Distances come from the camera and the targets at the start and end frames (their animation included). Recorded pulls play back over autofocus.</p>
+      <label className={row} title="Which focus source wins inside the keyed range">
+        <span className="text-ink-300">Priority</span>
+        <Select value={priority} onChange={(v) => patchFocus(camId, { keyPriority: v as FocusKeyPriority })} options={(Object.keys(FOCUS_PRIORITY_LABELS) as FocusKeyPriority[]).map((k) => ({ value: k, label: FOCUS_PRIORITY_LABELS[k] }))} />
+      </label>
+      {hasKeys && <FocusTrackCurve camId={camId} />}
+      <p className="text-[10px] leading-4 text-ink-400">Target keys follow their subject at every frame (camera and target animation included). Focus blends in focus-ring space (1/distance). After the last key an autofocus camera returns to AF.</p>
     </div>
   );
 }

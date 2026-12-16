@@ -50,6 +50,7 @@ import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
 import { engineExposure, fromEngineIntensity, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
 import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
 import { cameraAtFrame, easeFor, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
+import { evaluateFocusTrack, focusSource, type FocusEval } from '@/camera/FocusAnimation';
 import { chooseSubject, focalPlaneDistance, focusSettings, FocusServo, samplePattern, type FocusSample } from '@/camera/Autofocus';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
@@ -324,11 +325,15 @@ export class Engine {
   private focusUiAt = 0;
   private focusUiKey = '';
   /** Live focus pull preview. */
-  private pullAnim: { id: string; from: number; to: number; dur: number; interp: Interpolation; t: number } | null = null;
+  private pullAnim: { id: string; from: number; to: number; dur: number; interp: Interpolation; t: number; ease?: [number, number, number, number] } | null = null;
+  /** Frame the timeline was last evaluated at, and the animated focus per camera for it. */
+  private evalFrame = 0;
+  private focusEvalCache = new Map<string, { ev: FocusEval | null; src: 'keys' | 'af' | 'lens' }>();
   private statsTimer = 0;
   private lastGate = '';
   /** Shot identity for TAA history resets: camera, view mode, FOV and render size. */
   private historyKey = '';
+  private historyFov = 0;
   private historyPos = new Vec3();
   /** Gate of the active camera inside the canvas (fractions), for touch focus. */
   private gateRect: GateRect | null = null;
@@ -1197,7 +1202,7 @@ export class Engine {
     };
     const fl = pick('focalLength');
     const ap = pick('aperture');
-    const fd = this.liveFocus(s, v) ?? pick('focusDistance');
+    const fd = this.liveFocus(s, v) ?? undefined;
     if (fl === undefined && fd === undefined && ap === undefined) return d;
     return { ...d, settings: { ...d.settings, focalLengthMm: fl ?? d.settings.focalLengthMm, focusDistanceM: fd ?? d.settings.focusDistanceM, aperture: ap ?? d.settings.aperture } };
   }
@@ -1290,6 +1295,8 @@ export class Engine {
 
     // timeline evaluation → transient overrides on views
     this.overrides = evaluateTimeline(tl, frame);
+    this.evalFrame = frame;
+    this.focusEvalCache.clear();
     this.animApplied.clear();
     this.sunTimeOverride = null;
     for (const [id, props] of this.overrides) {
@@ -1623,14 +1630,19 @@ export class Engine {
     cam.nearClip = this.nav.ortho ? -500 : 0.05;
     this.grid.enabled = s.overlays.grid && !camMode && !this.capturingHideHelpers;
     this.gateRect = gate;
-    // temporal AA history belongs to one shot: discard it on a cut, a jump of the camera or the FOV,
-    // or a new render size (focus changes need nothing: DOF is applied after the TAA resolve)
+    // temporal AA history belongs to one shot: discard it on a cut, a lens swap, a jump of the
+    // camera (teleport, reset) or the FOV, a new render size, another scene or location. Focus
+    // changes (pulls, animated focus) need nothing: DOF runs after the TAA resolve, so it never
+    // enters the history and cannot leave a ghost of the previous focus.
     {
-      const fovKey = Math.round(cam.fov * 4);
-      const hk = `${camMode ? (activeCam?.obj.id ?? 'none') : 'editor'}|${this.nav.ortho ? 'o' : 'p'}|${fovKey}|${this.app.graphicsDevice.width}x${this.app.graphicsDevice.height}|${q.renderScale}`;
+      // a FOV jump (cut to another focal length) resets; gradual changes (zoom keys, the focus
+      // breathing of a pull) reproject like camera motion and keep the history
+      const fovJump = Math.abs(cam.fov - this.historyFov) > 1;
+      this.historyFov = cam.fov;
+      const hk = `${camMode ? (activeCam?.obj.id ?? 'none') : 'editor'}|${camMode ? (camData?.lensId ?? '') : ''}|${this.nav.ortho ? 'o' : 'p'}|${this.app.graphicsDevice.width}x${this.app.graphicsDevice.height}|${q.renderScale}|${scene.id}|${scene.environment.presetId}`;
       const pos = ve.getPosition();
       const jumped = this.historyPos.distance(pos) > 1.5;
-      if (hk !== this.historyKey || jumped) {
+      if (hk !== this.historyKey || jumped || fovJump) {
         if (this.historyKey) this.view.resetHistory();
         this.historyKey = hk;
       }
@@ -3006,15 +3018,68 @@ export class Engine {
     const id = v.obj.id;
     if (this.pullAnim?.id === id) {
       const p = this.pullAnim;
-      const u = p.dur > 0 ? Math.min(1, p.t / p.dur) : 1;
-      const e = easeFor(p.interp, u) ?? u * u * (3 - 2 * u);
-      return p.from + (p.to - p.from) * e;
+      // t < 0 = the hold before the pull; blended in dioptres like animated focus keys
+      const u = p.dur > 0 ? Math.min(1, Math.max(0, p.t) / p.dur) : 1;
+      const e = easeFor(p.interp, u, p.ease) ?? u * u * (3 - 2 * u);
+      const D = 1 / p.from + (1 / p.to - 1 / p.from) * e;
+      return 1 / Math.max(1e-5, D);
     }
-    // keyed focus plays back as keyed
-    if ((s.playback.playing || this.capturing) && this.overrides.get(id)?.has('focusDistance')) return null;
-    const f = focusSettings(v.data.focus);
-    if (f.mode === 'manual') return null;
+    const k = this.keyedFocus(s, v);
+    if (k.src === 'keys') return k.ev!.distance;
+    if (k.src === 'lens') return null;
     return this.focusServos.get(id)?.distance ?? null;
+  }
+
+  /**
+   * Animated focus of a camera at the evaluated frame (see camera/FocusAnimation) and which source
+   * sets the lens: the keys, the live autofocus or the hand-set distance (focus priority setting,
+   * held manual edits, Manual control mode). Target keys are measured from where the camera head
+   * and the target are this frame. Cached until the timeline is evaluated again.
+   */
+  private keyedFocus(s: EditorState, v: CameraView): { ev: FocusEval | null; src: 'keys' | 'af' | 'lens' } {
+    const id = v.obj.id;
+    const hit = this.focusEvalCache.get(id);
+    if (hit) return hit;
+    const f = focusSettings(v.data.focus);
+    const own = f.mode === 'manual' ? 'lens' : 'af';
+    const track = s.scene().timeline.tracks.find((t) => t.targetId === id && t.property === 'focusDistance' && !t.muted && t.keys.length);
+    let out: { ev: FocusEval | null; src: 'keys' | 'af' | 'lens' } = { ev: null, src: own };
+    if (track) {
+      const head = v.head;
+      const ev = evaluateFocusTrack(track, this.evalFrame, {
+        fps: s.scene().timeline.fps,
+        measure: (tid) => {
+          const tv = this.views.get(tid);
+          if (!tv || !tv.root.enabled || tid === id) return null;
+          const c = head.getPosition();
+          const fwd = head.forward;
+          const p = tv.focusPoint();
+          const d = focalPlaneDistance([c.x, c.y, c.z], [fwd.x, fwd.y, fwd.z], [p.x, p.y, p.z]);
+          return d > 0.05 ? d : null;
+        }
+      });
+      if (ev) {
+        // Animated priority: the keys win over the camera control mode too (Manual control moves
+        // the camera by hand; focus keys still pull, measured from where it is); a held manual
+        // focus edit at this playhead still wins until it is keyed or the playhead moves
+        const pr = f.keyPriority ?? 'animated';
+        const playing = s.playback.playing || this.capturing;
+        const blocked = (!playing && !!this.held.get(id)?.has('focusDistance')) || (pr !== 'animated' && this.overrideBlocked(s, id, 'focusDistance'));
+        const src = focusSource({ priority: pr, cameraMode: f.mode, playing, inRange: ev.inRange, blocked });
+        out = { ev, src };
+      }
+    }
+    this.focusEvalCache.set(id, out);
+    return out;
+  }
+
+  /** Animated-focus state of a camera for the UI (null without focus keys). */
+  focusAnimState(id: string): { distance: number; source: 'keys' | 'af' | 'lens'; inRange: boolean; transitioning: boolean; targetId: string | null; fallback: boolean } | null {
+    const v = this.views.get(id);
+    if (!(v instanceof CameraView)) return null;
+    const k = this.keyedFocus(useEditor.getState(), v);
+    if (!k.ev) return null;
+    return { distance: k.ev.distance, source: k.src, inRange: k.ev.inRange, transitioning: k.ev.transitioning, targetId: k.ev.targetId, fallback: k.ev.fallback };
   }
 
   private focusModes = new Map<string, FocusSettings['mode']>();
@@ -3047,10 +3112,8 @@ export class Engine {
       return;
     }
     let servo = this.focusServos.get(id);
-    const base = () => {
-      const tr = this.overrides.get(id)?.get('focusDistance')?.[0];
-      return tr !== undefined && !this.overrideBlocked(s, id, 'focusDistance') ? tr : d.settings.focusDistanceM;
-    };
+    const keyed = this.keyedFocus(s, cv);
+    const base = () => (keyed.ev && keyed.src !== 'af' ? keyed.ev.distance : d.settings.focusDistanceM);
     if (!servo) {
       servo = new FocusServo(base());
       this.focusServos.set(id, servo);
@@ -3061,8 +3124,10 @@ export class Engine {
       servo.trigger();
       this.afTimer = 0;
     }
-    if ((s.playback.playing || this.capturing) && this.overrides.get(id)?.has('focusDistance')) {
-      servo.snap(this.overrides.get(id)!.get('focusDistance')![0]);
+    if (keyed.src === 'keys') {
+      // the keys drive the lens: the servo follows them, so autofocus resumes from the keyed
+      // distance when the keyed range ends (the camera's own mode comes back)
+      servo.snap(keyed.ev!.distance);
       this.publishFocus(this.focusUiFor(cv, f, 'idle', servo.distance));
       return;
     }
@@ -3195,13 +3260,19 @@ export class Engine {
       subject: subj ? useEditor.getState().scene().objects[subj]?.name ?? null : null,
       locked: auto && (f.locked || (f.mode === 'af-s' && state === 'locked')),
       tracking,
-      lost: auto && m.lost
+      lost: auto && m.lost,
+      ...(() => {
+        const k = this.keyedFocus(useEditor.getState(), cv);
+        if (k.src !== 'keys' || !k.ev) return {};
+        const t = k.ev.targetId ? useEditor.getState().scene().objects[k.ev.targetId]?.name ?? null : null;
+        return { animated: { target: t, transitioning: k.ev.transitioning, fallback: k.ev.fallback } };
+      })()
     };
   }
 
   private publishFocus(ui: FocusUi | null) {
     const now = performance.now();
-    const key = ui ? `${ui.cameraId}|${ui.mode}|${ui.state}|${ui.locked}|${ui.tracking}|${ui.lost}|${ui.subject}|${JSON.stringify(ui.area)}` : 'none';
+    const key = ui ? `${ui.cameraId}|${ui.mode}|${ui.state}|${ui.locked}|${ui.tracking}|${ui.lost}|${ui.subject}|${JSON.stringify(ui.area)}|${JSON.stringify(ui.animated ?? null)}` : 'none';
     if (key === this.focusUiKey && now - this.focusUiAt < 120) return;
     if (key === this.focusUiKey && ui && Math.abs(ui.distance - (useEditor.getState().focusUi?.distance ?? 0)) < 0.005 && (ui.marker?.join() ?? '') === (useEditor.getState().focusUi?.marker?.map((x) => x).join() ?? '')) return;
     this.focusUiKey = key;
@@ -3275,8 +3346,8 @@ export class Engine {
   }
 
   /** Live focus pull on the active camera (preview), ending in MF at `to`. */
-  previewFocusPull(id: string, from: number, to: number, seconds: number, interp: Interpolation) {
-    this.pullAnim = { id, from, to, dur: Math.max(0.05, seconds), interp, t: 0 };
+  previewFocusPull(id: string, from: number, to: number, seconds: number, interp: Interpolation, ease?: [number, number, number, number], holdS = 0) {
+    this.pullAnim = { id, from, to, dur: Math.max(0.05, seconds), interp, t: -Math.max(0, holdS), ease };
   }
 
   /**
