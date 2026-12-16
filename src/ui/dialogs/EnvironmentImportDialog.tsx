@@ -4,7 +4,8 @@ import { engine } from '@/app/engineRef';
 import { Storage } from '@/project/Storage';
 import { parseGlb } from '@/assets/GlbWriter';
 import { ENV_PRESETS, analyseEnvironment, partsForPreset, type EnvAnalysis, type EnvPreset, type PartRole } from '@/assets/EnvironmentAnalysis';
-import { buildEnvironmentObjects, defaultSetup, type EnvSetup } from '@/assets/EnvironmentImport';
+import { buildEnvironmentObjects, defaultSetup, environmentBakedReport, type EnvSetup } from '@/assets/EnvironmentImport';
+import { BAKED_CLASS_LABELS, RELIGHT_MODE_LABELS, type BakedClass, type BakedReport, type RelightMode } from '@/lighting/EnvironmentRelight';
 import { reduceGlbTextures } from '@/assets/GlbOptimizer';
 import { formatBytes } from '@/assets/SketchfabCatalog';
 import { deviceClass } from '@/engine/Engine';
@@ -31,6 +32,7 @@ export function EnvironmentImportDialog() {
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [a, setA] = useState<EnvAnalysis | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [baked, setBaked] = useState<BakedReport | null>(null);
   const [setup, setSetup] = useState<EnvSetup | null>(null);
   const [texCap, setTexCap] = useState(suggestedTextureCap());
   const [busy, setBusy] = useState<string | null>(null);
@@ -46,10 +48,12 @@ export function EnvironmentImportDialog() {
         const blob = await Storage.getBlob(req.assetId);
         if (!blob) throw new Error('The asset file is not stored on this device.');
         const b = new Uint8Array(await blob.arrayBuffer());
-        const an = analyseEnvironment(parseGlb(b).json as never);
+        const json = parseGlb(b).json;
+        const an = analyseEnvironment(json as never);
         if (!live) return;
         setBytes(b);
         setA(an);
+        setBaked(environmentBakedReport(json, an));
         setSetup(defaultSetup(an, an.parts.length > 1 ? 'full' : 'static'));
       } catch (e) {
         if (live) setErr(`Can't read this model as an environment: ${(e as Error).message}`);
@@ -80,7 +84,7 @@ export function EnvironmentImportDialog() {
         }
       }
       setBusy('Adding parts…');
-      const objs = buildEnvironmentObjects(meta, a, setup, [0, 0, 0]);
+      const objs = buildEnvironmentObjects(meta, a, setup, [0, 0, 0], baked ?? undefined);
       const s = useEditor.getState();
       s.addObjects(objs);
       s.select([objs[0].id]);
@@ -161,6 +165,7 @@ export function EnvironmentImportDialog() {
               </span>
               <Select value={String(texCap)} onChange={(v) => setTexCap(Number(v))} options={[{ value: '0', label: 'Keep original' }, { value: '4096', label: '≤ 4096 px' }, { value: '2048', label: '≤ 2048 px' }, { value: '1024', label: '≤ 1024 px' }, { value: '512', label: '≤ 512 px' }]} />
             </div>
+            <BakedLightingChoice report={baked} mode={setup.lighting} onChange={(lighting) => set({ lighting })} />
             <div className="grid gap-1 sm:grid-cols-2">
               <Toggle label="Set ground level (floor at 0 m)" checked={setup.groundLevel} onChange={(v) => set({ groundLevel: v })} />
               <Toggle label="Centre at the scene origin" checked={setup.center} onChange={(v) => set({ center: v })} />
@@ -175,5 +180,43 @@ export function EnvironmentImportDialog() {
         )}
       </div>
     </Modal>
+  );
+}
+
+const MODE_HELP: Record<RelightMode, string> = {
+  scene: "Lit by this scene's sun, sky, GI and lights; baked light is switched off (textures kept), the file's own lights off. Characters and props cast shadows on it.",
+  preserve: 'The look as authored: baked light kept, the scene does not light it again (no double light or shadows). The file’s own lights stay on.',
+  hybrid: 'Baked light at a chosen strength plus scene lighting for the rest (adjust in the Inspector → Relighting).'
+};
+
+/** Detected baked lighting and the relighting mode (import dialog). */
+export function BakedLightingChoice({ report, mode, onChange }: { report: BakedReport | null; mode: RelightMode; onChange: (m: RelightMode) => void }) {
+  return (
+    <div className="space-y-1" data-testid="env-lighting-choice">
+      <div className="text-ink-300">Lighting</div>
+      {report && (
+        <div className={cx('rounded p-1.5 text-[11px]', report.verdict === 'baked' ? 'bg-amber-500/10 text-amber-200' : 'bg-ink-900 text-ink-300')} data-testid="env-baked-report" data-verdict={report.verdict}>
+          {report.verdict === 'baked' ? 'Baked lighting detected.' : report.verdict === 'possible' ? 'Possible baked lighting.' : 'No baked lighting found — standard PBR materials.'}
+          <div className="mt-0.5 flex flex-wrap gap-1">
+            {(Object.keys(report.counts) as BakedClass[])
+              .filter((c) => report.counts[c] && c !== 'lit')
+              .map((c) => (
+                <span key={c} className="rounded bg-ink-800 px-1.5 py-0.5 text-ink-200">
+                  {BAKED_CLASS_LABELS[c]} {report.counts[c]}
+                </span>
+              ))}
+            {report.punctualLights > 0 && <span className="rounded bg-ink-800 px-1.5 py-0.5 text-ink-200">Lights in file {report.punctualLights}</span>}
+          </div>
+        </div>
+      )}
+      <div className="grid grid-cols-3 gap-1">
+        {(Object.keys(RELIGHT_MODE_LABELS) as RelightMode[]).map((m) => (
+          <button key={m} type="button" data-testid={`env-lighting-${m}`} aria-pressed={mode === m} onClick={() => onChange(m)} className={cx('rounded-md border px-2 py-1.5 text-left', mode === m ? 'border-accent bg-accent/15' : 'border-ink-700 bg-ink-800 hover:bg-ink-700')}>
+            <div className="font-medium">{RELIGHT_MODE_LABELS[m]}</div>
+          </button>
+        ))}
+      </div>
+      <div className="text-[10px] leading-4 text-ink-400">{MODE_HELP[mode]} Nothing is deleted: switch at any time in the Inspector.</div>
+    </div>
   );
 }

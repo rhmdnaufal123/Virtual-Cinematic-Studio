@@ -11,6 +11,7 @@ import { makeObject, transform } from '@/project/defaults';
 import type { AssetMeta, EnvironmentInfo, SceneObject, SnapSurfaceKind, Transform, Vec3T } from '@/project/types';
 import { analyseEnvironment, partsForPreset, type EnvAnalysis, type EnvPreset, type PartRole } from './EnvironmentAnalysis';
 import { parseGlb } from './GlbWriter';
+import { bakedReport, defaultEnvLighting, type BakedReport, type RelightGltf, type RelightMode } from '@/lighting/EnvironmentRelight';
 
 export interface EnvSetup {
   preset: EnvPreset;
@@ -24,10 +25,28 @@ export interface EnvSetup {
   collision: boolean;
   /** lock floors, walls and ceilings (Full Scene) */
   lockArchitecture: boolean;
+  /** lighting: the scene's (baked light off), the file's own baked look, or both */
+  lighting: RelightMode;
 }
 
 export function defaultSetup(a: EnvAnalysis, preset: EnvPreset = 'full'): EnvSetup {
-  return { preset, scale: a.unitScale, groundLevel: true, center: true, collision: true, lockArchitecture: preset === 'full' };
+  return { preset, scale: a.unitScale, groundLevel: true, center: true, collision: true, lockArchitecture: preset === 'full', lighting: 'scene' };
+}
+
+/** Material indices used by floors, walls and ceilings (an emissive map there is a lightmap). */
+export function architectureMaterials(json: { nodes?: Array<{ mesh?: number }>; meshes?: Array<{ primitives: Array<{ material?: number }> }> }, a: EnvAnalysis): Set<number> {
+  const out = new Set<number>();
+  for (const p of a.parts) {
+    if (!ARCH.has(p.role) || p.role === 'door' || p.role === 'window') continue;
+    const mesh = json.nodes?.[p.node]?.mesh;
+    for (const pr of mesh !== undefined ? json.meshes?.[mesh]?.primitives ?? [] : []) if (pr.material !== undefined) out.add(pr.material);
+  }
+  return out;
+}
+
+/** Baked lighting in an environment file (materials and lights), for the import dialog and the Inspector. */
+export function environmentBakedReport(json: unknown, a: EnvAnalysis): BakedReport {
+  return bakedReport(json as RelightGltf, architectureMaterials(json as never, a));
 }
 
 const SURFACE: Partial<Record<PartRole, SnapSurfaceKind>> = { floor: 'floor', stairs: 'floor', wall: 'wall', door: 'wall', window: 'wall', ceiling: 'ceiling' };
@@ -46,7 +65,7 @@ export function matrixToTransform(m: number[]): Transform {
 }
 
 /** Builds (does not add) the objects for an environment. The first one is the environment group. */
-export function buildEnvironmentObjects(meta: AssetMeta, a: EnvAnalysis, setup: EnvSetup, point: Vec3T = [0, 0, 0]): SceneObject[] {
+export function buildEnvironmentObjects(meta: AssetMeta, a: EnvAnalysis, setup: EnvSetup, point: Vec3T = [0, 0, 0], baked?: BakedReport): SceneObject[] {
   const s = setup.scale;
   const pos: Vec3T = [point[0] - (setup.center ? a.center[0] * s : 0), point[1] - (setup.groundLevel ? a.ground * s : 0), point[2] - (setup.center ? a.center[1] * s : 0)];
   const env: EnvironmentInfo = {
@@ -57,7 +76,9 @@ export function buildEnvironmentObjects(meta: AssetMeta, a: EnvAnalysis, setup: 
     center: a.center,
     navBounds: a.navBounds ? { min: [a.navBounds.min[0] * (s / a.unitScale), a.navBounds.min[1] * (s / a.unitScale)], max: [a.navBounds.max[0] * (s / a.unitScale), a.navBounds.max[1] * (s / a.unitScale)] } : null,
     counts: { ...a.counts },
-    collision: setup.collision
+    collision: setup.collision,
+    lighting: defaultEnvLighting(setup.lighting ?? 'scene'),
+    ...(baked ? { baked } : {})
   };
   const group = makeObject('group', { env }, { name: meta.name, transform: transform(pos, [0, 0, 0], [s, s, s]) });
   group.tags = ['environment', ...(meta.provider ? [meta.provider] : [])];
@@ -98,9 +119,10 @@ export function buildEnvironmentObjects(meta: AssetMeta, a: EnvAnalysis, setup: 
 
 /** Reads, analyses and adds an environment asset to the scene; returns the group id. */
 export async function importEnvironment(meta: AssetMeta, bytes: Uint8Array, setup?: Partial<EnvSetup>, point?: Vec3T): Promise<{ groupId: string; parts: number; analysis: EnvAnalysis }> {
-  const a = analyseEnvironment(parseGlb(bytes).json as never);
+  const json = parseGlb(bytes).json;
+  const a = analyseEnvironment(json as never);
   const full = { ...defaultSetup(a, setup?.preset ?? 'full'), ...setup };
-  const objs = buildEnvironmentObjects(meta, a, full, point ?? [0, 0, 0]);
+  const objs = buildEnvironmentObjects(meta, a, full, point ?? [0, 0, 0], environmentBakedReport(json, a));
   const s = useEditor.getState();
   s.addObjects(objs);
   s.select([objs[0].id]);

@@ -28,6 +28,7 @@ import { CharacterSections } from './CharacterInspector';
 import { ObjectPicker } from '../components/ObjectPicker';
 import { FocusPanel, FocusPullPanel } from '../camera/CameraControls';
 import { EnvironmentEditor } from './EnvironmentEditor';
+import { RelightSection } from './RelightSection';
 import { VerificationBadge } from '../panels/CameraDbPanels';
 
 const S = () => useEditor.getState();
@@ -1135,6 +1136,7 @@ function GroupInspector({ obj }: { obj: ObjectOfKind<'group'> }) {
   return (
     <>
       {obj.data.env && <EnvironmentSection obj={obj} />}
+      {obj.data.env && <RelightSection obj={obj} />}
       <Section title="Group">
         <div className="text-[11px] text-ink-300">{children.length} children</div>
         <div className="flex gap-1">

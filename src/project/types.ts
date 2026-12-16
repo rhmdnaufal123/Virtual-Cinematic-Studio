@@ -321,6 +321,8 @@ export interface ModelData {
 }
 
 /** An imported environment (set on the group that holds its parts). */
+import type { BakedReport, EnvLighting } from '@/lighting/EnvironmentRelight';
+
 export interface EnvironmentInfo {
   assetId: string;
   preset: 'full' | 'static' | 'editable' | 'architecture' | 'props';
@@ -334,6 +336,10 @@ export interface EnvironmentInfo {
   counts: Record<string, number>;
   /** parts get static collision (snap surfaces and walk / fly collision) */
   collision: boolean;
+  /** Scene-aware relighting (absent in older projects = materials exactly as imported). */
+  lighting?: EnvLighting;
+  /** Baked lighting found in the file at import (glTF materials and lights). */
+  baked?: BakedReport;
 }
 
 export interface GroupData {

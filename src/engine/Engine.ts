@@ -51,6 +51,7 @@ import { engineExposure, fromEngineIntensity, LUX_PER_UNIT, whiteBalanceGains } 
 import { lerpHour, viewExposure, wrapHour } from '@/environments/TimeOfDay';
 import { cameraAtFrame, easeFor, evaluateTimeline, evaluateTrack } from '@/animation/Interpolation';
 import { evaluateFocusTrack, focusSource, type FocusEval } from '@/camera/FocusAnimation';
+import type { EnvLighting } from '@/lighting/EnvironmentRelight';
 import { chooseSubject, focalPlaneDistance, focusSettings, FocusServo, samplePattern, type FocusSample } from '@/camera/Autofocus';
 import { createFlareShapes } from '@/rendering/PostEffects';
 import { cubeToStrip, parseCube, STRIP_N } from '@/rendering/CubeLut';
@@ -1040,6 +1041,7 @@ export class Engine {
       }
     }
     this.syncFromHistory = false;
+    this.syncRelight(scene);
     // hierarchy
     for (const id of scene.order) {
       const o = scene.objects[id];
@@ -1056,6 +1058,54 @@ export class Engine {
     this.updateColliders();
     this.syncGizmo(useEditor.getState());
     if (full) this.frameActiveCamera();
+  }
+
+  /**
+   * Scene-aware relighting: every part of an imported environment takes the lighting mode of its
+   * environment group (absent = materials exactly as imported). Parts no-op when unchanged.
+   */
+  private syncRelight(scene: SceneDoc) {
+    for (const v of this.views.values()) {
+      if (!(v instanceof ModelView) || !v.obj.tags.includes('env-part')) continue;
+      let p = v.obj.parentId;
+      let l: EnvLighting | null = null;
+      while (p) {
+        const o = scene.objects[p];
+        if (!o) break;
+        if (o.kind === 'group' && o.data.env) {
+          l = o.data.env.lighting ?? null;
+          break;
+        }
+        p = o.parentId;
+      }
+      v.setRelight(l);
+    }
+  }
+
+  /** Baked-lighting classes found on the loaded parts of an environment group (for the Inspector). */
+  environmentMaterialClasses(groupId: string): Record<string, number> | null {
+    const scene = useEditor.getState().scene();
+    const counts: Record<string, number> = {};
+    const seen = new Set<unknown>();
+    let any = false;
+    for (const v of this.views.values()) {
+      if (!(v instanceof ModelView)) continue;
+      let p = v.obj.parentId;
+      while (p && p !== groupId) p = scene.objects[p]?.parentId ?? null;
+      if (p !== groupId) continue;
+      const cls = v.materialClasses();
+      if (!cls) continue;
+      any = true;
+      for (const r of v.root.findComponents('render') as unknown as Array<{ meshInstances: MeshInstance[] }>)
+        for (const mi of r.meshInstances) {
+          const base = (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat ?? mi.material;
+          if (seen.has(base)) continue;
+          seen.add(base);
+          const c = cls.get(base as StandardMaterial) ?? 'lit';
+          counts[c] = (counts[c] ?? 0) + 1;
+        }
+    }
+    return any ? counts : null;
   }
 
   /** Puts the editor camera a little behind and above the active cine camera. */

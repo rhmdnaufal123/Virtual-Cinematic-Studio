@@ -5,7 +5,8 @@ import { createId, makeObject, transform, uniqueName } from '@/project/defaults'
 import { envPreset, locationDefaults, wrapHour, type EnvPreset } from '@/environments/TimeOfDay';
 import { aimEuler, newCamera, newCharacter, newLight, newProp } from '@/project/Builders';
 import { getProp } from '@/engine/PropLibrary';
-import { buildLightingTemplate, type LightingTemplate } from '@/lighting/LightingTemplates';
+import { LIGHTING_TEMPLATES, buildLightingTemplate, type LightingTemplate } from '@/lighting/LightingTemplates';
+import { RELIGHT_PRESET_LABELS, defaultEnvLighting, relightPresetEnv, type EnvLighting, type RelightPreset } from '@/lighting/EnvironmentRelight';
 import { PROJECT_TEMPLATES } from '@/project/Templates';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics } from '@/camera/CameraOptics';
@@ -182,6 +183,49 @@ export function applyEnvPreset(p: EnvPreset) {
     st.tod.target = r.hour;
   });
   s.toast(PRESET_LABELS[p], 'success', 1500);
+}
+
+/** Changes the relighting of an imported environment (one undo step; parts update live). */
+export function setEnvLighting(groupId: string, patch: Partial<EnvLighting>, key?: string) {
+  S().mutateScene((sc) => {
+    const g = sc.objects[groupId];
+    if (g?.kind !== 'group' || !g.data.env) return;
+    g.data.env.lighting = { ...(g.data.env.lighting ?? defaultEnvLighting('preserve')), ...patch };
+    if (patch.mode && patch.ownLights === undefined) g.data.env.lighting.ownLights = patch.mode === 'preserve';
+  }, key ? { key } : undefined);
+}
+
+/**
+ * Relight preset for an imported environment: Match Scene keeps the scene lighting; Daylight,
+ * Golden Hour, Sunset, Night and Custom set the scene's sky, sun, exposure and time of day (eased);
+ * Studio a dark studio sky plus a studio softbox setup of real lights; HDRI the scene's HDRI sky.
+ * The environment switches to Use Scene Lighting unless it is in Hybrid.
+ */
+export function applyRelightPreset(groupId: string, preset: RelightPreset) {
+  const s = S();
+  const g = s.scene().objects[groupId];
+  if (g?.kind !== 'group' || !g.data.env) return;
+  const cur = g.data.env.lighting ?? defaultEnvLighting('preserve');
+  const r = relightPresetEnv(preset, s.scene().environment, cur.custom);
+  if (r.error) return s.toast(r.error, 'warning', 3500);
+  s.mutateScene((sc) => {
+    sc.environment.sky = r.env.sky;
+    sc.environment.weather = r.env.weather;
+    sc.environment.exposure = r.env.exposure;
+    const e = (sc.objects[groupId] as typeof g).data.env!;
+    const mode = cur.mode === 'hybrid' ? 'hybrid' : 'scene';
+    e.lighting = { ...cur, preset, mode, ownLights: mode === 'scene' ? false : cur.ownLights };
+  });
+  if (r.hour !== null)
+    useEditor.setState((st) => {
+      st.tod.playing = false;
+      st.tod.target = r.hour;
+    });
+  if (r.template) {
+    const t = LIGHTING_TEMPLATES.find((x) => x.id === r.template);
+    if (t) applyLightingTemplate(t);
+  }
+  s.toast(`Relight: ${RELIGHT_PRESET_LABELS[preset]}`, 'success', 1500);
 }
 
 export function snapSelection(mode: SnapAction) {

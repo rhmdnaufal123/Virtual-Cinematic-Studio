@@ -24,6 +24,8 @@ import {
 import type { CameraData, CharacterData, LightData, MaterialOverride, ModelData, PropData, SceneObject, SplatData, Transform } from '@/project/types';
 import { destroyClones, type ContainerCache } from './ResourceManager';
 import { classifyMaterial } from '@/assets/CharacterAnalysis';
+import { classifyMaterials, materialPlan, type BakedClass, type EnvLighting, type MaterialPlan } from '@/lighting/EnvironmentRelight';
+import { analyseEnvironment, ARCHITECTURE_ROLES } from '@/assets/EnvironmentAnalysis';
 import { getProp } from './PropLibrary';
 import { hexColor, type Kit } from './Kit';
 import { Mannequin } from '@/characters/Mannequin';
@@ -759,6 +761,11 @@ export class ModelView extends ObjectView {
   private loadedId = '';
   private matCache = new Map<StandardMaterial, StandardMaterial>();
   private groupCache = new Map<StandardMaterial, StandardMaterial>();
+  private relightCache = new Map<StandardMaterial, StandardMaterial>();
+  /** Relighting of the environment this part belongs to (null = materials as imported). */
+  private relight: EnvLighting | null = null;
+  private relightKey = '';
+  private resource: unknown = null;
   private loading = false;
   /** 'loading' until the container is loaded and instantiated; 'error' with loadError when it failed */
   loadState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
@@ -775,6 +782,7 @@ export class ModelView extends ObjectView {
     else if (this.model) {
       applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
       this.applyGroups();
+      this.applyRelight();
       if (!prev || prev.clip !== d.clip || prev.clipLoop !== d.clipLoop) this.setupAnim();
     }
   }
@@ -807,8 +815,10 @@ export class ModelView extends ObjectView {
       this.model = null;
       destroyClones(this.matCache);
       destroyClones(this.groupCache);
+      destroyClones(this.relightCache);
       if (this.heldId) this.ctx.containers.release(this.heldId);
       this.heldId = assetId;
+      this.resource = resource;
       const d0 = this.obj.data as ModelData;
       this.model = (d0.node !== undefined ? instantiatePart(resource, d0.node, !!d0.subtree) : null) ?? resource.instantiateRenderEntity();
       this.root.addChild(this.model);
@@ -840,6 +850,7 @@ export class ModelView extends ObjectView {
       const d = this.obj.data as ModelData;
       applyMaterialOverride(this.model, d.material, this.matCache, this.ctx);
       this.applyGroups();
+      this.applyRelight();
       this.setupAnim();
       this.loadState = 'ready';
     } catch (e) {
@@ -857,6 +868,8 @@ export class ModelView extends ObjectView {
     this.model = null;
     destroyClones(this.matCache);
     destroyClones(this.groupCache);
+    destroyClones(this.relightCache);
+    this.resource = null;
     this.bones.clear();
     if (this.heldId) this.ctx.containers.release(this.heldId);
     this.heldId = null;
@@ -963,6 +976,64 @@ export class ModelView extends ObjectView {
     this.poseApplied = has;
   }
 
+  /** Sets the environment relighting for this part (engine, from the environment group). */
+  setRelight(l: EnvLighting | null) {
+    const key = l ? JSON.stringify(l) : '';
+    if (key === this.relightKey) return;
+    this.relightKey = key;
+    this.relight = l;
+    this.applyRelight();
+  }
+
+  /** Baked-lighting class of each of this model's materials (null before load). */
+  materialClasses(): Map<StandardMaterial, BakedClass> | null {
+    return this.resource ? classesFor(this.resource) : null;
+  }
+
+  /**
+   * Scene-aware relighting (lighting/EnvironmentRelight): per material, a clone with the baked
+   * light switched off / kept / blended and lighting on or off; the original material and its
+   * textures stay untouched (switching back restores it). A material override wins.
+   */
+  private applyRelight() {
+    const model = this.model;
+    const d = this.obj.data as ModelData;
+    if (!model || d.material) return;
+    const l = this.relight;
+    const classes = l && this.resource ? classesFor(this.resource) : null;
+    for (const lc of model.findComponents('light') as Array<{ enabled: boolean }>) lc.enabled = l ? l.ownLights : true;
+    const used = new Set<StandardMaterial>();
+    for (const r of model.findComponents('render') as RenderComponent[])
+      for (const mi of r.meshInstances) {
+        const cur = mi.material as StandardMaterial;
+        // the material as imported (a tinted group clone keeps its own base)
+        const base = (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat ?? cur;
+        (mi as MeshInstance & { __origMat?: StandardMaterial }).__origMat = base;
+        const plan = l && classes ? materialPlan(classes.get(base) ?? 'lit', l) : null;
+        if (!plan) {
+          if (this.relightCache.has(base) && cur === this.relightCache.get(base)) mi.material = base;
+          mi.receiveShadow = true;
+          continue;
+        }
+        const key = JSON.stringify(plan);
+        let m = this.relightCache.get(base) as (StandardMaterial & { __plan?: string }) | undefined;
+        if (!m || m.__plan !== key) {
+          if (m) m.destroy();
+          m = relitMaterial(base, plan) as StandardMaterial & { __plan?: string };
+          m.__plan = key;
+          this.relightCache.set(base, m);
+        }
+        used.add(base);
+        mi.material = m;
+        mi.receiveShadow = plan.receiveShadows;
+      }
+    for (const [b, m] of this.relightCache)
+      if (!used.has(b)) {
+        m.destroy();
+        this.relightCache.delete(b);
+      }
+  }
+
   /** Per material group (skin / hair / eyes / clothing) tint, roughness and visibility. */
   private applyGroups() {
     const model = this.model;
@@ -998,6 +1069,60 @@ export class ModelView extends ObjectView {
 
 const tmpQ = new Quat();
 const tmpQ2 = new Quat();
+
+/** Baked-lighting classes of a loaded glTF container's materials (cached per container). */
+const classCache = new WeakMap<object, Map<StandardMaterial, BakedClass>>();
+function classesFor(resource: unknown): Map<StandardMaterial, BakedClass> {
+  const r = resource as { data?: { gltf?: Record<string, unknown>; materials?: StandardMaterial[] } };
+  const hit = classCache.get(r as object);
+  if (hit) return hit;
+  const out = new Map<StandardMaterial, BakedClass>();
+  const json = r.data?.gltf as never;
+  const mats = r.data?.materials ?? [];
+  if (json) {
+    // materials on floors / walls / ceilings: an emissive map there is a lightmap
+    const arch = new Set<number>();
+    try {
+      const a = analyseEnvironment(json);
+      const j = json as { nodes?: Array<{ mesh?: number }>; meshes?: Array<{ primitives: Array<{ material?: number }> }> };
+      for (const p of a.parts) {
+        if (!ARCHITECTURE_ROLES.includes(p.role)) continue;
+        const mesh = j.nodes?.[p.node]?.mesh;
+        for (const pr of mesh !== undefined ? j.meshes?.[mesh]?.primitives ?? [] : []) if (pr.material !== undefined) arch.add(pr.material);
+      }
+    } catch {
+      // analysis is a hint only
+    }
+    const cls = classifyMaterials(json, arch);
+    mats.forEach((m, i) => out.set(m, cls[i] ?? 'lit'));
+  }
+  classCache.set(r as object, out);
+  return out;
+}
+
+/** A relit copy of an imported material (the original and its textures are not changed). */
+function relitMaterial(orig: StandardMaterial, plan: MaterialPlan): StandardMaterial {
+  const m = orig.clone();
+  if (plan.albedoFromEmissive) {
+    // KHR_materials_unlit: the glTF loader moved the colour to emissive; it becomes albedo again
+    m.diffuse.copy(orig.emissive);
+    m.diffuseMap = orig.emissiveMap;
+    m.diffuseMapUv = orig.emissiveMapUv;
+    m.diffuseMapTiling.copy(orig.emissiveMapTiling);
+    m.diffuseMapOffset.copy(orig.emissiveMapOffset);
+    m.diffuseMapRotation = orig.emissiveMapRotation;
+    m.diffuseMapChannel = orig.emissiveMapChannel;
+    m.diffuseVertexColor = orig.emissiveVertexColor;
+    m.diffuseVertexColorChannel = orig.emissiveVertexColorChannel;
+  }
+  m.useLighting = plan.lit;
+  m.useSkybox = plan.lit;
+  m.diffuse.set(m.diffuse.r * plan.diffuseScale, m.diffuse.g * plan.diffuseScale, m.diffuse.b * plan.diffuseScale, m.diffuse.a);
+  // the baked map stays on the material; only its strength changes (0 = off)
+  m.emissiveIntensity = orig.emissiveIntensity * plan.emissiveScale;
+  m.update();
+  return m;
+}
 
 /** The parts of a loaded GLB container that instantiatePart reads (engine-internal, checked). */
 interface GlbData {

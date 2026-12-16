@@ -127,6 +127,46 @@ world, open terrain, empty grid). Each has a `seed` and parameters (width, depth
 rows, clear area …) and is generated deterministically, so the same seed always rebuilds the
 same set. Walls and large furniture become navigation colliders.
 
+### Relighting imported environments (`src/lighting/EnvironmentRelight.ts`)
+
+Environments from Sketchfab often have their lighting baked in. The import dialog reads the glTF
+(no render) and reports what it found: **unlit** materials (`KHR_materials_unlit`: shading painted
+into the colour), **lightmaps in the emissive slot** (the emissive map is the colour map, is named
+bake / lightmap / LM, sits on floors, walls or ceilings, or most materials carry one), **baked AO**
+on a second UV set, colour textures **named "baked"**, **emissive light sources** (lamps, screens)
+and **lights of the original scene** (`KHR_lights_punctual`).
+
+Mode per environment (import dialog, then Inspector → environment group → *Relighting*):
+
+| Mode | Unlit (baked colour) | Lightmap in emissive | File's own lights | Scene shadows |
+| --- | --- | --- | --- | --- |
+| **Use Scene Lighting** (default) | lit, colour texture as albedo, baked emissive 0 | lit, lightmap at 0 | off | on (toggle) |
+| **Preserve Original** | unchanged (unlit) | baked light only (unlit), no scene shadows | on | — |
+| **Hybrid** | albedo × (1 − s) lit + baked × s | albedo × (1 − s) lit + lightmap × s | off (toggle) | on (toggle) |
+
+Emitters, baked AO and plain PBR materials are not changed by the mode (only the scene-shadow
+toggle). Nothing is deleted: the relit materials are clones, the originals and every texture stay
+on them, the source file is untouched and switching mode (or Undo) brings the original back.
+Environments imported before this feature have no mode and keep their materials exactly as in the
+file until one is chosen.
+
+Limit: shading painted into a colour texture cannot be separated from the albedo; in Use Scene
+Lighting those baked shadows stay in the texture under the scene's own shadows (the report says
+so for such materials). Preserve Original or Hybrid avoid it.
+
+**Presets** (same panel) set the scene's lighting for the environment: *Match Scene* (no change),
+*Daylight* (11:00), *Golden Hour* (17:36), *Sunset* (18:36), *Night* (22:30) — dynamic sky, sun,
+exposure and white balance, the time eased —, *Studio* (dark studio sky plus a Studio Softbox setup
+of real lights), *HDRI* (the scene's chosen HDRI; asks for one if none is set) and *Custom* (hour,
+sun lux, ambient, white balance, exposure compensation). A preset switches the environment to Use
+Scene Lighting unless it is in Hybrid.
+
+Checked in the browser (studio fixture made "baked": unlit floor, wall lightmap, glowing vase, a
+lamp light): detection in the dialog; per-mode materials on the live mesh instances; the file's
+lamp off / on; undo; Golden Hour / Studio / HDRI presets; and pixels — with the scene lights and
+sky turned dark, the lightmapped wall stayed at 109 → 108.6 (mean luminance) in Preserve Original
+and fell 178 → 0 in Use Scene Lighting, so it is lit once, by one or the other.
+
 ### Terrain sculpting and vegetation (`src/environments/TerrainEdit.ts`)
 
 Environment → **Terrain & vegetation** arms a brush; drag on the ground in the editor view
