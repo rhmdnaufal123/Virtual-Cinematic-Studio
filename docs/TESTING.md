@@ -186,6 +186,13 @@ Done with Playwright during development; screenshots were inspected, not only sa
   toolbar's menu was built from a stale snapshot, so focus peaking stayed on after 3 taps
   ([true, true, true]). Customize UI 38/38.
 
+- **Timeline under UI scale** (iPad 11 landscape, touch; Customize UI scale 0.85 / 1 / 1.3): taps
+  at 25–95 % of the ruler and a touch drag put the playhead within 0.4 px of the finger; a key
+  dragged 180 px lands on the frame under the pointer. 12/12. Before the fix the playhead fell
+  54–168 px short of the finger at 0.85 (and up to 260 px past it at 1.3); 1.0 was exact.
+  `tests/zoom-geometry.test.ts` covers both getBoundingClientRect behaviours (standard and older
+  WebKit) — Safari itself is not available headless here. Timeline cuts 30/30.
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).

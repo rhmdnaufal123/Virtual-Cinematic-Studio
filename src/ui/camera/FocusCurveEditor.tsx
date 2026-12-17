@@ -1,4 +1,5 @@
 import { useMemo, useRef } from 'react';
+import { localFraction } from '../components/zoom';
 import { useEditor, useScene } from '@/app/store';
 import { engine } from '@/app/engineRef';
 import { easeFor, DEFAULT_EASE } from '@/animation/Interpolation';
@@ -32,9 +33,9 @@ export function EaseCurveEditor({ interp, ease, onChange, testid = 'ease-curve' 
     const el = svg.current!;
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      const x = Math.min(1, Math.max(0, ((ev.clientX - r.left) / r.width) * (W / (W - 2 * pad)) - pad / (W - 2 * pad)));
-      const y = Math.min(1.5, Math.max(-0.5, (H - pad - ((ev.clientY - r.top) / r.height) * H) / (H - 2 * pad)));
+      const { fx, fy } = localFraction(el, ev.clientX, ev.clientY);
+      const x = Math.min(1, Math.max(0, fx * (W / (W - 2 * pad)) - pad / (W - 2 * pad)));
+      const y = Math.min(1.5, Math.max(-0.5, (H - pad - fy * H) / (H - 2 * pad)));
       const n: Handles = [...h];
       n[idx * 2] = Math.round(x * 100) / 100;
       n[idx * 2 + 1] = Math.round(y * 100) / 100;
@@ -102,8 +103,8 @@ export function FocusTrackCurve({ camId }: { camId: string }) {
   const X = (f: number) => pad + ((f - f0) / (f1 - f0)) * (W - 2 * pad);
   const Y = (D: number) => H - pad - ((D - dMin) / span) * (H - 2 * pad);
   const scrub = (e: React.PointerEvent) => {
-    const r = svg.current!.getBoundingClientRect();
-    const f = f0 + (((e.clientX - r.left) / r.width) * W - pad) / (W - 2 * pad) * (f1 - f0);
+    const { fx } = localFraction(svg.current!, e.clientX, e.clientY);
+    const f = f0 + ((fx * W - pad) / (W - 2 * pad)) * (f1 - f0);
     useEditor.getState().setFrame(Math.round(Math.min(f1, Math.max(f0, f))));
   };
   return (

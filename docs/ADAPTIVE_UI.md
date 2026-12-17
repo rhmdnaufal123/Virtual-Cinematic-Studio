@@ -210,3 +210,12 @@ Overlay items (Overlays & guides, in the viewport toolbar, the top bar's View me
 More tools) are `menuitemcheckbox` items with `keepOpen`: a tap switches the setting and the menu
 stays open, so several overlays can be switched in a row; the check marks follow the store. Their
 click handler reads the live store state, not the snapshot the menu was rendered from.
+
+### Pointer positions under the panel scale
+
+Customize UI → scale applies CSS `zoom` to the top bar, docked panels and the timeline. Inside a
+zoomed box layout values are in the box's own px while `clientX` is in viewport px, so pointer
+code converts with `localFrame` / `localFraction` / `cssZoom` (`src/ui/components/zoom.ts`): the
+timeline (scrub, key / cut / marker / audio / end drags, pinch, swipe, key and shot menus) and the
+focus curve editors. The helpers detect whether the browser reports zoomed or unzoomed rects.
+

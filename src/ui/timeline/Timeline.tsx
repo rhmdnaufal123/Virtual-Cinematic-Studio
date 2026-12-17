@@ -12,6 +12,7 @@ import { IconButton, NumberField, Select, Vec3Field, cx } from '../components/ui
 import { Menu } from '../components/Menu';
 import { ObjectPicker } from '../components/ObjectPicker';
 import { EaseCurveEditor, FocusTrackCurve } from '../camera/FocusCurveEditor';
+import { cssZoom, localFrame } from '../components/zoom';
 import { FOCUS_MODE_LABELS } from '@/camera/Autofocus';
 
 const PROP_LABEL: Record<TrackProperty, string> = { transform: 'Transform', focalLength: 'Focal length', focusDistance: 'Focus', aperture: 'Aperture', lightOutput: 'Intensity', lightKelvin: 'Kelvin', opacity: 'Opacity', sunTime: 'Time of day', gait: 'Gait (walk)' };
@@ -39,8 +40,8 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const [onlySelected, setOnlySelected] = useState(false);
   // touch: tap adds / removes keys from the selection (Shift on a keyboard)
   const [multi, setMulti] = useState(false);
-  const [keyMenu, setKeyMenu] = useState<{ x: number; y: number; trackId: string; frame: number } | null>(null);
-  const [segMenu, setSegMenu] = useState<{ x: number; y: number; seg: CutSegment } | null>(null);
+  const [keyMenu, setKeyMenu] = useState<{ x: number; y: number; z?: number; trackId: string; frame: number } | null>(null);
+  const [segMenu, setSegMenu] = useState<{ x: number; y: number; z?: number; seg: CutSegment } | null>(null);
   const [endDrag, setEndDrag] = useState<number | null>(null);
   const touchPts = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ d0: number; z0: number; f: number } | null>(null);
@@ -59,10 +60,11 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const laneW = Math.max(100, width - labelW);
   const pxPerFrame = (laneW / Math.max(1, tl.durationFrames)) * zoom;
   const fx = (f: number) => f * pxPerFrame - scroll;
-  const frameAt = (clientX: number) => {
-    const r = lanes.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(tl.durationFrames, Math.round((clientX - r.left - labelW + scroll) / pxPerFrame)));
-  };
+  // pointer x → frame, in the lanes' own px (the timeline sits in a zoomed box under Customize UI
+  // → scale; clientX is in viewport px): measured once per gesture
+  const frameAtX = (lf: ReturnType<typeof localFrame>, clientX: number) => Math.max(0, Math.min(tl.durationFrames, Math.round((lf.x(clientX) - labelW + scroll) / pxPerFrame)));
+  /** viewport px of a pointer move → frames (CSS zoom of the timeline divided out) */
+  const zoomOf = () => cssZoom(lanes.current);
 
   const tracks = useMemo(() => {
     const ts = tl.tracks.filter((t) => !onlySelected || selection.includes(t.targetId));
@@ -99,8 +101,9 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const scrub = (e: RPE) => {
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     S().setPlaying(false);
-    S().setFrame(frameAt(e.clientX));
-    const move = (ev: PointerEvent) => S().setFrame(frameAt(ev.clientX));
+    const lf = localFrame(lanes.current!);
+    S().setFrame(frameAtX(lf, e.clientX));
+    const move = (ev: PointerEvent) => S().setFrame(frameAtX(lf, ev.clientX));
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
@@ -120,17 +123,18 @@ export function Timeline({ compact }: { compact?: boolean }) {
     if (additive) return;
     const startX = e.clientX;
     const startY = e.clientY;
+    const z = zoomOf();
     let delta = 0;
     let held = false;
     // long press (touch / pen) on a key = key menu
     const hold = e.pointerType !== 'mouse' ? window.setTimeout(() => {
       held = true;
       navigator.vibrate?.(10);
-      setKeyMenu({ x: startX, y: startY, trackId: track.id, frame: key.frame });
+      setKeyMenu({ x: startX, y: startY, z, trackId: track.id, frame: key.frame });
     }, 500) : 0;
     const move = (ev: PointerEvent) => {
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) window.clearTimeout(hold);
-      if (!held) delta = Math.round((ev.clientX - startX) / pxPerFrame);
+      if (!held) delta = Math.round((ev.clientX - startX) / z / pxPerFrame);
     };
     const up = () => {
       window.clearTimeout(hold);
@@ -195,9 +199,10 @@ export function Timeline({ compact }: { compact?: boolean }) {
     const id = seg.markerId;
     const [lo, hi] = cutRange(tl, id);
     const startX = e.clientX;
+    const z = zoomOf();
     let nf = seg.start;
     const move = (ev: PointerEvent) => {
-      nf = Math.max(lo, Math.min(hi, seg.start + Math.round((ev.clientX - startX) / pxPerFrame)));
+      nf = Math.max(lo, Math.min(hi, seg.start + Math.round((ev.clientX - startX) / z / pxPerFrame)));
       el.style.transform = `translateX(${(nf - seg.start) * pxPerFrame}px)`;
       el.dataset.frame = String(nf);
     };
@@ -217,7 +222,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     const d0 = tl.durationFrames;
-    const ppf = pxPerFrame;
+    const ppf = pxPerFrame * zoomOf();
     const startX = e.clientX;
     let nd = d0;
     const move = (ev: PointerEvent) => {
@@ -237,9 +242,10 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const dragMarker = (e: RPE, id: string, f0: number) => {
     e.stopPropagation();
     const startX = e.clientX;
+    const z = zoomOf();
     let nf = f0;
     const move = (ev: PointerEvent) => {
-      nf = Math.max(0, Math.min(tl.durationFrames, f0 + Math.round((ev.clientX - startX) / pxPerFrame)));
+      nf = Math.max(0, Math.min(tl.durationFrames, f0 + Math.round((ev.clientX - startX) / z / pxPerFrame)));
       (e.target as HTMLElement).style.transform = `translateX(${(nf - f0) * pxPerFrame}px)`;
     };
     const up = () => {
@@ -256,10 +262,11 @@ export function Timeline({ compact }: { compact?: boolean }) {
   const dragAudio = (e: RPE, id: string, f0: number) => {
     e.stopPropagation();
     const startX = e.clientX;
+    const z = zoomOf();
     let nf = f0;
     const el = e.currentTarget as HTMLElement;
     const move = (ev: PointerEvent) => {
-      nf = Math.max(-tl.durationFrames, f0 + Math.round((ev.clientX - startX) / pxPerFrame));
+      nf = Math.max(-tl.durationFrames, f0 + Math.round((ev.clientX - startX) / z / pxPerFrame));
       el.style.transform = `translateX(${(nf - f0) * pxPerFrame}px)`;
     };
     const up = () => {
@@ -354,7 +361,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
           if (touchPts.current.size === 2) {
             // two fingers: pinch to zoom around the midpoint (the frame under it stays put)
             const [a, b] = [...touchPts.current.values()];
-            pinch.current = { d0: Math.max(10, Math.abs(a.x - b.x)), z0: zoom, f: (Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 2 - lanes.current!.getBoundingClientRect().left - labelW + scroll) / pxPerFrame };
+            pinch.current = { d0: Math.max(10, Math.abs(a.x - b.x)), z0: zoom, f: (localFrame(lanes.current!).x((a.x + b.x) / 2) - labelW + scroll) / pxPerFrame };
             e.stopPropagation();
           }
         }}
@@ -365,11 +372,11 @@ export function Timeline({ compact }: { compact?: boolean }) {
           if (pinch.current && touchPts.current.size >= 2) {
             const [a, b] = [...touchPts.current.values()];
             const z = Math.max(1, Math.min(60, pinch.current.z0 * (Math.max(10, Math.abs(a.x - b.x)) / pinch.current.d0)));
-            const mid = (a.x + b.x) / 2 - lanes.current!.getBoundingClientRect().left - labelW;
+            const mid = localFrame(lanes.current!).x((a.x + b.x) / 2) - labelW;
             const ppf = (laneW / Math.max(1, tl.durationFrames)) * z;
             setZoom(z);
             setScroll(Math.max(0, Math.min(laneW * z - laneW, pinch.current.f * ppf - mid)));
-          } else if (swipe.current === e.pointerId) setScroll((v) => Math.max(0, Math.min(laneW * zoom - laneW, v - (e.clientX - prev.x))));
+          } else if (swipe.current === e.pointerId) setScroll((v) => Math.max(0, Math.min(laneW * zoom - laneW, v - (e.clientX - prev.x) / zoomOf())));
         }}
         onPointerUp={(e) => {
           touchPts.current.delete(e.pointerId);
@@ -460,7 +467,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
                     data-start={seg.start}
                     data-end={seg.end}
                     title={`${c?.name ?? 'Active camera'} · ${frameToTimecode(seg.start, tl.fps)} – ${frameToTimecode(seg.end, tl.fps)}${seg.markerId ? '' : ' (before the first cut: the active camera)'} — click for options`}
-                    onClick={(e) => setSegMenu({ x: e.clientX, y: e.clientY, seg })}
+                    onClick={(e) => setSegMenu({ x: e.clientX, y: e.clientY, z: zoomOf(), seg })}
                     className="absolute bottom-1 top-1 flex items-center overflow-hidden rounded border px-1.5 text-left text-[10px] font-semibold text-ink-950"
                     style={{ left, width: Math.max(2, w - 1), background: seg.markerId ? color : 'transparent', borderColor: color, color: seg.markerId ? undefined : color, borderStyle: seg.markerId ? 'solid' : 'dashed' }}
                   >
@@ -567,7 +574,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
         {curve && <CurveView track={curve} fx={fx} width={laneW} labelW={labelW} pxPerFrame={pxPerFrame} durationFrames={tl.durationFrames} />}
 
         {/* playhead */}
-        {playX >= 0 && playX <= laneW && <div className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-accent" style={{ left: labelW + playX }} />}
+        {playX >= 0 && playX <= laneW && <div data-testid="playhead" className="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-accent" style={{ left: labelW + playX }} />}
       </div>
     </div>
   );
@@ -832,7 +839,7 @@ function KeyPanel({ selKeys, setSelKeys, compact }: { selKeys: KeyRef[]; setSelK
 }
 
 /** Long-press menu of a key (touch): go to, interpolation, select the frame, duplicate to the playhead, delete. */
-function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: number; trackId: string; frame: number }; close: () => void; selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void }) {
+function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: number; z?: number; trackId: string; frame: number }; close: () => void; selKeys: KeyRef[]; setSelKeys: (k: KeyRef[]) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
@@ -851,10 +858,13 @@ function KeyMenu({ at, close, selKeys, setSelKeys }: { at: { x: number; y: numbe
   };
   const item = 'menu-item flex w-full items-center px-3 py-2 text-left text-[12px] hover:bg-ink-700';
   const w = 220;
-  const left = Math.max(8, Math.min(at.x - w / 2, window.innerWidth - w - 8));
+  // placed in viewport px, then divided by the timeline's CSS zoom (a fixed box inside it is zoomed too)
+  const z = at.z ?? 1;
+  const left = Math.max(8, Math.min(at.x - (w * z) / 2, window.innerWidth - w * z - 8)) / z;
   // below the finger if it fits, else above it — never under the finger
-  const H = Math.min(360, window.innerHeight * 0.6);
-  const top = at.y + 28 + H <= window.innerHeight - 8 ? at.y + 28 : Math.max(8, at.y - 28 - H);
+  const Hv = Math.min(360 * z, window.innerHeight * 0.6);
+  const top = (at.y + 28 + Hv <= window.innerHeight - 8 ? at.y + 28 : Math.max(8, at.y - 28 - Hv)) / z;
+  const H = Hv / z;
   const targets = selKeys.some((k) => k.trackId === at.trackId && k.frame === at.frame) ? selKeys : [{ trackId: at.trackId, frame: at.frame }];
   return (
     <div ref={ref} role="menu" aria-label="Key actions" data-testid="key-menu" className="fixed z-[90] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w, maxHeight: H }}>
@@ -1003,7 +1013,7 @@ function DurationControl({ frame }: { frame: number }) {
 }
 
 /** Options of one shot segment of the Cameras lane. */
-function SegMenu({ at, cams, close }: { at: { x: number; y: number; seg: CutSegment }; cams: ObjectOfKind<'camera'>[]; close: () => void }) {
+function SegMenu({ at, cams, close }: { at: { x: number; y: number; z?: number; seg: CutSegment }; cams: ObjectOfKind<'camera'>[]; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
@@ -1022,9 +1032,10 @@ function SegMenu({ at, cams, close }: { at: { x: number; y: number; seg: CutSegm
   };
   const item = 'menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] hover:bg-ink-700 disabled:opacity-40';
   const w = 240;
-  const left = Math.max(8, Math.min(at.x - w / 2, window.innerWidth - w - 8));
-  const H = 300;
-  const top = at.y + 16 + H <= window.innerHeight - 8 ? at.y + 16 : Math.max(8, at.y - 16 - H);
+  const z = at.z ?? 1;
+  const left = Math.max(8, Math.min(at.x - (w * z) / 2, window.innerWidth - w * z - 8)) / z;
+  const H = Math.min(300, (window.innerHeight - 16) / z);
+  const top = (at.y + 16 + H * z <= window.innerHeight - 8 ? at.y + 16 : Math.max(8, at.y - 16 - H * z)) / z;
   const name = seg.cameraId ? scene.objects[seg.cameraId]?.name : 'Active camera';
   return (
     <div ref={ref} role="menu" aria-label="Shot options" data-testid="seg-menu" className="fixed z-[90] overflow-y-auto rounded-xl border border-ink-600 bg-ink-850 py-1 shadow-2xl" style={{ left, top, width: w, maxHeight: H }}>
