@@ -74,7 +74,7 @@ function Hold({ label, title, onHold, disabled, size = 44 }: { label: ReactNode;
       title={title}
       aria-label={title}
       style={{ width: size, height: size }}
-      className="touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
+      className="relative touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         onHold(1);
@@ -112,6 +112,23 @@ export function Joysticks() {
   const piloting = viewMode === 'camera' && pilot && !!cam;
   const spec = piloting ? RIG_SPECS[cam.data.rig] : null;
   const rollLocked = piloting && (cam.data.rigState?.rollLock ?? spec!.rollLockDefault);
+  // height room of the piloted support: ▲ / ▼ show MAX / MIN at its limit (and the engine says why on a press)
+  const [room, setRoom] = useState<{ up: boolean; down: boolean; hi: number; lo: number } | null>(null);
+  useEffect(() => {
+    if (!piloting) {
+      setRoom(null);
+      return;
+    }
+    const read = () => {
+      const h = engine()?.pilotHeight;
+      setRoom((r) => (!h ? null : r && r.up === h.up && r.down === h.down && r.hi === h.hi ? r : { up: h.up, down: h.down, hi: h.hi, lo: h.lo }));
+    };
+    read();
+    const t = setInterval(read, 250);
+    return () => clearInterval(t);
+  }, [piloting]);
+  const noLift = spec?.move === 'rail' || spec?.move === 'drive';
+  const limitTag = (t: string) => <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-amber-400 px-1 text-[8px] font-semibold leading-3 text-ink-950" data-testid={`lift-${t.toLowerCase()}`}>{t}</span>;
   const set = (k: 'up' | 'down' | 'roll' | 'zoom', v: number) => {
     const n = nav();
     if (n) n.input[k] = v;
@@ -126,8 +143,8 @@ export function Joysticks() {
     <>
       <Stick side="left" scale={sc} disabled={arranging} label={spec?.move === 'locked' ? 'locked' : spec?.move === 'arm' ? 'arm' : 'move'} onChange={(x, y) => nav() && (nav()!.input.joyMove = { x, y })} />
       <div className={cx('pointer-events-auto flex flex-col', bg)} data-joy-zone="buttons-left">
-        <Hold label="▲" size={hp} title={spec?.move === 'locked' ? 'Raise centre column' : spec?.move === 'arm' ? 'Boom up' : 'Move up (pedestal)'} onHold={(v) => set('up', v)} disabled={arranging || spec?.move === 'rail'} />
-        <Hold label="▼" size={hp} title={spec?.move === 'locked' ? 'Lower centre column' : spec?.move === 'arm' ? 'Boom down' : 'Move down (pedestal)'} onHold={(v) => set('down', v)} disabled={arranging || spec?.move === 'rail'} />
+        <Hold label={<>▲{room && !room.up && limitTag('MAX')}</>} size={hp} title={noLift ? 'No height control on this support' : room && !room.up ? `At the highest head height of this support (${room.hi} m above the ground)` : spec?.move === 'locked' ? 'Raise centre column' : spec?.move === 'arm' ? 'Boom up' : 'Move up (pedestal)'} onHold={(v) => set('up', v)} disabled={arranging || noLift} />
+        <Hold label={<>▼{room && !room.down && limitTag('MIN')}</>} size={hp} title={noLift ? 'No height control on this support' : room && !room.down ? `At the lowest head height of this support (${room.lo} m above the ground)` : spec?.move === 'locked' ? 'Lower centre column' : spec?.move === 'arm' ? 'Boom down' : 'Move down (pedestal)'} onHold={(v) => set('down', v)} disabled={arranging || noLift} />
       </div>
     </>
   );

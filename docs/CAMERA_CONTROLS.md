@@ -58,6 +58,18 @@ Linear, Ease In, Ease Out, Ease In Out, Smooth (Catmull-Rom through neighbouring
 presets (`0.42,0,1,1` / `0,0,0.58,1` / `0.42,0,0.58,1`). The choice applies to all camera
 tracks: position, rotation, focal length (FOV), focus distance and aperture.
 
+## Up / down (▲ ▼, E / Q) on a piloted camera
+
+▲ ▼ change the head height within the support's range above the ground below the camera
+(tripod column 0.35–2.1 m, dolly 0.6–1.9 m, handheld 0.2–2.1 m, gimbal 0.25–2.2 m, steadicam
+0.4–2.0 m, shoulder 1.0–1.85 m, drone 0.3–500 m); on a jib / crane they boom the arm; a slider
+and a vehicle have no height control and the buttons are disabled there. Walking supports raise
+and lower at 0.15 × the movement speed (0.6 – 3 m/s), so the lift keeps up with a fast walk.
+At a limit the button shows **MAX** / **MIN** with the reason in its tooltip, and the first press
+against it shows a message naming the limit and the camera's current height — e.g. a camera
+placed at 2.6 m and then switched to Handheld can only come down until it is back under 2.1 m.
+Nothing is moved or clamped by itself.
+
 ## Resets (joystick *Reset ▾* menu and the toolbar Reset panel)
 
 | Reset | Changes | Keeps |

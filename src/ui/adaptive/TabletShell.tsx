@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useEditor } from '@/app/store';
 import { useTopInset } from '@/app/overlayInsets';
 import { addCamera, deleteSelection, duplicateSelection, focusSelection, keySelection, snapSelection } from '@/app/actions';
@@ -124,7 +124,7 @@ export function TabletLeftDock({ maxW }: { maxW: number }) {
       <aside style={{ width: w }} className="flex shrink-0 flex-col bg-ink-850" aria-label={panelMeta(t.left).label} data-testid="tablet-left-dock">
         <div className="ui-scale flex h-[calc(100%/var(--ui-scale,1))] min-h-0 flex-col">
         <DockHeader title={panelMeta(t.left).label} onClose={() => setTablet({ left: null, split: splitFor(null, t.right, t.bottom) })} />
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
           <WsPanelContent panel={t.left} />
         </div>
         </div>
@@ -158,7 +158,7 @@ export function TabletRightDock({ maxW }: { maxW: number }) {
       <aside style={{ width: w }} className="flex shrink-0 flex-col bg-ink-850" aria-label="Inspector" data-testid="tablet-inspector">
         <div className="ui-scale flex h-[calc(100%/var(--ui-scale,1))] min-h-0 flex-col">
         <DockHeader title={title} onClose={() => setTablet({ right: false, split: splitFor(t.left, false, t.bottom) })} />
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
           <InspectorBody />
         </div>
         </div>
@@ -213,7 +213,7 @@ export function FloatingInspector() {
         <IconButton icon="layout" title="Dock at the side" onClick={() => setTablet({ inspectorAs: 'side' })} />
         <IconButton icon="x" title="Close inspector" onClick={() => setTablet({ right: false })} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         <InspectorBody />
       </div>
       <div className="absolute bottom-0 right-0 h-6 w-6 cursor-nwse-resize touch-none" title="Resize" onPointerDown={(e) => drag(e, true)}>
@@ -270,7 +270,7 @@ export function TabletTimelineDock({ maxH }: { maxH: number }) {
  * Contextual bottom toolbar: what can be done with the selection (frame, properties, key,
  * snap, duplicate, delete), or — with nothing selected — add a camera, open the library or the timeline.
  */
-export function ContextBar({ compact = false }: { compact?: boolean }) {
+export function ContextBar({ compact = false, wrap = false }: { compact?: boolean; wrap?: boolean }) {
   const sel = useEditor((s) => s.selection);
   const kind = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.kind ?? null : null));
   const name = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.name ?? '' : s.selection.length ? `${s.selection.length} objects` : ''));
@@ -283,10 +283,11 @@ export function ContextBar({ compact = false }: { compact?: boolean }) {
   );
   const s = useEditor.getState();
   return (
-    <div className={cx('pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto border border-ink-700 bg-ink-900/92 shadow-xl backdrop-blur [scrollbar-width:none]', compact ? 'rounded-xl p-0.5' : 'rounded-2xl p-1')} role="toolbar" aria-label={sel.length ? `${name} actions` : 'Quick actions'} data-testid="context-bar" data-compact={compact || undefined} data-joy-zone="context-bar">
+    <div className={cx('pointer-events-auto flex max-w-full items-center gap-0.5 border border-ink-700 bg-ink-900/92 shadow-xl backdrop-blur [scrollbar-width:none]', wrap ? 'flex-wrap justify-center' : 'overflow-x-auto', compact ? 'rounded-xl p-0.5' : 'rounded-2xl p-1')} role="toolbar" aria-label={sel.length ? `${name} actions` : 'Quick actions'} data-testid="context-bar" data-compact={compact || undefined} data-wrap={wrap || undefined} data-joy-zone="context-bar">
       {sel.length ? (
         <>
-          <span className={cx('shrink-0 truncate font-semibold text-accent', compact ? 'max-w-[72px] px-1.5 text-[10px]' : 'max-w-[120px] px-2 text-[11px]')} title={name}>{name}</span>
+          {/* between the sticks the name moves to the tooltip / accessible name: the buttons need the room */}
+          {!wrap && <span className={cx('shrink-0 truncate font-semibold text-accent', compact ? 'max-w-[72px] px-1.5 text-[10px]' : 'max-w-[120px] px-2 text-[11px]')} title={name}>{name}</span>}
           {btn('focus', 'Frame', focusSelection, 'ctx-frame')}
           {btn('settings', 'Properties', openInspector, 'ctx-props')}
           {kind === 'camera' && btn('camera', 'Look', () => (s.setActiveCamera(sel[0]), s.setViewMode('camera')), 'ctx-look')}
@@ -307,6 +308,53 @@ export function ContextBar({ compact = false }: { compact?: boolean }) {
   );
 }
 
+/** Narrowest gap between the stick groups that still takes the action bar (3 icon buttons a row). */
+const MIN_BETWEEN = 128;
+
+/**
+ * Where the action bar goes with the joysticks on: at the bottom, in the gap between the move and
+ * the look group (wrapping its icons into rows), when the groups sit side by side with at least
+ * MIN_BETWEEN px between them; otherwise null (then it sits just above the sticks). Follows the
+ * groups when they are dragged, rescaled or the viewport resizes.
+ */
+function useBetweenSticks(enabled: boolean, host: React.RefObject<HTMLDivElement | null>): CSSProperties | null {
+  const [place, setPlace] = useState<{ left: number; width: number; bottom: number; maxH: number } | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setPlace(null);
+      return;
+    }
+    const measure = () => {
+      const main = host.current?.parentElement;
+      const l = main?.querySelector('[data-testid=stick-group-left]');
+      const r = main?.querySelector('[data-testid=stick-group-right]');
+      let next: typeof place = null;
+      if (main && l && r) {
+        const m = main.getBoundingClientRect();
+        const a = l.getBoundingClientRect();
+        const b = r.getBoundingClientRect();
+        const [lg, rg] = a.left <= b.left ? [a, b] : [b, a];
+        const sideBySide = lg.right < rg.left && Math.abs(lg.bottom - rg.bottom) < 80;
+        const width = Math.floor(rg.left - lg.right - 16);
+        if (sideBySide && width >= MIN_BETWEEN) {
+          const bottom = Math.round(m.bottom - Math.max(lg.bottom, rg.bottom));
+          const maxH = Math.round(Math.max(lg.height, rg.height));
+          next = { left: Math.round(lg.right - m.left + 8), width, bottom, maxH };
+        }
+      }
+      setPlace((p) => (p === next || (p && next && p.left === next.left && p.width === next.width && p.bottom === next.bottom && p.maxH === next.maxH) ? p : next));
+    };
+    measure();
+    const t = setInterval(measure, 400);
+    window.addEventListener('resize', measure);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('resize', measure);
+    };
+  }, [enabled, host]);
+  return place ? { left: place.left, width: place.width, bottom: place.bottom } : null;
+}
+
 /** Viewport overlays of the tablet: floating camera strip (collapsible) and the contextual bar. */
 export function TabletViewportOverlay() {
   const camBar = useWorkspace((s) => s.tablet.camBar);
@@ -318,6 +366,8 @@ export function TabletViewportOverlay() {
   useTopInset(ref);
   // the action bar sits just above the sticks (their height follows the stick scale), not at a fixed 10.5rem
   const ctxBottom = joysticks ? `calc(max(1rem, env(safe-area-inset-bottom)) + ${stickPx(stickScale * (compact ? COMPACT_STICK : 1)) + 8}px)` : 'calc(0.75rem + env(safe-area-inset-bottom))';
+  // with the sticks on, the bar goes down between them when they leave room
+  const between = useBetweenSticks(joysticks, ref);
   return (
     <>
       {/* below the viewport toolbar, however tall it wraps (--vp-tb is measured by the toolbar) */}
@@ -334,9 +384,15 @@ export function TabletViewportOverlay() {
           )}
         </div>
       </div>
-      <div className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-2" style={{ bottom: ctxBottom }}>
-        <ContextBar compact={compact} />
-      </div>
+      {between ? (
+        <div className="pointer-events-none absolute z-20 flex items-end justify-center" style={between} data-testid="context-bar-slot" data-place="between-sticks">
+          <ContextBar compact wrap />
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-2" style={{ bottom: ctxBottom }} data-testid="context-bar-slot" data-place={joysticks ? 'above-sticks' : 'bottom'}>
+          <ContextBar compact={compact} />
+        </div>
+      )}
     </>
   );
 }

@@ -107,11 +107,21 @@ inspector docked (≈ 580 × 535 px left for the picture) — they switch to com
   so keyframe editing is still there. The strip is placed under the viewport toolbar using the
   toolbar's measured height (`--vp-tb`), so the two never overlap.
 - Contextual action bar: icon-only 40 px buttons (the label is the tooltip / accessible name),
-  the object name shortened. With joysticks on it sits just above the sticks (its offset follows
-  the stick scale) instead of a fixed 10.5 rem up.
+  the object name shortened.
+- With joysticks on (any viewport size) the action bar goes **down between the move and the look
+  group**, its icons wrapped into rows (the object name moves to the tooltip). The gap is measured
+  from the stick groups themselves, so it follows dragged groups, the stick scale and resizes;
+  when the groups are stacked (one-handed) or leave less than 128 px, it sits just above the
+  sticks instead. In camera view the timecode · HFOV · DOF line then joins the top HUD so the
+  bottom edge stays free.
 - Joysticks: sticks at 0.8 × the user's stick scale (96 px at scale 1), up / down / roll / zoom
   buttons 38 px. Phone layouts are not affected.
 - The plain "PERSPECTIVE" tag is dropped; Top / Front / Side and Multi-view still show.
+
+Docked panels and sheets never scroll sideways: their scroll areas clip horizontally, and the
+`Slider` row (range + number field) shrinks with a narrow inspector instead of pushing the
+number field out (it used to keep the range input's ~130 px default width, which made the
+inspector pan left / right on an iPad with both docks open).
 
 The PiP label is placed from the rectangle the engine actually drew the PiP in
 (`engine.pipStatus.box`), just outside the picture, so it can no longer drift away from the

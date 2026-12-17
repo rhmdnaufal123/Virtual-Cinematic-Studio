@@ -98,7 +98,7 @@ export function Sheet({ title, snap, onSnap, onClose, children, actions, header,
         </div>
         {header}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid={`${testid}-body`}>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" data-testid={`${testid}-body`}>
         {children}
       </div>
     </section>
@@ -115,7 +115,7 @@ export function SideSheet({ title, side = 'right', width, onClose, children, act
         <IconButton icon="x" title="Close" onClick={onClose} />
       </div>
       {header}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid={`${testid}-body`}>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain" data-testid={`${testid}-body`}>
         {children}
       </div>
     </section>

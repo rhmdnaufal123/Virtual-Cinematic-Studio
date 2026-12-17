@@ -157,8 +157,9 @@ export function Vec3Field({ value, onChange, step = 0.05, precision = 3 }: { val
 }
 
 export function Slider({ value, onChange, min, max, step = 0.01, unit, precision = 2 }: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string; precision?: number }) {
+  // min-w-0 + flex-1: shrinks with a narrow inspector (a range input is ~130 px wide by default)
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex w-full min-w-0 flex-1 items-center gap-2">
       <input type="range" className="h-1 min-w-0 flex-1 cursor-pointer" min={min} max={max} step={step} value={value} onChange={(e) => onChange(parseFloat(e.target.value))} />
       <NumberField className="w-[76px]" value={value} onChange={onChange} step={step} min={min} max={max} unit={unit} precision={precision} />
     </div>

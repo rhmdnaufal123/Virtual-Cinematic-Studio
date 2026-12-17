@@ -245,7 +245,8 @@ export function stepRig(rig: RigType, pose: RigPose, state: RigState, inp: RigIn
       const v = inp.speed * 0.6;
       p[0] += mx * v * dt;
       p[2] += mz * v * dt;
-      p[1] += inp.up * 0.6 * dt;
+      // raise / lower follows the speed setting too (at least 0.6 m/s), so it never looks dead next to a fast walk
+      p[1] += inp.up * walkLift(inp.speed) * dt;
       clampHeight();
       break;
     }
@@ -275,6 +276,25 @@ export function stepRig(rig: RigType, pose: RigPose, state: RigState, inp: RigIn
   if (spec.move !== 'arm' && spec.move !== 'drive') yaw = pose.yaw + inp.yaw;
   if (st.rollLock) roll = 0;
   return { pose: { position: p, yaw: wrapDeg(yaw), pitch, roll }, state: st };
+}
+
+/** Vertical speed of the walking supports (m/s) for a movement speed. */
+export function walkLift(speed: number): number {
+  return Math.min(3, Math.max(0.6, speed * 0.15));
+}
+
+/**
+ * How far up / down (▲ ▼) can still move the head on this support, at height `y` over ground `g`.
+ * null: up / down is not a height control here (slider: none; jib / crane: booms the arm;
+ * vehicle: fixed mount height).
+ */
+export function heightRoom(rig: RigType, y: number, g: number): { lo: number; hi: number; above: number; up: boolean; down: boolean } | null {
+  const spec = RIG_SPECS[rig];
+  if (spec.move === 'rail' || spec.move === 'arm' || spec.move === 'drive') return null;
+  const lo = spec.height[0];
+  const hi = spec.height[1];
+  const above = y - g;
+  return { lo, hi, above, up: above < hi - 0.005, down: above > lo + 0.005 };
 }
 
 /** Head pose back to the rig's rest: level, roll 0, carriage centred, arm at its default angle. */

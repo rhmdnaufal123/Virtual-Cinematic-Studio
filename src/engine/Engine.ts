@@ -87,7 +87,8 @@ import { applyBrush, decodeGrid, emptyGrid, encodeGrid, eraseVegetation, paintVe
 import type { Keyframe, VegetationItem } from '@/project/types';
 import { newCharacterState, stepCharacter, type CharacterState, type CtrlBox } from './CharacterController';
 import { thinKeys } from './Physics';
-import { RIG_SPECS, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
+import { RIG_SPECS, heightRoom, rigState, settleArm, stepRig, resetRig, homeRig, type RigPose, type RigState } from '@/camera/RigConstraints';
+import { RIG_LABELS } from '@/camera/CameraRig';
 import { getLens } from '@/camera/LensDatabase';
 import { ContainerCache } from './ResourceManager';
 import { type SnapMode } from './SnapWorld';
@@ -317,6 +318,9 @@ export class Engine {
   private playFrame = 0;
   private gizmoDragging = false;
   private pilotDirty = false;
+  /** Height room of the piloted camera's support (for ▲ / ▼): null when not piloting or not a height control. */
+  pilotHeight: (NonNullable<ReturnType<typeof heightRoom>> & { rig: CameraData['rig'] }) | null = null;
+  private pilotLimitTold: 'up' | 'down' | null = null;
   private pilotIdle = 0;
   /** Piloted camera: target pose + rig state (from input) and the shown (stabilised) pose. */
   private pilot: { id: string; rig: CameraData['rig']; pose: RigPose; shown: RigPose; state: RigState; sync: string; src: 'stored' | 'anim' } | null = null;
@@ -1445,6 +1449,7 @@ export class Engine {
       this.nav.ortho = null;
       this.pilotCamera(activeCam, dt);
     } else {
+      this.pilotHeight = null;
       if (this.pilotDirty) {
         // piloting stopped (playback, view or setting changed) before the move was saved
         const pv = this.pilot ? this.views.get(this.pilot.id) : null;
@@ -2792,6 +2797,28 @@ export class Engine {
   }
 
   /** Drives the active camera from navigation input, within what its support (rig) can move. */
+  /**
+   * Publishes how much height the support has left, and says so once per press when ▲ / ▼ (or
+   * E / Q) push against the support's height limit, so a blocked button never looks broken.
+   */
+  private notePilotHeight(rig: CameraData['rig'], pos: [number, number, number], up: number) {
+    const room = heightRoom(rig, pos[1], this.groundBelow(pos[0], pos[1], pos[2]));
+    this.pilotHeight = room ? { ...room, rig } : null;
+    const dir = up > 0.05 ? 'up' : up < -0.05 ? 'down' : null;
+    if (!dir) {
+      this.pilotLimitTold = null;
+      return;
+    }
+    if (!room || room[dir] || this.pilotLimitTold === dir) return;
+    this.pilotLimitTold = dir;
+    const name = RIG_LABELS[rig];
+    const msg =
+      dir === 'up'
+        ? `${name}: highest head height reached (${room.hi} m above the ground; camera at ${room.above.toFixed(2)} m). For higher shots set Support to Jib, Crane or Drone, or stop piloting.`
+        : `${name}: lowest head height reached (${room.lo} m above the ground). Set another Support to go lower.`;
+    useEditor.getState().toast(msg, 'info', 5000);
+  }
+
   private pilotCamera(cv: CameraView, dt: number) {
     const P = this.pilotStart(cv);
     if (!P) return;
@@ -2810,6 +2837,7 @@ export class Engine {
     const next = stepRig(P.rig, P.pose, P.state, { ...raw, dt }, ground);
     P.pose = next.pose;
     P.state = next.state;
+    this.notePilotHeight(P.rig, P.pose.position, raw.up);
     cv.liveRig = P.state;
     // stabilisation: the shown pose eases toward the target (gimbal / steadicam smoother)
     const a = 1 - Math.exp(-dt / Math.max(0.01, RIG_SPECS[P.rig].smooth * (0.4 + s.nav.smoothing)));

@@ -72,6 +72,12 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const g = camMode && gate ? gate : null;
   const roll = cam?.transform.rotation[2] ?? 0;
 
+  const hudLine = camMode && cam && optics ? (
+    <>
+      {frameToTimecode(frame, scene.timeline.fps)} · HFOV {optics.fov.horizontal.toFixed(1)}° · DOF {formatDistance(optics.dof.nearM)}–{Number.isFinite(optics.dof.farM) ? formatDistance(optics.dof.farM) : '∞'}
+      {optics.warnings.length > 0 && <div className="mt-0.5 text-amber-300">⚠ {optics.warnings[0]}</div>}
+    </>
+  ) : null;
   return (
     <div className="pointer-events-none absolute inset-0 select-none">
       <AimPickBanner />
@@ -147,12 +153,17 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
             <span>{cam.data.settings.aspectRatio}</span>
             <span title={liveFocus != null ? 'Autofocus distance' : 'Focus distance'}>⌀ {formatDistance(liveFocus ?? cam.data.settings.focusDistanceM)}{liveFocus != null ? ' AF' : ''}</span>
           </div>
+          {joysticks && (
+            // with the on-screen sticks the bottom edge belongs to them and the action bar: the timecode line joins the top HUD
+            <div className="w-full" data-testid="hud-timecode">
+              {hudLine}
+            </div>
+          )}
         </div>
       )}
-      {camMode && cam && optics && (
-        <div className="absolute bottom-2 left-2 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]">
-          {frameToTimecode(frame, scene.timeline.fps)} · HFOV {optics.fov.horizontal.toFixed(1)}° · DOF {formatDistance(optics.dof.nearM)}–{Number.isFinite(optics.dof.farM) ? formatDistance(optics.dof.farM) : '∞'}
-          {optics.warnings.length > 0 && <div className="mt-0.5 text-amber-300">⚠ {optics.warnings[0]}</div>}
+      {camMode && cam && optics && !joysticks && (
+        <div className="absolute bottom-2 left-2 font-mono text-[11px] text-white/90 [text-shadow:0_1px_2px_#000]" data-testid="hud-timecode">
+          {hudLine}
         </div>
       )}
       {!camMode && (!compactVp || multiView || viewMode !== 'perspective') && (
