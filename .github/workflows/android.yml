@@ -30,6 +30,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # caches Gradle's downloads between runs (Maven Central rate-limits shared runners: HTTP 429)
+      - uses: gradle/actions/setup-gradle@v4
       - run: npm ci
       - run: npm test
       - run: npm run build
@@ -44,14 +46,16 @@ jobs:
           VCS_KEY_ALIAS: ${{ secrets.VCS_KEY_ALIAS }}
           VCS_KEY_PASSWORD: ${{ secrets.VCS_KEY_PASSWORD }}
         run: |
+          # retry: dependency downloads can fail transiently (HTTP 429 from Maven Central)
+          gradle_retry() { for n in 1 2 3; do ./gradlew "$@" --no-daemon && return 0; echo "::warning::Gradle attempt $n failed, retrying"; sleep $((n * 30)); done; return 1; }
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export VCS_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            ./gradlew assembleRelease --no-daemon
+            gradle_retry assembleRelease
             cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/VirtualCinematicStudio-1.0.${{ github.run_number }}.apk"
           else
             echo "::warning::No signing secrets: building a debug-signed APK"
-            ./gradlew assembleDebug --no-daemon
+            gradle_retry assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/VirtualCinematicStudio-1.0.${{ github.run_number }}-debug.apk"
           fi
       - uses: actions/upload-artifact@v4
