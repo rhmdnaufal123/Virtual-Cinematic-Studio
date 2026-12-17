@@ -197,6 +197,13 @@ Done with Playwright during development; screenshots were inspected, not only sa
   equivalent form) were aimed at the camera and checked by the beam direction of the light
   component: before the fix the beam pointed away (dot −0.994); now 18/18 at dot 1.000.
   `tests/aim-math.test.ts` (11).
+* **Night / dusk sky** (scratch `nightsky.cjs`, `dusk.cjs`): City Street, flat clouds 0.3,
+  camera looking up. Before: at 22:00 the night clouds' light was 0.03 units against a 1.4e-5
+  sky (grey sky, buildings lit white through the sky lighting, star blobs); with the user's
+  manual exposure (ISO 800, T2.8, ND 3) the sky is now black with small stars and the buildings
+  dark. Zenith colour from sun 0° to −16° is blue at every step (was neutral grey from −1.6° to
+  −7.3°) with no step larger than the real twilight slope (was ~100× between −6.5° and −8°).
+  `tests/night-sky.test.ts` (5).
 * **Stage lights** (scratch `stage.cjs`, `stageui.cjs`, `thumbs.cjs`): all 13 stage fixtures
   build (7 with a yoke); the Concert rig adds 25 objects in one undo step; all 12 programmed
   heads move over time; the light component's beam matches `beamDirection(pan, tilt)` in the

@@ -242,9 +242,22 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
 
 * **Night**: the dynamic sky's own night defaults (moon = 1 engine unit, night glow ≈ 1800 lx at
   this project's scale) are replaced with physical values: full moon 0.3 lx, urban night sky
-  glow 2 lx. The sky illuminance used for metering fades through civil twilight (sun down to
-  −6°) instead of bottoming out at ~240 lx. Helper lines are drawn exposure-independent so they
-  keep their colours at night.
+  glow 2 lx. Helper lines are drawn exposure-independent so they keep their colours at night.
+  The rest of the effect's night values were also in its own units and are set relative to the
+  night glow (`src/engine/nightSky.ts`): night clouds were lit ~2000× brighter than the sky
+  around them, so any cloud cover turned the night sky flat grey and lit the scene through the
+  sky lighting; they now read a little above the sky (city glow on the cloud base). Stars are
+  small and sparse (the defaults read as snow at long focal lengths), the moon disc ~2000× the
+  glow, the dusk glow towards the set sun of the order of the twilight sky.
+* **Dusk / blue hour**: the effect's daylight model has no ozone absorption, so with the sun
+  1.5°–7° below the horizon it rendered a neutral grey sky, and it was still far too bright at
+  −6° before dropping ~100× within a few minutes. It now fades out over sun 0° … −4°, and the
+  night colour (deep blue) is raised to a twilight zenith luminance from measured clear-sky
+  values (≈ 100 cd/m² at −2°, 15 at −4°, 2 at −6°, ×7 per 2°) until it meets the night glow
+  around −9°. The sky illuminance used for metering and the sky-lit ambient follow the same
+  curve (≈ 90 lx at −4°, ≈ 13 lx at −6°, 2 lx at night). This is a calibration of the engine's
+  sky, not a physical atmosphere model: no Earth shadow, no Belt of Venus, no light pollution
+  colour.
 
 ### Viewfinder meter scale (camera view, on by default; overlays → *Viewfinder meter scale*)
 

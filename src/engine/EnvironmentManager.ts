@@ -32,6 +32,7 @@ import { MeshMerger } from './MeshMerger';
 import { viewExposure } from '@/environments/TimeOfDay';
 import { TriGrid } from './SnapWorld';
 import type { Collider } from './NavigationController';
+import { MOON_LUX, dayFade, nightSkyValues, skyIlluminance } from './nightSky';
 
 export interface PracticalLight {
   entity: Entity;
@@ -47,19 +48,11 @@ export function sunFromTime(hour: number): { elevation: number; azimuth: number 
   return { elevation, azimuth };
 }
 
-/** Full-moon illuminance (lux) and the night sky's ambient (urban sky glow), lux. */
-export const MOON_LUX = 0.3;
-export const NIGHT_SKY_LUX = 2;
+const MOON_INTENSITY = toEngineIntensity(MOON_LUX / LUX_PER_UNIT);
 
-/**
- * Sky illuminance (lux) on a horizontal surface from the sky dome, sun excluded: daylight
- * scales with the sun height and fades through civil twilight (sun down to −6°) to the
- * night glow.
- */
-export function skyIlluminance(sunLux: number, skyBrightness: number, elevation: number): number {
-  const sunUp = Math.max(0, Math.sin((elevation * Math.PI) / 180));
-  const twilight = Math.min(1, Math.max(0, (elevation + 6) / 10));
-  return sunLux * 0.12 * skyBrightness * Math.max(sunUp, 0.02 * twilight * twilight) + NIGHT_SKY_LUX;
+/** Sets the effect's dusk/night values for a sun elevation (see nightSky.ts). */
+export function applyNightSky(sky: DynamicSkyEffect, elevation: number) {
+  Object.assign(sky, nightSkyValues(elevation, MOON_INTENSITY));
 }
 
 /** 0 at day … 1 at full night, from the sun elevation. */
@@ -135,11 +128,8 @@ export class EnvironmentManager {
     this.sky.haze = true;
     this.sky.hazeDensity = 0.0006;
     this.sky.lighting = true;
-    // The effect's night defaults are in its own units (moon = 1, night glow ≈ 0.05): at this
-    // project's photometric scale (1 unit = LUX_PER_UNIT lux) that is a moon at half the sun's
-    // strength and a ~1800 lux night sky, which washed out every night scene. Use real values.
-    this.sky.moonIntensity = toEngineIntensity(MOON_LUX / LUX_PER_UNIT);
-    this.sky.nightBrightness = 0.052 * (NIGHT_SKY_LUX / 1800);
+    // the effect's night defaults are far too bright at this project's photometric scale
+    applyNightSky(this.sky, 35);
     frame.addEffect(this.sky);
   }
 
@@ -183,8 +173,7 @@ export class EnvironmentManager {
       sky.windSpeed = a.windSpeed;
       sky.haze = a.haze;
       sky.hazeDensity = a.hazeDensity;
-      sky.moonIntensity = a.moonIntensity;
-      sky.nightBrightness = a.nightBrightness;
+      applyNightSky(sky, a.elevation);
       const f = frame.volumetricFog;
       f.enabled = vf.enabled;
       if (vf.enabled) {
@@ -317,7 +306,8 @@ export class EnvironmentManager {
       this.sky.elevation = sunPos.elevation;
       this.sky.turbidity = s.turbidity;
       this.sky.sunIntensity = s.sunLux / LUX_PER_UNIT;
-      this.sky.luminance = s.skyBrightness;
+      this.sky.luminance = s.skyBrightness * dayFade(sunPos.elevation);
+      applyNightSky(this.sky, sunPos.elevation);
       const cloudType = q.clouds === 'none' || s.clouds === 'none' ? CLOUDTYPE_NONE : s.clouds === 'volumetric' && q.clouds === 'volumetric' ? CLOUDTYPE_VOLUMETRIC : CLOUDTYPE_FLAT;
       this.sky.cloudType = cloudType;
       this.sky.cloudCoverage = s.cloudCoverage;
