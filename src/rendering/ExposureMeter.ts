@@ -258,9 +258,12 @@ const dispGlsl = /* glsl */ `
     gl_FragColor = vec4(gammaCorrectOutput(c), 1.0);
   }
 `;
+// WGSL: the engine's tonemapping chunk under TONEMAP_NO_EXPOSURE_UNIFORM defines its own
+// getExposure() reading 'uniforms.exposure' (which does not exist), so a second getExposure() here
+// failed to compile and WebGPU fell back to WebGL 2 at start-up (Safari: "1 error generated while
+// compiling the shader"). Use the chunk's own 'exposure' uniform instead; the display pass sets it
+// to 1 for its draw only (the scene exposure is already in meterExposure) and restores it.
 const dispWgsl = /* wgsl */ `
-  #define TONEMAP_NO_EXPOSURE_UNIFORM
-  fn getExposure() -> f32 { return 1.0; }
   #include "gammaPS"
   #include "tonemappingPS"
   ${avgWgsl}
@@ -288,9 +291,12 @@ class MeterPass extends RenderPassShaderQuad {
       fragmentDefines: defines
     } as never);
   }
+  /** runs right after the draw (before the next pass), to put back uniforms set in onExecute */
+  onRestore: (() => void) | null = null;
   execute() {
     this.onExecute?.();
     super.execute();
+    this.onRestore?.();
   }
 }
 
@@ -362,9 +368,13 @@ export class ExposureMeterEffect extends CameraFrameEffect {
     ]);
     this.dispPass = new MeterPass(device, `ExposureMeterDisplay-${this.toneName}`, dispGlsl, dispWgsl, defines);
     this.dispPass.init(this.dispRt);
+    let sceneExposure: unknown = 1;
     this.dispPass.onExecute = () => {
       bind();
+      sceneExposure = pSceneExposure.value;
+      pSceneExposure.setValue(1);
     };
+    this.dispPass.onRestore = () => pSceneExposure.setValue(sceneExposure as number);
     this.dispPass.onAfter = () => this.read();
     passes.postResolve.push(this.linPass, this.dispPass);
   }

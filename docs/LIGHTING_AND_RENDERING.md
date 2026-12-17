@@ -355,7 +355,11 @@ ambient (status *unsupported*).
   *Try WebGPU again* button; Graphics → Backend can force one (applied after reload).
   Shader chunks patched by the app must stay valid WGSL: `textureSample` (implicit derivatives)
   only in uniform control flow; a branch on a private or per-pixel value needs `textureSampleLevel`
-  or the sample hoisted out of the branch.
+  or the sample hoisted out of the branch. A WGSL shader that includes an engine chunk must not
+  redefine what the chunk defines (the exposure meter's display pass redefined `getExposure()`
+  next to `tonemappingPS`; WGSL rejects redeclarations, so WebGPU fell back at every start once
+  the viewfinder meter was on by default). Effect shaders are checked by compiling their generated
+  WGSL headless (see TESTING.md, "WGSL compile check").
 * **Post stack** (per camera, see Inspector → Camera → Post / look): tone mapping (ACES, ACES 2,
   AgX, Filmic, Neutral, Linear), bloom with threshold, vignette, film grain, sharpen,
   saturation / contrast / brightness / tint, shadows / highlights / vibrance, an optional

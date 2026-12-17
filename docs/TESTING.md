@@ -170,6 +170,15 @@ Done with Playwright during development; screenshots were inspected, not only sa
   5 until Graphics was opened). Three camera focus/aperture edits marked GI dirty 0 times; moving a
   prop marked it once (control). Unit tests cover both (`tests/performance-manager.test.ts`).
 
+- **WGSL compile check** (WebGPU, SwiftShader, no canvas present): builds the app's effect passes
+  on a PlayCanvas WebGPU device that never presents and compiles the generated WGSL of each stage
+  with `getCompilationInfo()`: exposure meter (linear + display, all 9 tone curves), cinematic DOF
+  (prefilter, blur, post) and the compose shader with every custom effect active (exposure, DOF,
+  lens distortion, grain, false colour, zebras, focus peaking, PiP, meter). 57/57 stages compile.
+  The previous build fails 9 (display pass, every tone curve: "redeclaration of 'getExposure'"),
+  which is the start-up error Safari on iPad reported. Tint (Chromium) is not Safari's WGSL
+  compiler, so a pass here is necessary, not sufficient: confirm on the iPad.
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).

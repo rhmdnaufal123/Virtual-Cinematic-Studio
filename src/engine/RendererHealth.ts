@@ -15,10 +15,12 @@ const BACKEND_KEY = 'vcs:backend';
 const FAIL_KEY = 'vcs:webgpu-failed';
 /**
  * Bumped whenever a release fixes a WebGPU failure of the app itself (rev 2: the GI ambient
- * chunk broke WGSL uniformity, so every lit shader failed on Safari / Apple GPUs). A failure
- * recorded by an older revision is ignored, so those devices try WebGPU again.
+ * chunk broke WGSL uniformity, so every lit shader failed on Safari / Apple GPUs; rev 3: the
+ * exposure meter's display shader declared getExposure() twice in WGSL, and since the viewfinder
+ * meter scale is on by default it failed at every start). A failure recorded by an older revision
+ * is ignored, so those devices try WebGPU again.
  */
-export const WEBGPU_RENDERER_REV = 2;
+export const WEBGPU_RENDERER_REV = 3;
 
 export interface WebgpuFailure {
   reason: string;
