@@ -164,6 +164,12 @@ Done with Playwright during development; screenshots were inspected, not only sa
   overlay toggle hides it; on the iPad it sits under the top HUD, inside the viewport, overlapping
   no control; a +4 EV frame shows the red end arrow instead of a pointer. 11/11, no page errors.
 
+- **Bokeh after focus changes** (adaptive quality on, WebGL2 headless at 2–6 fps): 8 focus taps
+  with idle gaps walked the governor from level 0 to 6; DOF stayed enabled at *Cinematic* quality
+  at every level (before the fix it dropped to *Performance* at level 2 and switched off at level
+  5 until Graphics was opened). Three camera focus/aperture edits marked GI dirty 0 times; moving a
+  prop marked it once (control). Unit tests cover both (`tests/performance-manager.test.ts`).
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).

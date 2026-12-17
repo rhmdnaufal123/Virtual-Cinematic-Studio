@@ -45,6 +45,7 @@ import {
   type TransformGizmo
 } from 'playcanvas';
 import { useEditor, navSpeed, type EditorState, type FocusUi } from '@/app/store';
+import { giObjectsChanged } from './giDirty';
 import type { CameraData, FocusSettings, Interpolation, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
@@ -476,6 +477,11 @@ export class Engine {
     this.gi.onStatus = (st) => {
       const now = performance.now();
       if (st.state === 'baking' && st.progress > 0 && st.progress < 1 && now - this.giStatusAt < 150) return;
+      // only real changes reach the store: a store update counts as activity for on-demand
+      // rendering, and the same status re-sent every few frames kept the view from ever going
+      // idle (and the adaptive governor judging every slow frame)
+      const cur = useEditor.getState().giStatus;
+      if (cur.state === st.state && cur.progress === st.progress && cur.probes === st.probes && cur.bakeMs === st.bakeMs && String(cur.dims) === String(st.dims)) return;
       this.giStatusAt = now;
       useEditor.setState({ giStatus: { state: st.state, progress: st.progress, probes: st.probes, dims: st.dims, bakeMs: st.bakeMs } });
     };
@@ -1343,7 +1349,7 @@ export class Engine {
     const { gi, ...env } = scene.environment;
     this.gi.setSettings(gi ?? DEFAULT_GI);
     const envKey = JSON.stringify(env);
-    if (loaded || scene.objects !== this.giObjects || envKey !== this.giEnvKey) this.gi.markDirty(loaded ? 1500 : 900);
+    if (loaded || envKey !== this.giEnvKey || giObjectsChanged(this.giObjects as SceneDoc['objects'] | null, scene.objects)) this.gi.markDirty(loaded ? 1500 : 900);
     this.giObjects = scene.objects;
     this.giEnvKey = envKey;
   }

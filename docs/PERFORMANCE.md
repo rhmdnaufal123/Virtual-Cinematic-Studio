@@ -15,11 +15,21 @@ idle keep-alive frames, hidden tabs and captures are not judged. Levels are cumu
 | --- | --- | --- |
 | 0 | 100 % of the setting | — |
 | 1 | 90 % | — |
-| 2 | 80 % | SSAO off, DOF preview at Performance quality |
+| 2 | 80 % | SSAO off |
 | 3 | 75 % | Bloom, flares, grain off; LED lights halved; moving light shadows every 2nd frame |
 | 4 | 70 % | Shadow maps halved, MSAA off, anisotropy 2× |
-| 5 | 60 % | DOF preview off, flat clouds, 2 sun cascades, moving light shadows every 3rd frame |
+| 5 | 60 % | Flat clouds, 2 sun cascades, moving light shadows every 3rd frame |
 | 6 | 50 % | Shadow maps quartered, clouds off, 1 sun cascade |
+
+The ladder never touches depth of field: the bokeh is part of the shot the camera operator is
+judging, and a focus change is exactly the moment a slow device misses its target. When the ladder
+used to lower DOF quality (level 2) and switch the preview off (level 5), every focus pull walked it
+down and the bokeh vanished until *Graphics* was opened (which resets the level). Lower the DOF cost
+with *DOF quality* in Graphics instead; resolution scaling already makes the DOF passes cheaper.
+
+Editing only a camera's settings (focus distance, aperture, lens, AF mode) does not start a GI
+re-bake either (`src/engine/giDirty.ts`); moving, hiding or re-parenting a camera still does, since
+the probe grid is centred on the user's objects.
 
 The stored settings never change; renders and exports always use the full settings. With
 *Render scale* fixed (100 / 90 / 80 / 75 / 70 / 67 / 50 %) the ladder keeps the resolution and only

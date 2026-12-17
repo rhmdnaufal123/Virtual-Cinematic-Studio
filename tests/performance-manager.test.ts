@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { QUALITY_PRESETS, type QualitySettings } from '../src/engine/CineView';
 import { AdaptiveGovernor, IdleTracker, MAX_LEVEL, diagnose, drsMode, effectiveQuality, ladderNotes, withDrsMode, type TrendSample } from '../src/engine/PerformanceManager';
+import { giObjectsChanged } from '../src/engine/giDirty';
 
 const base: QualitySettings = {
   preset: 'tablet-high',
@@ -29,7 +30,9 @@ describe('adaptive quality ladder', () => {
     expect(l4.ledLights).toBe(12);
     const top = effectiveQuality(base, MAX_LEVEL);
     expect(top.renderScale).toBeCloseTo(0.5);
-    expect(top.dof).toBe(false);
+    // depth of field / bokeh are never stepped down (the Camera Preview's picture)
+    expect(top.dof).toBe(base.dof);
+    expect(top.dofQuality).toBe(base.dofQuality);
     expect(top.clouds).toBe('none');
     expect(top.shadowResolution).toBe(512);
     // the stored settings are never modified
@@ -40,7 +43,7 @@ describe('adaptive quality ladder', () => {
     expect(drsMode(fixed)).toBe('80');
     expect(effectiveQuality(fixed, 3).renderScale).toBeCloseTo(0.8);
     expect(effectiveQuality(fixed, 3).bloom).toBe(false);
-    expect(ladderNotes(fixed, 2)).toEqual(['Ambient occlusion off · depth of field at Performance quality']);
+    expect(ladderNotes(fixed, 2)).toEqual(['Ambient occlusion off']);
     expect(drsMode({ ...base, ...withDrsMode(base, 'auto') } as QualitySettings)).toBe('auto');
     expect(
       drsMode({
@@ -184,5 +187,19 @@ describe('long-session diagnosis', () => {
   });
   it('idle samples are ignored', () => {
     expect(diagnose(session((m) => ({ idle: m > 10, fps: m > 10 ? 2 : 60 }))).kind).toBe('stable');
+  });
+});
+
+describe('giObjectsChanged', () => {
+  const cam = (focus: number, x = 0) => ({ id: 'c', name: 'Cam', parentId: null, visible: true, locked: false, tags: [], kind: 'camera', transform: { position: [x, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, data: { settings: { focusDistanceM: focus } } }) as never;
+  const prop = { id: 'p', name: 'Box', parentId: null, visible: true, locked: false, tags: [], kind: 'prop', transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, data: {} } as never;
+  it('ignores camera focus edits but not moves or other objects', () => {
+    const a = { c: cam(2), p: prop };
+    expect(giObjectsChanged(a, a)).toBe(false);
+    expect(giObjectsChanged(a, { c: cam(5), p: prop })).toBe(false);
+    expect(giObjectsChanged(a, { c: cam(2, 1), p: prop })).toBe(true);
+    expect(giObjectsChanged(a, { c: cam(2), p: { ...(prop as object), visible: false } as never })).toBe(true);
+    expect(giObjectsChanged(a, { c: cam(2) })).toBe(true);
+    expect(giObjectsChanged(null, a)).toBe(true);
   });
 });

@@ -21,14 +21,22 @@ export interface LadderStep {
 
 const half = (n: number, min = 512) => Math.max(min, Math.round(n / 2));
 
-/** Cumulative: level n applies steps 1..n. Level 0 is the user's settings untouched. */
+/**
+ * Cumulative: level n applies steps 1..n. Level 0 is the user's settings untouched.
+ *
+ * Depth of field and bokeh are never touched: in the Camera Preview they are the picture being
+ * judged (focus, bokeh size and shape), and stepping them down made the bokeh shrink (Performance
+ * caps the blur at 1.4 % of the image height) and then vanish after a few slow focus changes,
+ * until the Graphics settings reset the level. The DOF passes run at half resolution, so the
+ * dynamic resolution of every level already makes them cheaper.
+ */
 export const ADAPTIVE_LADDER: LadderStep[] = [
   { scale: 1, label: 'Full quality', apply: () => ({}) },
   { scale: 0.9, label: 'Resolution 90 %', apply: () => ({}) },
-  { scale: 0.8, label: 'Ambient occlusion off · depth of field at Performance quality', apply: () => ({ ssao: false, dofQuality: 'performance' }) },
+  { scale: 0.8, label: 'Ambient occlusion off', apply: () => ({ ssao: false }) },
   { scale: 0.75, label: 'Bloom, flares, grain off · LED lights halved · moving light shadows every 2nd frame', apply: (q) => ({ bloom: false, lensFlares: false, grain: false, ledLights: Math.max(4, Math.round((q.ledLights ?? 24) / 2)) }) },
   { scale: 0.7, label: 'Shadow maps halved · MSAA off · anisotropy 2×', apply: (q) => ({ shadowResolution: half(q.shadowResolution), msaa: 1, anisotropy: Math.min(2, q.anisotropy ?? 1) }) },
-  { scale: 0.6, label: 'Depth of field preview off · flat clouds · 2 sun shadow cascades · moving light shadows every 3rd frame', apply: (q) => ({ dof: false, clouds: q.clouds === 'volumetric' ? 'flat' : q.clouds, shadowCascades: Math.min(2, q.shadowCascades ?? 3) }) },
+  { scale: 0.6, label: 'Flat clouds · 2 sun shadow cascades · moving light shadows every 3rd frame', apply: (q) => ({ clouds: q.clouds === 'volumetric' ? 'flat' : q.clouds, shadowCascades: Math.min(2, q.shadowCascades ?? 3) }) },
   { scale: 0.5, label: 'Shadow maps quartered · clouds off · 1 sun shadow cascade', apply: (q) => ({ shadowResolution: half(q.shadowResolution, 512), clouds: 'none', shadowCascades: 1 }) }
 ];
 export const MAX_LEVEL = ADAPTIVE_LADDER.length - 1;
