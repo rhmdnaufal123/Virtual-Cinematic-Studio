@@ -46,6 +46,7 @@ import {
 } from 'playcanvas';
 import { useEditor, navSpeed, type EditorState, type FocusUi } from '@/app/store';
 import { giObjectsChanged } from './giDirty';
+import { aimWorldRotation, tidyEuler } from '@/lighting/aimMath';
 import type { CameraData, FocusSettings, Interpolation, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
@@ -2525,20 +2526,12 @@ export class Engine {
 
   /** Rotation (in the light's own transform space) that points it at `p`, keeping its roll. */
   private aimRotation(v: ObjectView, p: Vec3): [number, number, number] | null {
-    const from = v.root.getPosition();
-    const dx = p.x - from.x;
-    const dy = p.y - from.y;
-    const dz = p.z - from.z;
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 0.05) return null;
-    const yaw = (Math.atan2(-dx, -dz) * 180) / Math.PI;
-    const pitch = (Math.asin(Math.max(-1, Math.min(1, dy / len))) * 180) / Math.PI;
-    const roll = v.obj.transform.rotation[2];
-    if (!v.obj.parentId || !v.root.parent) return [round(pitch, 2), round(yaw, 2), roll];
-    const world = new Quat().setFromEulerAngles(pitch, yaw, roll);
-    const local = v.root.parent.getRotation().clone().invert().mul(world);
-    const e = local.getEulerAngles();
-    return [round(e.x, 2), round(e.y, 2), round(e.z, 2)];
+    const world = aimWorldRotation(v.root.getPosition(), p, v.root.getRotation());
+    if (!world) return null;
+    const q = v.obj.parentId && v.root.parent ? v.root.parent.getRotation().clone().invert().mul(world) : world;
+    const e = q.getEulerAngles();
+    const t = tidyEuler([e.x, e.y, e.z]);
+    return [round(t[0], 2), round(t[1], 2), round(t[2], 2)];
   }
 
   /** Whether a light has a beam to aim (omni bulbs / lanterns / practicals don't). */
