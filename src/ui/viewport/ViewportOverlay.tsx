@@ -9,6 +9,7 @@ import { engine } from '@/app/engineRef';
 import type { ResolvedOptics } from '@/camera/CameraOptics';
 import { formatDistance, formatShutter } from '@/camera/Optics';
 import { frameToTimecode } from '@/animation/Interpolation';
+import { useCompactViewport } from './viewportSize';
 
 /** Composition guides, safe areas, letterbox mattes, camera HUD and stats over the viewport. */
 /** Banner while a light waits for its aim target; Esc cancels. */
@@ -52,6 +53,8 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const multiView = useEditor((s) => s.multiView);
   const pip = useEditor((s) => s.pip);
   const joysticks = useEditor((s) => s.ui.joysticks);
+  // small viewport: the plain "perspective" tag is dropped (top / front / side and multi-view still show)
+  const compactVp = useCompactViewport();
   const scene = useScene();
   const playbackCam = useEditor((s) => s.playbackCameraId);
   const [optics, setOptics] = useState<ResolvedOptics | null>(null);
@@ -152,7 +155,7 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
           {optics.warnings.length > 0 && <div className="mt-0.5 text-amber-300">⚠ {optics.warnings[0]}</div>}
         </div>
       )}
-      {!camMode && (
+      {!camMode && (!compactVp || multiView || viewMode !== 'perspective') && (
         <div className="absolute left-2 top-[var(--vp-top,2.75rem)] hidden sm:block rounded bg-black/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-white/70">
           {multiView ? 'Multi-view · Persp / Top / Front / Side' : viewMode}
         </div>

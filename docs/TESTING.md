@@ -11,6 +11,7 @@
 | `tests/server.test.ts` | Backend in-process on a random port: health, registration validation, duplicate email, wrong password, forged tokens, per-user isolation of projects and assets, unsafe ids and proxy file names rejected, Sketchfab without token, connected Sketchfab account (bad tokens refused, token stored encrypted and never returned, used for the download, other users unaffected, disconnect), delete. |
 | `tests/bvh-worker.test.ts` | BVH built off the page: triangles gathered from a primitive's range (broken indices skipped); a tree rebuilt from its transferred arrays casts exactly like the original (200 rays); the worker handler builds from positions + indices, transfers the five arrays back, and answers a broken job with an error. |
 | `tests/full-resolution.test.ts` | Sketchfab archive choice: only GLB / glTF listed with texture size and download size; *auto* picks the larger textures (GLB on a tie / unknown); explicit choice kept, missing one falls back. Texture sizes read from PNG / JPEG / WebP headers; a GLB's embedded textures listed; GPU-memory estimate at a cap (8K → 2K = 1/16). |
+| `tests/viewport-size.test.ts` | Compact viewport overlays: not compact before measuring; iPad 11 landscape with both docks (~590 × 535) compact; 800 px / full width not; a short viewport (< 500 px) compact; stick 96 px and hold buttons ≥ 36 px in compact. |
 | `tests/timeline-cuts.test.ts` | Camera cuts: the first cut pins frame 0 to the camera shown before (A then B stays A then B when another camera is made active); A → B → A; a cut at the same frame replaces the old one; change / move (kept between neighbours) / remove; cuts to a deleted camera dropped. Duration: rounding and clamping (1 frame minimum, non-numbers ignored), keys and cuts past the end kept and counted, content end. |
 | `tests/ui-custom.test.ts` | UI customisation: invalid stored / imported values are clamped or dropped (scale 0.85–1.3, widths, theme, accent, groups); theme and accent write the Tailwind colour variables and Studio clears them; camera-bar groups toggle; presets save, replace by name, apply (look + presentation + control size) and delete; export → import round trip merges presets by name; non-JSON and foreign files are refused; Ctrl+Shift+L cycles Auto → Desktop → Tablet → Phone → Auto. |
 | `tests/autofocus-options.test.ts` | Autofocus follows the chosen options: every area samples exactly the shape drawn on the frame (spot, centre, wide, zone, touch, three sizes); Area size scales Wide and Zone; zones / touch points stay inside the frame; tracking only in AF / AF-C with a target; ray ↔ bone-segment distance; body-accurate hits on a skinned character (a ray beside the body inside its bounds passes). |
@@ -137,6 +138,15 @@ Done with Playwright during development; screenshots were inspected, not only sa
   matched; priority AF handed the range to autofocus; TAA history kept during a focus-only change
   (0 resets) and reset on a lens swap (1); Focus Pull editor, ease curve and animated focus curve
   shown in the Inspector, dragging an ease handle switched to Bezier; no page errors.
+
+- **iPad viewport declutter** (iPad 11 landscape 1180×820, library + inspector docked, object
+  selected, joysticks on): viewport 579×560 → compact overlays; before: toolbar and camera strip
+  overlapped by 5 px, the camera strip was 530 px wide and overlays covered ~42 % of the
+  viewport; after: no overlaps between toolbar, camera strip, PiP, PiP label, action bar, sticks
+  and speed chip, ~36 % covered. Viewport 800 px (inspector only) and 1126 px (no docks) keep the
+  full-size controls, no overlaps. PiP pixel diff (WebGL 2): the picture changes inside the
+  engine's reported box at the bottom (no joysticks) and the top (joysticks), the label sits
+  just outside it. Adaptive (54/54) and Customize UI (38/38) suites still pass.
 
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple

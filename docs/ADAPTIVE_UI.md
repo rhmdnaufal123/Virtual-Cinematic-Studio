@@ -95,6 +95,32 @@ workspace menu: Viewport only, Viewport + Inspector, Viewport + Scene, Viewport 
 Custom (*Save current as Custom*). Portrait: every panel opens as a bottom sheet, the timeline
 as its own sheet. Floating Camera Controls strip (collapsible) and a contextual bottom toolbar.
 
+### Small viewport (compact overlays)
+
+The floating controls follow the size of the **viewport**, not of the screen
+(`src/ui/viewport/viewportSize.ts`, measured with a ResizeObserver on the viewport host). Below
+760 px wide or 500 px tall — e.g. an iPad 11 in landscape with the library column and the
+inspector docked (≈ 580 × 535 px left for the picture) — they switch to compact forms:
+
+- Camera Controls strip: the short icon strip (camera, mode, play, keyframe edit, AF, add key,
+  readout chip, reset); manual focus and keyframe previous / next / update stay under **More**,
+  so keyframe editing is still there. The strip is placed under the viewport toolbar using the
+  toolbar's measured height (`--vp-tb`), so the two never overlap.
+- Contextual action bar: icon-only 40 px buttons (the label is the tooltip / accessible name),
+  the object name shortened. With joysticks on it sits just above the sticks (its offset follows
+  the stick scale) instead of a fixed 10.5 rem up.
+- Joysticks: sticks at 0.8 × the user's stick scale (96 px at scale 1), up / down / roll / zoom
+  buttons 38 px. Phone layouts are not affected.
+- The plain "PERSPECTIVE" tag is dropped; Top / Front / Side and Multi-view still show.
+
+The PiP label is placed from the rectangle the engine actually drew the PiP in
+(`engine.pipStatus.box`), just outside the picture, so it can no longer drift away from the
+image. On WebGPU the compose pass's uv runs from the top (PlayCanvas flips `getImageEffectUV`
+there), so `PipCompositeEffect` flips the rect's y on WebGPU — without it the PiP was drawn in
+the opposite half of the view from its label. Verified on WebGL 2 here; the WebGPU path follows
+the PlayCanvas shader source and the reported iPad screenshot, not a run on a real iPad.
+Nothing in the scene changes with any of this: it is layout only.
+
 ## Phone
 
 Portrait: top bar (project · save status · undo / redo · menu), tool strip (Select, Move,

@@ -306,7 +306,8 @@ export class Engine {
   private pipHistoryKey = '';
   private pipHistoryPos = new Vec3();
   /** what the PiP rendered last frame (for the UI): size, mode, reduced or not */
-  pipStatus: { on: boolean; width: number; height: number; displayWidth: number; displayHeight: number; mode: 'match' | 'performance' | 'custom'; reduced: boolean } = { on: false, width: 0, height: 0, displayWidth: 0, displayHeight: 0, mode: 'match', reduced: false };
+  /** box: where the PiP is drawn, as fractions of the view from its top-left (for the label) */
+  pipStatus: { on: boolean; width: number; height: number; displayWidth: number; displayHeight: number; mode: 'match' | 'performance' | 'custom'; reduced: boolean; box?: { x: number; y: number; w: number; h: number } } = { on: false, width: 0, height: 0, displayWidth: 0, displayHeight: 0, mode: 'match', reduced: false };
   private tiles: Entity[] = [];
   private unsub: (() => void) | null = null;
   private sceneRef: SceneDoc | null = null;
@@ -1844,7 +1845,7 @@ export class Engine {
     comp.borderPx = Math.max(1, Math.round(this.app.graphicsDevice.maxPixelRatio));
     if (!wasActive) this.view.frame.update();
     else comp.update();
-    this.pipStatus = { on: true, width: rw, height: rh, displayWidth: dispW, displayHeight: dispH, mode: pq.mode, reduced: perf || (pq.mode === 'custom' && rw < dispW) };
+    this.pipStatus = { on: true, width: rw, height: rh, displayWidth: dispW, displayHeight: dispH, mode: pq.mode, reduced: perf || (pq.mode === 'custom' && rw < dispW), box: { x: rect[0], y: 1 - rect[1] - rect[3], w: rect[2], h: rect[3] } };
   }
 
   /** Rough editor EV so auto exposure starts in the right range. */

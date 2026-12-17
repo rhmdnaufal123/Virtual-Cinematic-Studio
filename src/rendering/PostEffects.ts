@@ -422,15 +422,21 @@ export class PipCompositeEffect extends CameraFrameEffect {
   outputSize: [number, number] = [1, 1];
   private r = new Float32Array(4);
   private b = new Float32Array(4);
+  /** WebGPU render targets are top-origin: the compose pass's uv runs from the top there */
+  private topOrigin: boolean;
   constructor(device: GraphicsDevice) {
     super(device, 'pipComposite', { slot: 'ldr', glsl: pipGlsl, wgsl: pipWgsl });
     this.enabled = false;
+    this.topOrigin = !!device.isWebGPU;
   }
   get active() {
     return this.enabled && !!this.texture;
   }
   update() {
     this.r.set(this.rect);
+    // rect is given y-from-the-bottom; on WebGPU the compose uv is y-from-the-top, so flip it there
+    // (without this the PiP was drawn mirrored to the other half of the view from its label)
+    if (this.topOrigin) this.r[1] = 1 - this.rect[1] - this.rect[3];
     this.b[0] = this.borderPx / Math.max(1, this.outputSize[0]);
     this.b[1] = this.borderPx / Math.max(1, this.outputSize[1]);
     this.b[2] = 0.18;

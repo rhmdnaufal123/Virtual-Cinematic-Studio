@@ -11,6 +11,7 @@ import { WS_PANELS, WsPanelContent, panelMeta } from './panels';
 import { Sheet, SectionJump } from './Sheet';
 import { applySplit, splitFor, useWorkspace, type SplitPreset, type WsPanel } from './workspace';
 import { openInspector, openPanel, openTimeline } from './routing';
+import { COMPACT_STICK, stickPx, useCompactViewport } from '../viewport/viewportSize';
 
 /**
  * Tablet studio. Landscape: the viewport dominates; a panel rail on the left opens one library
@@ -269,22 +270,23 @@ export function TabletTimelineDock({ maxH }: { maxH: number }) {
  * Contextual bottom toolbar: what can be done with the selection (frame, properties, key,
  * snap, duplicate, delete), or — with nothing selected — add a camera, open the library or the timeline.
  */
-export function ContextBar() {
+export function ContextBar({ compact = false }: { compact?: boolean }) {
   const sel = useEditor((s) => s.selection);
   const kind = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.kind ?? null : null));
   const name = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.name ?? '' : s.selection.length ? `${s.selection.length} objects` : ''));
+  // compact (small viewport): icon-only 40 px buttons, the label stays as the tooltip / accessible name
   const btn = (icon: string, label: string, run: () => void, testid: string, danger?: boolean) => (
-    <button key={testid} type="button" onClick={run} data-testid={testid} title={label} className={cx('ib flex h-11 min-w-[52px] shrink-0 flex-col items-center justify-center rounded-lg px-1.5 text-[10px]', danger ? 'text-red-300 active:bg-red-500/20' : 'text-ink-100 active:bg-ink-700')}>
-      <Icon name={icon} size={17} />
-      {label}
+    <button key={testid} type="button" onClick={run} data-testid={testid} title={label} aria-label={label} className={cx('ib flex shrink-0 flex-col items-center justify-center rounded-lg', compact ? 'h-10 w-10' : 'h-11 min-w-[52px] px-1.5 text-[10px]', danger ? 'text-red-300 active:bg-red-500/20' : 'text-ink-100 active:bg-ink-700')}>
+      <Icon name={icon} size={compact ? 18 : 17} />
+      {!compact && label}
     </button>
   );
   const s = useEditor.getState();
   return (
-    <div className="pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-2xl border border-ink-700 bg-ink-900/92 p-1 shadow-xl backdrop-blur [scrollbar-width:none]" role="toolbar" aria-label={sel.length ? `${name} actions` : 'Quick actions'} data-testid="context-bar" data-joy-zone="context-bar">
+    <div className={cx('pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto border border-ink-700 bg-ink-900/92 shadow-xl backdrop-blur [scrollbar-width:none]', compact ? 'rounded-xl p-0.5' : 'rounded-2xl p-1')} role="toolbar" aria-label={sel.length ? `${name} actions` : 'Quick actions'} data-testid="context-bar" data-compact={compact || undefined} data-joy-zone="context-bar">
       {sel.length ? (
         <>
-          <span className="max-w-[120px] shrink-0 truncate px-2 text-[11px] font-semibold text-accent">{name}</span>
+          <span className={cx('shrink-0 truncate font-semibold text-accent', compact ? 'max-w-[72px] px-1.5 text-[10px]' : 'max-w-[120px] px-2 text-[11px]')} title={name}>{name}</span>
           {btn('focus', 'Frame', focusSelection, 'ctx-frame')}
           {btn('settings', 'Properties', openInspector, 'ctx-props')}
           {kind === 'camera' && btn('camera', 'Look', () => (s.setActiveCamera(sel[0]), s.setViewMode('camera')), 'ctx-look')}
@@ -310,24 +312,30 @@ export function TabletViewportOverlay() {
   const camBar = useWorkspace((s) => s.tablet.camBar);
   const setTablet = useWorkspace((s) => s.setTablet);
   const joysticks = useEditor((s) => s.ui.joysticks);
+  const stickScale = useWorkspace((s) => s.tablet.sticks.scale);
+  const compact = useCompactViewport();
   const ref = useRef<HTMLDivElement>(null);
   useTopInset(ref);
+  // the action bar sits just above the sticks (their height follows the stick scale), not at a fixed 10.5rem
+  const ctxBottom = joysticks ? `calc(max(1rem, env(safe-area-inset-bottom)) + ${stickPx(stickScale * (compact ? COMPACT_STICK : 1)) + 8}px)` : 'calc(0.75rem + env(safe-area-inset-bottom))';
   return (
     <>
-      <div ref={ref} className="pointer-events-none absolute inset-x-2 top-[3.9rem] z-20 flex justify-center" data-joy-zone="camera-bar">
+      {/* below the viewport toolbar, however tall it wraps (--vp-tb is measured by the toolbar) */}
+      <div ref={ref} className="pointer-events-none absolute inset-x-2 top-[calc(var(--vp-tb,3.4rem)+6px)] z-20 flex justify-center" data-joy-zone="camera-bar" data-compact={compact || undefined}>
         <div className="flex max-w-full items-start gap-1">
-          <button type="button" aria-expanded={camBar} title={camBar ? 'Hide camera controls' : 'Show camera controls'} onClick={() => setTablet({ camBar: !camBar })} className="pointer-events-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-ink-700 bg-ink-900/90 text-ink-200 shadow-lg backdrop-blur" data-testid="cam-bar-toggle">
+          <button type="button" aria-expanded={camBar} title={camBar ? 'Hide camera controls' : 'Show camera controls'} onClick={() => setTablet({ camBar: !camBar })} className={cx('pointer-events-auto grid shrink-0 place-items-center rounded-xl border border-ink-700 bg-ink-900/90 text-ink-200 shadow-lg backdrop-blur', compact ? 'h-9 w-9' : 'h-10 w-10')} data-testid="cam-bar-toggle">
             <Icon name={camBar ? 'chevdown' : 'camera'} size={16} />
           </button>
           {camBar && (
             <div className="min-w-0">
-              <CameraControlsBar layout="tablet" floating />
+              {/* small viewport: the short (icon) strip; manual focus and key navigation stay under "More" */}
+              <CameraControlsBar layout={compact ? 'phone' : 'tablet'} floating />
             </div>
           )}
         </div>
       </div>
-      <div className={cx('pointer-events-none absolute inset-x-0 z-20 flex justify-center px-2', joysticks ? 'bottom-[calc(10.5rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(0.75rem+env(safe-area-inset-bottom))]')}>
-        <ContextBar />
+      <div className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-2" style={{ bottom: ctxBottom }}>
+        <ContextBar compact={compact} />
       </div>
     </>
   );

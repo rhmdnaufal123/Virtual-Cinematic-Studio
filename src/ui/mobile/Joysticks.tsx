@@ -7,6 +7,8 @@ import { RIG_SPECS } from '@/camera/RigConstraints';
 import { RIG_LABELS } from '@/camera/CameraRig';
 import { useLayoutInfo } from '@/ui/adaptive/layoutMode';
 import { useWorkspace } from '@/ui/adaptive/workspace';
+import { COMPACT_STICK, holdPx, useCompactViewport } from '@/ui/viewport/viewportSize';
+import { cx } from '@/ui/components/ui';
 
 /** One virtual thumb-stick writing a −1..1 vector into the navigation input. */
 function Stick({ side, label, onChange, scale = 1, disabled }: { side: 'left' | 'right'; label: string; onChange: (x: number, y: number) => void; scale?: number; disabled?: boolean }) {
@@ -63,15 +65,16 @@ function Stick({ side, label, onChange, scale = 1, disabled }: { side: 'left' | 
   );
 }
 
-/** A 44 px hold button that writes `v` into an input while pressed. */
-function Hold({ label, title, onHold, disabled }: { label: ReactNode; title: string; onHold: (v: number) => void; disabled?: boolean }) {
+/** A 44 px (38 px in a compact viewport) hold button that writes `v` into an input while pressed. */
+function Hold({ label, title, onHold, disabled, size = 44 }: { label: ReactNode; title: string; onHold: (v: number) => void; disabled?: boolean; size?: number }) {
   return (
     <button
       type="button"
       disabled={disabled}
       title={title}
       aria-label={title}
-      className="h-[44px] w-[44px] touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
+      style={{ width: size, height: size }}
+      className="touch-none select-none rounded-full border border-white/20 bg-black/30 text-[12px] text-white/80 backdrop-blur-sm active:bg-accent/40 disabled:opacity-30"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         onHold(1);
@@ -113,26 +116,30 @@ export function Joysticks() {
     const n = nav();
     if (n) n.input[k] = v;
   };
-  const sc = layout.scale;
+  // a small viewport (iPad with the library and inspector docked) gets smaller sticks and buttons
+  const compact = useCompactViewport() && plat === 'tablet';
+  const sc = layout.scale * (compact ? COMPACT_STICK : 1);
+  const hp = holdPx(compact);
+  const bg = compact ? 'gap-1.5' : 'gap-2';
   const gap = Math.round(8 * sc);
   const leftGroup = (
     <>
       <Stick side="left" scale={sc} disabled={arranging} label={spec?.move === 'locked' ? 'locked' : spec?.move === 'arm' ? 'arm' : 'move'} onChange={(x, y) => nav() && (nav()!.input.joyMove = { x, y })} />
-      <div className="pointer-events-auto flex flex-col gap-2" data-joy-zone="buttons-left">
-        <Hold label="▲" title={spec?.move === 'locked' ? 'Raise centre column' : spec?.move === 'arm' ? 'Boom up' : 'Move up (pedestal)'} onHold={(v) => set('up', v)} disabled={arranging || spec?.move === 'rail'} />
-        <Hold label="▼" title={spec?.move === 'locked' ? 'Lower centre column' : spec?.move === 'arm' ? 'Boom down' : 'Move down (pedestal)'} onHold={(v) => set('down', v)} disabled={arranging || spec?.move === 'rail'} />
+      <div className={cx('pointer-events-auto flex flex-col', bg)} data-joy-zone="buttons-left">
+        <Hold label="▲" size={hp} title={spec?.move === 'locked' ? 'Raise centre column' : spec?.move === 'arm' ? 'Boom up' : 'Move up (pedestal)'} onHold={(v) => set('up', v)} disabled={arranging || spec?.move === 'rail'} />
+        <Hold label="▼" size={hp} title={spec?.move === 'locked' ? 'Lower centre column' : spec?.move === 'arm' ? 'Boom down' : 'Move down (pedestal)'} onHold={(v) => set('down', v)} disabled={arranging || spec?.move === 'rail'} />
       </div>
     </>
   );
   const rightButtons = (
-    <div className="pointer-events-auto flex flex-col gap-2" data-joy-zone="buttons-right">
-      <div className="flex gap-2">
-        <Hold label="⟲" title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll left'} onHold={(v) => set('roll', -v)} disabled={arranging || !!rollLocked} />
-        <Hold label="⟳" title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll right'} onHold={(v) => set('roll', v)} disabled={arranging || !!rollLocked} />
+    <div className={cx('pointer-events-auto flex flex-col', bg)} data-joy-zone="buttons-right">
+      <div className={cx('flex', bg)}>
+        <Hold label="⟲" size={hp} title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll left'} onHold={(v) => set('roll', -v)} disabled={arranging || !!rollLocked} />
+        <Hold label="⟳" size={hp} title={rollLocked ? 'Roll (locked on this rig — unlock in the inspector)' : 'Roll right'} onHold={(v) => set('roll', v)} disabled={arranging || !!rollLocked} />
       </div>
-      <div className="flex gap-2">
-        <Hold label="−" title={piloting ? 'Zoom out (zoom lenses)' : 'Dolly back'} onHold={(v) => set('zoom', -v)} disabled={arranging} />
-        <Hold label="+" title={piloting ? 'Zoom in (zoom lenses)' : 'Dolly in'} onHold={(v) => set('zoom', v)} disabled={arranging} />
+      <div className={cx('flex', bg)}>
+        <Hold label="−" size={hp} title={piloting ? 'Zoom out (zoom lenses)' : 'Dolly back'} onHold={(v) => set('zoom', -v)} disabled={arranging} />
+        <Hold label="+" size={hp} title={piloting ? 'Zoom in (zoom lenses)' : 'Dolly in'} onHold={(v) => set('zoom', v)} disabled={arranging} />
       </div>
     </div>
   );
@@ -150,7 +157,7 @@ export function Joysticks() {
   return (
     <>
       <GimbalSpeed rigLabel={piloting ? RIG_LABELS[cam.data.rig] : undefined} reset={<ResetMenu piloting={piloting} />} />
-      <div ref={box} className="pointer-events-none absolute inset-0 z-20" data-testid="joysticks" data-one-handed={oh ? layout.hand : 'off'} data-arranging={arranging || undefined}>
+      <div ref={box} className="pointer-events-none absolute inset-0 z-20" data-testid="joysticks" data-compact={compact || undefined} data-one-handed={oh ? layout.hand : 'off'} data-arranging={arranging || undefined}>
         <StickGroup which="left" box={box} pos={layout.left} anchor={anchor('left')} gap={gap} arranging={arranging} onMove={(p) => useWorkspace.getState().setSticks(plat, { left: p })}>
           {leftGroup}
         </StickGroup>

@@ -3,6 +3,7 @@ import { Engine, type EngineStats, type GateRect } from "@/engine/Engine";
 import { engineRef } from "@/app/engineRef";
 import { useEditor } from "@/app/store";
 import { ViewportOverlay } from "./ViewportOverlay";
+import { useViewportProbe } from "./viewportSize";
 import { importFiles } from "@/assets/Importer";
 import {
   markWebgpuFailed,
@@ -21,6 +22,7 @@ const recentLosses: number[] = [];
  */
 export function Viewport({ onReady }: { onReady?: (e: Engine) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  useViewportProbe(hostRef);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<RendererReport | null>(null);
   const [stats, setStats] = useState<EngineStats | null>(null);

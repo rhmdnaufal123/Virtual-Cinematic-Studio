@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useEditor } from '@/app/store';
 import { engine } from '@/app/engineRef';
 import { cx } from '../components/ui';
@@ -20,9 +20,19 @@ export function PipLabel({ camName, top }: { camName: string; top: boolean }) {
     return () => clearInterval(t);
   }, []);
   const mode = st?.on ? st.mode : pq.mode;
+  // follow the box the engine actually drew the PiP in, and sit just outside it (under a PiP at
+  // the top, over one at the bottom) so the label never covers the picture; until the first PiP
+  // frame it falls back to the default corner
+  const box = st?.on ? st.box : undefined;
+  const atTop = box ? box.y < 0.5 : top;
+  const pos: CSSProperties | undefined = box
+    ? atTop
+      ? { right: `${(1 - box.x - box.w) * 100}%`, top: `calc(${(box.y + box.h) * 100}% + 3px)` }
+      : { right: `${(1 - box.x - box.w) * 100}%`, bottom: `calc(${(1 - box.y) * 100}% + 3px)` }
+    : undefined;
   return (
-    <div className={cx('pointer-events-auto absolute right-[1.2%] flex items-center gap-1 font-mono text-[10px] text-white/85 [text-shadow:0_1px_2px_#000]', top ? 'top-[calc(var(--vp-top,84px)+2px)]' : 'bottom-[3%] -translate-y-1')} data-testid="pip-label">
-      <span>PIP · {camName}</span>
+    <div className={cx('pointer-events-auto absolute flex max-w-[45%] items-center gap-1 font-mono text-[10px] text-white/85 [text-shadow:0_1px_2px_#000]', !box && 'right-[1.2%]', !box && (atTop ? 'top-[calc(var(--vp-top,84px)+2px)]' : 'bottom-[3%] -translate-y-1'))} style={pos} data-testid="pip-label" data-pos={atTop ? 'top' : 'bottom'}>
+      <span className="truncate">PIP · {camName}</span>
       {st?.on && (
         <span className={cx('rounded px-1', st.reduced ? 'bg-amber-500/80 text-ink-950 [text-shadow:none]' : 'bg-emerald-600/70')} data-testid="pip-quality-badge" title={`Rendered at ${st.width}×${st.height} for a ${st.displayWidth}×${st.displayHeight} px PiP`}>
           {mode === 'match' ? 'MATCH' : mode === 'performance' ? 'REDUCED' : st.reduced ? `${st.width}p REDUCED` : `${st.width}×${st.height}`}
@@ -32,7 +42,7 @@ export function PipLabel({ camName, top }: { camName: string; top: boolean }) {
         ⚙
       </button>
       {open && (
-        <div className={cx('absolute right-0 z-30 w-64 rounded-lg border border-white/15 bg-ink-900/95 p-2 text-[11px] text-ink-100 shadow-2xl [text-shadow:none]', top ? 'top-7' : 'bottom-7')} role="dialog" aria-label="PiP quality" data-testid="pip-settings-menu">
+        <div className={cx('absolute right-0 z-30 w-64 rounded-lg border border-white/15 bg-ink-900/95 p-2 text-[11px] text-ink-100 shadow-2xl [text-shadow:none]', atTop ? 'top-7' : 'bottom-7')} role="dialog" aria-label="PiP quality" data-testid="pip-settings-menu">
           <div className="mb-1 font-sans text-[11px] font-semibold uppercase tracking-wider text-ink-300">PiP quality</div>
           {(
             [

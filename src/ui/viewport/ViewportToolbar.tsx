@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditor, SPEED_VALUES, type SnapModeId, type SpeedPreset, type ViewMode } from '@/app/store';
 import { ALIGN_MODES, FEATURE_MODES, SNAP_MODE_LABELS, TARGET_MODES, normaliseModes } from '@/engine/SurfaceSnap';
@@ -17,8 +18,26 @@ export function ViewportToolbar({ compact }: { compact: boolean }) {
   const mode = s.gizmoMode;
   const scene = s.scene();
   const cams = scene.order.map((id) => scene.objects[id]).filter((o) => o?.kind === 'camera');
+  // its bottom edge (px from the viewport top) as --vp-tb: the camera strip below starts there
+  // instead of at a fixed offset that the toolbar overlapped when it wrapped or was scaled up
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const host = el?.parentElement;
+    if (!el || !host) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--vp-tb', `${Math.round(el.getBoundingClientRect().bottom - host.getBoundingClientRect().top)}px`);
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(host);
+    measure();
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--vp-tb');
+    };
+  }, []);
   return (
-    <div className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-start justify-between gap-2" data-testid="viewport-toolbar">
+    <div ref={ref} className="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-wrap items-start justify-between gap-2" data-testid="viewport-toolbar">
       <div className="pointer-events-auto flex flex-wrap items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900/90 p-0.5 shadow-lg backdrop-blur">
         <IconButton icon="cursor" title="Select (Q)" active={mode === 'select'} onClick={() => s.setGizmoMode('select')} />
         <IconButton icon="move" title="Move (W)" active={mode === 'translate'} onClick={() => s.setGizmoMode('translate')} />
