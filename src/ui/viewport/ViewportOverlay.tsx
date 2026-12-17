@@ -1,6 +1,6 @@
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { PipLabel } from './PipControls';
-import { ExposureMeterOverlay } from './ExposureMeter';
+import { ExposureMeterOverlay, MiniExposureMeter } from './ExposureMeter';
 import { useEffect, useState } from 'react';
 import { cx } from '@/ui/components/ui';
 import type { EngineStats, GateRect } from '@/engine/Engine';
@@ -72,9 +72,14 @@ export function ViewportOverlay({ stats, gate }: { stats: EngineStats | null; ga
   const g = camMode && gate ? gate : null;
   const roll = cam?.transform.rotation[2] ?? 0;
 
+  // the full meter panel already shows the scale: the small one then steps aside
+  const mini = overlays.meterMini && !overlays.exposureMeter;
   const hudLine = camMode && cam && optics ? (
     <>
-      {frameToTimecode(frame, scene.timeline.fps)} · HFOV {optics.fov.horizontal.toFixed(1)}° · DOF {formatDistance(optics.dof.nearM)}–{Number.isFinite(optics.dof.farM) ? formatDistance(optics.dof.farM) : '∞'}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+      <span>{frameToTimecode(frame, scene.timeline.fps)} · HFOV {optics.fov.horizontal.toFixed(1)}° · DOF {formatDistance(optics.dof.nearM)}–{Number.isFinite(optics.dof.farM) ? formatDistance(optics.dof.farM) : '∞'}</span>
+      {mini && <MiniExposureMeter cameraId={cam.id} />}
+      </div>
       {optics.warnings.length > 0 && <div className="mt-0.5 text-amber-300">⚠ {optics.warnings[0]}</div>}
     </>
   ) : null;

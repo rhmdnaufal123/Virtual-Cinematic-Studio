@@ -46,6 +46,8 @@ export interface Overlays {
   zebras: boolean;
   /** Camera view only: exposure meter read from the rendered frame. */
   exposureMeter: boolean;
+  /** Camera view only: small viewfinder-style meter scale (−3 … +3) in the HUD, same reading. */
+  meterMini: boolean;
   /** Camera view only: luminance + RGB histogram of the displayed frame. */
   histogram: boolean;
   /** Camera view only: false-colour bands of the displayed signal. */
@@ -445,6 +447,7 @@ export const useEditor = create<EditorState>()(
       focusPeaking: false,
       zebras: false,
       exposureMeter: false,
+      meterMini: true,
       histogram: false,
       falseColor: false,
       clipWarning: false,

@@ -246,10 +246,25 @@ ring that follows the ground shows the radius. Each stroke is one undo step.
   −6°) instead of bottoming out at ~240 lx. Helper lines are drawn exposure-independent so they
   keep their colours at night.
 
+### Viewfinder meter scale (camera view, on by default; overlays → *Viewfinder meter scale*)
+
+A small exposure level scale like the one in a camera's viewfinder info line —
+`-3 · · 2 · · 1 · · 0 · · 1 · · 2 · · +3` with ⅓-stop ticks and a pointer — sits in the camera
+HUD's info line (next to timecode · HFOV · DOF: at the bottom of the view, or under the top HUD
+when the on-screen sticks are on). It shows the same reading as the full meter below (rendered
+frame, current metering mode), so it follows the lights, the sky / environment and the camera's
+ISO, shutter, T-stop and ND: checked headless, ISO 100 → 400 moved it +2.00 and +2 stops of ND
+moved it −2.00. `MM` = manual exposure (the pointer is the metered offset), `AE` = auto exposure.
+The value is white within ±0.5 stop, red over, blue under; beyond ±3 a blinking arrow replaces
+the pointer at that end. Without a reading for the active camera from the last 3 s it shows no
+pointer and "—" (never a value derived from the settings alone). Tap it to open the full
+Exposure meter; while that panel is open the small scale steps aside. Keeping it on keeps the
+meter's tiny passes running (every ~6 frames, async readback).
+
 ### Exposure meter (camera view → top bar overlays → *Exposure meter*; `src/rendering/ExposureMeter.ts`)
 
 The meter reads the rendered camera frame, not the settings. A `CameraFrame` effect (only
-built and run while the meter or histogram is shown; otherwise it adds no passes) downsamples
+built and run while the meter, the viewfinder scale or the histogram is shown; otherwise it adds no passes) downsamples
 the frame every ~6 frames to a 96×54 grid twice:
 
 * **linear**: the HDR scene colour before tone mapping × the exposure the renderer applied

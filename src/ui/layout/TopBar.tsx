@@ -30,6 +30,7 @@ const OVERLAY_LABELS: Array<[keyof Overlays, string]> = [
   ['focusPeaking', 'Focus peaking (camera view)'],
   ['zebras', 'Zebras 95% (camera view)'],
   ['exposureMeter', 'Exposure meter (camera view)'],
+  ['meterMini', 'Viewfinder meter scale (camera view)'],
   ['histogram', 'Histogram (camera view)'],
   ['falseColor', 'False color (camera view)'],
   ['clipWarning', 'Highlight clip warning (camera view)'],

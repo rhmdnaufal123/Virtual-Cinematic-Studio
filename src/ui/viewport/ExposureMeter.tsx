@@ -216,3 +216,59 @@ function FalseColorLegend() {
     </div>
   );
 }
+
+/**
+ * Small viewfinder-style meter, like the exposure level scale in a cinema / stills camera's
+ * info line: −3 · · 2 · · 1 · · 0 · · 1 · · 2 · · +3 with a pointer at the metered offset. Same
+ * reading as the full meter (the rendered frame, metering mode from the meter settings), so it
+ * moves with the lights, the environment and the camera's ISO / shutter / T-stop / ND. Shows no
+ * pointer while there is no fresh reading for this camera, never a made-up value. Tap → the full
+ * Exposure meter panel.
+ */
+export function MiniExposureMeter({ cameraId }: { cameraId: string }) {
+  const mode = useEditor((s) => s.meter.mode);
+  const setOverlay = useEditor((s) => s.setOverlay);
+  const r = useReading(true);
+  const fresh = r && r.cameraId === cameraId && r.ageMs < 3000 ? r : null;
+  const off = fresh ? fresh.offset : null;
+  const W = 150;
+  const pad = 8;
+  const x = (v: number) => pad + ((Math.max(-3, Math.min(3, v)) + 3) / 6) * (W - 2 * pad);
+  const short = MODES.find((m) => m.value === mode)?.short ?? 'EVAL';
+  const label = off == null ? 'Exposure meter: measuring' : `Exposure ${off >= 0 ? '+' : ''}${off.toFixed(1)} EV (${short}${fresh!.auto ? ', auto exposure' : ''}) — open the exposure meter`;
+  const tone = off == null ? 'text-white/60' : off > PROPER_TOLERANCE ? 'text-red-300' : off < -PROPER_TOLERANCE ? 'text-sky-300' : 'text-white';
+  return (
+    <button
+      type="button"
+      onClick={() => setOverlay('exposureMeter', true)}
+      className="pointer-events-auto inline-flex items-center gap-1.5 rounded px-0.5 align-middle hover:bg-white/10"
+      title={label}
+      aria-label={label}
+      data-testid="meter-mini"
+      data-offset={off == null ? '' : off.toFixed(2)}
+      data-status={fresh?.status ?? 'none'}
+    >
+      <span className="text-[9px] text-white/70">{fresh?.auto ? 'AE' : 'MM'}</span>
+      <svg width={W} height={22} viewBox={`0 0 ${W} 22`} className="block overflow-visible" aria-hidden="true">
+        {/* numbers: −3 2 1 0 1 2 +3, like the camera scale */}
+        {[-3, -2, -1, 0, 1, 2, 3].map((v) => (
+          <text key={v} x={x(v)} y={8} textAnchor="middle" fontSize={8} fill="white" fillOpacity={0.9}>
+            {v === -3 ? '-3' : v === 3 ? '+3' : Math.abs(v)}
+          </text>
+        ))}
+        {/* 1/3-stop ticks, whole stops taller */}
+        {Array.from({ length: 19 }, (_, i) => -3 + i / 3).map((v) => {
+          const whole = Math.abs(v - Math.round(v)) < 1e-6;
+          return <line key={v} x1={x(v)} x2={x(v)} y1={whole ? 10 : 11.5} y2={14} stroke="white" strokeOpacity={whole ? 0.9 : 0.6} strokeWidth={1} />;
+        })}
+        <line x1={x(-3)} x2={x(3)} y1={14} y2={14} stroke="white" strokeOpacity={0.6} strokeWidth={1} />
+        {off != null && Math.abs(off) <= 3 && <path d={`M ${x(off)} 15 l -3.5 6 h 7 z`} fill="white" data-testid="meter-mini-pointer" />}
+        {off != null && off < -3 && <path d={`M ${x(-3) - 6} 18 l 5 -3.5 v 7 z`} fill="#7dd3fc" className="animate-pulse" />}
+        {off != null && off > 3 && <path d={`M ${x(3) + 6} 18 l -5 -3.5 v 7 z`} fill="#fca5a5" className="animate-pulse" />}
+      </svg>
+      <span className={cx('w-[34px] text-right text-[10px] tabular-nums', tone)} data-testid="meter-mini-value">
+        {off == null ? '—' : `${off >= 0 ? '+' : ''}${off.toFixed(1)}`}
+      </span>
+    </button>
+  );
+}

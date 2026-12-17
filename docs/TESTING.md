@@ -157,6 +157,13 @@ Done with Playwright during development; screenshots were inspected, not only sa
   inspector `scrollWidth == clientWidth` (271 / 226 px) and a sideways scroll attempt stays at 0
   for camera, light and character inspectors. Adaptive 54/54, Customize UI 38/38, PiP 2/2.
 
+- **Viewfinder meter scale** (`meterMini`, desktop 1440×900 + iPad 11 landscape with sticks):
+  shown in camera view with a pointer once the first reading arrives (~3 s on SwiftShader);
+  manual ISO 100 → 400 moved it +2.00 stops, ND +2 moved it −2.00, equal to the engine's meter
+  reading; tapping it opens the full meter (and it steps aside), closing brings it back, the
+  overlay toggle hides it; on the iPad it sits under the top HUD, inside the viewport, overlapping
+  no control; a +4 EV frame shows the red end arrow instead of a pointer. 11/11, no page errors.
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).
