@@ -197,6 +197,16 @@ Done with Playwright during development; screenshots were inspected, not only sa
   equivalent form) were aimed at the camera and checked by the beam direction of the light
   component: before the fix the beam pointed away (dot −0.994); now 18/18 at dot 1.000.
   `tests/aim-math.test.ts` (11).
+* **Android APK** (`docs/ANDROID.md`): `assembleRelease` with Capacitor 9 / AGP 9.4 / SDK 37;
+  `apksigner verify`: v2 signature, CN=Virtual Cinematic Studio; `aapt2 dump badging`:
+  app.vcstudio.previs, minSdk 26, target 37, requires GLES 3.0; web build in assets/public.
+  Emulator (Android 15 x86_64, no KVM: software CPU + SwiftShader, WebView 124): installs,
+  launches, Capacitor registers App / Filesystem / Share / SystemBars and loads https://localhost;
+  the first launch lost the page renderer (SIGTRAP inside the WebView) and, unhandled, took the
+  app down — now handled (reload, crash-loop guard). Beyond that the emulator was too slow to run
+  the page (system-wide ANRs), so nothing inside the WebView was verified on Android. Desktop
+  Chromium: the browser download path is unchanged (`downloadBlob` → download event).
+  `tests/android-platform.test.ts` (2: picker filter outside the app, chunked base64 == whole).
 * **Night / dusk sky** (scratch `nightsky.cjs`, `dusk.cjs`): City Street, flat clouds 0.3,
   camera looking up. Before: at 22:00 the night clouds' light was 0.03 units against a 1.4e-5
   sky (grey sky, buildings lit white through the sky lighting, star blobs); with the user's

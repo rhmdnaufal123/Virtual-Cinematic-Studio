@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { pickerAccept } from '@/platform/Android';
 import { useEditor } from '@/app/store';
 import { downloadBlob } from '@/project/FileSave';
 import { Button, Modal, Row, Select, Slider, Toggle, cx } from '../components/ui';
@@ -185,7 +186,7 @@ export function CustomizeUiDialog() {
               <input
                 ref={fileRef}
                 type="file"
-                accept="application/json,.json"
+                accept={pickerAccept('application/json,.json')}
                 hidden
                 onChange={async (e) => {
                   const f = e.target.files?.[0];

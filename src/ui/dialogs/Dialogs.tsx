@@ -1,4 +1,5 @@
 import { DRS_FIXED, drsMode, withDrsMode, type DrsMode } from '@/engine/PerformanceManager';
+import { pickerAccept } from '@/platform/Android';
 import { ProfileDialog, ProjectSettingsDialog, RenderPreviewDialog } from './ExtraDialogs';
 import { SketchfabBrowser } from './SketchfabBrowser';
 import { CustomizeUiDialog } from './CustomizeUiDialog';
@@ -577,7 +578,7 @@ export function ProjectDialog() {
               </Button>
               <Button onClick={exportProjectJson}>Export JSON</Button>
               <Button onClick={() => void exportProjectZip()}>Export ZIP (with assets)</Button>
-              <input ref={file} type="file" accept=".json,.zip" className="hidden" onChange={(e) => e.target.files?.[0] && void importProjectFile(e.target.files[0]).catch((err) => S().toast(err.message, 'error'))} />
+              <input ref={file} type="file" accept={pickerAccept('.json,.zip')} className="hidden" onChange={(e) => e.target.files?.[0] && void importProjectFile(e.target.files[0]).catch((err) => S().toast(err.message, 'error'))} />
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
               {list.map((p) => (

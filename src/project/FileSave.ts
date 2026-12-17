@@ -1,4 +1,5 @@
 import { isIOS, isStandalone } from '@/app/pwa';
+import { isAndroidApp, saveToDocuments, shareSaved, type SavedFile } from '@/platform/Android';
 
 /**
  * Saving generated files (renders, storyboards, project files).
@@ -8,11 +9,15 @@ import { isIOS, isStandalone } from '@/app/pwa';
  * preview with no way back into the app, so files go through the share sheet instead
  * ("Save to Files", AirDrop, Mail …). The share sheet needs a fresh tap: after a long render the
  * tap that started it has expired, so the file waits in a "Save" card until the user taps it.
+ * Android app (WebView): no downloads at all, so the file is written to
+ * Documents/Virtual Cinematic Studio and the card offers the Android share sheet.
  */
 
 export interface PendingFile {
   file: File;
   url: string;
+  /** Android app: where the file was written */
+  saved?: SavedFile;
 }
 
 let pending: PendingFile | null = null;
@@ -45,6 +50,10 @@ function useShareSheet(file: File): boolean {
 /** Opens the share sheet for the pending file. Call from a tap handler. */
 export async function sharePendingFile(): Promise<void> {
   if (!pending) return;
+  if (pending.saved) {
+    await shareSaved(pending.saved);
+    return;
+  }
   try {
     await navigator.share({ files: [pending.file] });
     clearPendingFile();
@@ -65,8 +74,25 @@ function anchorDownload(blob: Blob, fileName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+function saveOnAndroid(file: File) {
+  saveToDocuments(file, file.name)
+    .then((saved) => {
+      if (pending) URL.revokeObjectURL(pending.url);
+      pending = { file, url: URL.createObjectURL(file), saved };
+      emit();
+    })
+    .catch(async (e: Error) => {
+      const { useEditor } = await import('@/app/store');
+      useEditor.getState().toast(`Could not save ${file.name}: ${e.message}`, 'error', 8000);
+    });
+}
+
 export function downloadBlob(blob: Blob, fileName: string) {
   const file = new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
+  if (isAndroidApp()) {
+    saveOnAndroid(file);
+    return;
+  }
   if (!useShareSheet(file)) {
     anchorDownload(blob, fileName);
     return;

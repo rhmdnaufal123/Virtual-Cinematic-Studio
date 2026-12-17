@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pickerAccept } from '@/platform/Android';
 import { discardOriginal, hasOriginal, restoreFullResolution } from '@/assets/FullResolution';
 import { useEditor } from '@/app/store';
 import { ACCEPT, importFiles, placeAsset, type ImportResult } from '@/assets/Importer';
@@ -82,7 +83,7 @@ export function ImportDropZone() {
         <Icon name="upload" size={20} className="mb-1 text-ink-300" />
         {imp.busy ? 'Importing…' : 'Drop files here or click to browse'}
         <div className="mt-1 text-[10px] text-ink-400">GLB · glTF (+bin/textures) · OBJ+MTL · STL · PLY (mesh or Gaussian splat) · SOG · HDR · PNG/JPG/WebP/KTX2 · MP3/WAV/OGG · ZIP · project JSON</div>
-        <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => void imp.run(Array.from(e.target.files ?? []))} />
+        <input ref={input} type="file" multiple accept={pickerAccept(ACCEPT)} className="hidden" onChange={(e) => void imp.run(Array.from(e.target.files ?? []))} />
       </div>
       <ImportResults results={imp.results} onClear={imp.clear} />
     </div>
