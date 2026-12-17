@@ -12,16 +12,26 @@ import { defaultFx } from './LedFx';
 export type FixtureModel =
   | 'panel' | 'cob' | 'fresnel' | 'tube' | 'softbox' | 'lantern' | 'beauty-dish' | 'ring' | 'hmi' | 'sun' | 'bulb' | 'practical'
   // LED & RGB category
-  | 'strip' | 'neon-sign' | 'floor-bar' | 'hex-panel' | 'accent' | 'sconce' | 'table-lamp' | 'floor-lamp' | 'pendant' | 'ceiling-lamp';
+  | 'strip' | 'neon-sign' | 'floor-bar' | 'hex-panel' | 'accent' | 'sconce' | 'table-lamp' | 'floor-lamp' | 'pendant' | 'ceiling-lamp'
+  // stage
+  | 'moving-beam' | 'moving-spot' | 'moving-wash' | 'moving-bar' | 'followspot' | 'par-can' | 'profile' | 'strobe' | 'blinder' | 'batten';
 
-export type FixtureCategory = 'studio' | 'led-strip' | 'rgb' | 'decor';
+export type FixtureCategory = 'studio' | 'led-strip' | 'rgb' | 'decor' | 'stage';
 
 export const FIXTURE_CATEGORIES: Array<{ id: FixtureCategory; label: string }> = [
   { id: 'studio', label: 'Film & studio' },
   { id: 'led-strip', label: 'LED strips' },
   { id: 'rgb', label: 'RGB fixtures' },
-  { id: 'decor', label: 'Decorative' }
+  { id: 'decor', label: 'Decorative' },
+  { id: 'stage', label: 'Stage & concert' }
 ];
+
+/** Motorised yoke of a moving-head fixture: ± pan / tilt range (degrees) and the tilt axis height above the base (m). */
+export interface HeadSpec {
+  pan: number;
+  tilt: number;
+  pivot: number;
+}
 
 export interface Fixture {
   id: string;
@@ -52,6 +62,8 @@ export interface Fixture {
   mount?: { y: number; pitch?: number };
   /** Gets a light stand when free-standing (studio heads). */
   stand: boolean;
+  /** Moving head: pan / tilt yoke driven by programs (see lighting/MovingHead). */
+  head?: HeadSpec;
 }
 
 type FixtureIn = Omit<Fixture, 'category' | 'watts' | 'stand'> & Partial<Pick<Fixture, 'category' | 'watts' | 'stand'>>;
@@ -60,6 +72,9 @@ const mk = (f: FixtureIn): Fixture => ({ category: 'studio', watts: null, stand:
 const strip = (over: Partial<LedShape>): LedShape => ({ shape: 'line', length: 2, height: 0.5, pixels: 1, lights: 3, profile: 'tape', width: 0.012, ...over });
 /** LED fixtures: generic classes, outputs are typical values for the class (not product data). */
 const led = (f: Omit<FixtureIn, 'manufacturer' | 'productUrl' | 'stand'>) => mk({ manufacturer: null, productUrl: null, stand: false, ...f });
+
+/** Stage fixtures: generic classes (no manufacturer), spot type, no light stand unless asked. */
+const stage = (f: Omit<FixtureIn, 'manufacturer' | 'productUrl' | 'lightType' | 'category'> & { stand?: boolean }) => mk({ manufacturer: null, productUrl: null, lightType: 'spot', category: 'stage', stand: false, ...f });
 
 export const FIXTURES: Fixture[] = [
   mk({ id: 'arri-skypanel-s60', name: 'ARRI SkyPanel S60-C', manufacturer: 'ARRI', productUrl: 'https://www.arri.com/en/lighting/led/skypanel', lightType: 'spot', model: 'panel', classOutputCd: 6000, beamAngle: 115, innerAngle: 60, kelvinRange: [2800, 10000], defaultKelvin: 5600, rgb: true, sizeM: 0.65, softness: 0.9 }),
@@ -112,6 +127,20 @@ export const FIXTURES: Fixture[] = [
   led({ id: 'deco-smart-bulb', name: 'Smart bulb (white + colour)', category: 'decor', model: 'bulb', lightType: 'point', classOutputCd: 80, beamAngle: 180, innerAngle: 90, kelvinRange: [2200, 6500], defaultKelvin: 2700, rgb: true, sizeM: 0.08, softness: 0.7, watts: 9, mount: { y: 1.8 } }),
   led({ id: 'deco-neon', name: 'Decorative neon ring 50 cm', category: 'decor', model: 'neon-sign', lightType: 'point', classOutputCd: 70, beamAngle: 180, innerAngle: 90, kelvinRange: null, defaultKelvin: 6500, rgb: true, sizeM: 0.5, softness: 1, watts: 8, color: '#ffb800', led: strip({ shape: 'circle', length: 0.5, lights: 2, profile: 'neon', width: 0.014 }), mount: { y: 1.7 } }),
   led({ id: 'deco-ambient-bar', name: 'Ambient light bar 60 cm', category: 'decor', model: 'strip', lightType: 'spot', classOutputCd: 180, beamAngle: 150, innerAngle: 90, kelvinRange: [2700, 6500], defaultKelvin: 4000, rgb: true, sizeM: 0.6, softness: 0.9, watts: 8, color: '#ff8a00', led: strip({ length: 0.6, lights: 1, profile: 'bar', width: 0.028 }), fx: { ...defaultFx('breathing'), speed: 0.12, depth: 0.5 }, mount: { y: 0.9 } }),
+  // ── stage & concert ── generic classes; outputs are typical class values, not product data
+  stage({ id: 'stage-beam', name: 'Moving head beam 230 W', model: 'moving-beam', classOutputCd: 2000000, beamAngle: 3, innerAngle: 1.5, kelvinRange: [7500, 7500], defaultKelvin: 7500, rgb: true, sizeM: 0.12, softness: 0.02, watts: 230, head: { pan: 270, tilt: 135, pivot: 0.33 } }),
+  stage({ id: 'stage-spot', name: 'Moving head spot 300 W LED', model: 'moving-spot', classOutputCd: 150000, beamAngle: 18, innerAngle: 12, kelvinRange: [7000, 7000], defaultKelvin: 7000, rgb: true, sizeM: 0.15, softness: 0.05, watts: 300, head: { pan: 270, tilt: 135, pivot: 0.38 } }),
+  stage({ id: 'stage-hybrid', name: 'Moving head hybrid 350 W (beam/spot/wash)', model: 'moving-spot', classOutputCd: 600000, beamAngle: 8, innerAngle: 5, kelvinRange: [7500, 7500], defaultKelvin: 7500, rgb: true, sizeM: 0.16, softness: 0.04, watts: 350, head: { pan: 270, tilt: 135, pivot: 0.4 } }),
+  stage({ id: 'stage-wash', name: 'Moving head wash 19×15 W RGBW', model: 'moving-wash', classOutputCd: 40000, beamAngle: 30, innerAngle: 15, kelvinRange: [2700, 8000], defaultKelvin: 6500, rgb: true, sizeM: 0.28, softness: 0.4, watts: 285, color: '#4f7dff', head: { pan: 270, tilt: 135, pivot: 0.3 } }),
+  stage({ id: 'stage-mini', name: 'Mini moving head 60 W', model: 'moving-spot', classOutputCd: 15000, beamAngle: 15, innerAngle: 9, kelvinRange: null, defaultKelvin: 7000, rgb: true, sizeM: 0.08, softness: 0.05, watts: 60, color: '#ff2d6f', head: { pan: 270, tilt: 120, pivot: 0.2 } }),
+  stage({ id: 'stage-bar', name: 'Moving LED bar 1 m (tilt only)', model: 'moving-bar', classOutputCd: 20000, beamAngle: 25, innerAngle: 10, kelvinRange: null, defaultKelvin: 6500, rgb: true, sizeM: 1, softness: 0.3, watts: 200, color: '#00d4ff', head: { pan: 0, tilt: 100, pivot: 0.14 } }),
+  stage({ id: 'stage-followspot', name: 'Followspot 1200 W (on stand)', model: 'followspot', classOutputCd: 400000, beamAngle: 10, innerAngle: 6, kelvinRange: [6000, 6000], defaultKelvin: 6000, rgb: false, sizeM: 0.22, softness: 0.05, watts: 1200, stand: true, mount: { y: 1.7 }, head: { pan: 180, tilt: 135, pivot: 0.22 } }),
+  stage({ id: 'stage-par-led', name: 'LED PAR 18×12 W RGBW', model: 'par-can', classOutputCd: 8000, beamAngle: 25, innerAngle: 12, kelvinRange: [2700, 8000], defaultKelvin: 5600, rgb: true, sizeM: 0.2, softness: 0.25, watts: 216, color: '#ff3b6b', mount: { y: 0.18, pitch: 40 } }),
+  stage({ id: 'stage-par64', name: 'PAR64 1 kW (medium flood)', model: 'par-can', classOutputCd: 125000, beamAngle: 24, innerAngle: 12, kelvinRange: [3200, 3200], defaultKelvin: 3200, rgb: false, sizeM: 0.21, softness: 0.2, watts: 1000, mount: { y: 0.18, pitch: 40 } }),
+  stage({ id: 'stage-profile', name: 'Ellipsoidal profile 750 W (26°)', model: 'profile', classOutputCd: 60000, beamAngle: 26, innerAngle: 20, kelvinRange: [3200, 3200], defaultKelvin: 3200, rgb: false, sizeM: 0.16, softness: 0.03, watts: 750, stand: true }),
+  stage({ id: 'stage-strobe', name: 'LED strobe panel', model: 'strobe', classOutputCd: 40000, beamAngle: 110, innerAngle: 60, kelvinRange: [6500, 6500], defaultKelvin: 6500, rgb: false, sizeM: 0.5, softness: 0.6, watts: 1000, mount: { y: 0.12, pitch: 25 } }),
+  stage({ id: 'stage-blinder', name: 'Audience blinder 2-lite', model: 'blinder', classOutputCd: 30000, beamAngle: 70, innerAngle: 35, kelvinRange: [3000, 3000], defaultKelvin: 3000, rgb: false, sizeM: 0.5, softness: 0.4, watts: 1300, mount: { y: 0.3, pitch: 15 } }),
+  stage({ id: 'stage-batten', name: 'LED batten 1 m RGB', model: 'batten', classOutputCd: 3000, beamAngle: 40, innerAngle: 20, kelvinRange: null, defaultKelvin: 6500, rgb: true, sizeM: 1, softness: 0.5, watts: 72, color: '#7c4dff', mount: { y: 0.08, pitch: 60 } }),
 ];
 
 export function getFixture(id: string): Fixture {

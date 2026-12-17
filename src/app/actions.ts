@@ -9,6 +9,8 @@ import { LIGHTING_TEMPLATES, buildLightingTemplate, type LightingTemplate } from
 import { RELIGHT_PRESET_LABELS, defaultEnvLighting, relightPresetEnv, type EnvLighting, type RelightPreset } from '@/lighting/EnvironmentRelight';
 import { PROJECT_TEMPLATES } from '@/project/Templates';
 import { getFixture } from '@/lighting/Fixtures';
+import { STAGE_RIGS, buildStageRig, followTargets } from '@/lighting/StageRigs';
+import { applyConsole, consoleTargets, type ConsoleOp, type ConsoleScope } from '@/lighting/StageConsole';
 import { resolveOptics } from '@/camera/CameraOptics';
 import { getCamera } from '@/camera/CameraDatabase';
 import { getLens, lensMaxAperture, lensMinAperture } from '@/camera/LensDatabase';
@@ -49,6 +51,13 @@ export function addLight(fixtureId: string, point?: Vec3T | null) {
   const nav = engine()?.nav;
   const dir = nav ? [nav.position.x - target[0], nav.position.z - target[2]] : [1, 1];
   const len = Math.hypot(dir[0], dir[1]) || 1;
+  if (f.head && !f.mount) {
+    // moving head: on the floor (or the dropped-on surface) upstage of the subject, yoke aimed at it
+    const ground = point ? point[1] : 0;
+    const p: Vec3T = point ? [round(point[0]), round(ground), round(point[2])] : [round(target[0] - (dir[0] / len) * 2.5 + (dir[1] / len) * 1.2), round(ground), round(target[2] - (dir[1] / len) * 2.5 - (dir[0] / len) * 1.2)];
+    const aimAt: Vec3T = point ? [round(point[0] + dir[0] / len), round(ground + 1.5), round(point[2] + dir[1] / len)] : [target[0], 1.5, target[2]];
+    return finishAdd(newLight(fixtureId, p, aimAt));
+  }
   if (f.mount) {
     // LED strips, practicals and lamps: at their mounting height, facing the subject (or a fixed pitch)
     const ground = point ? point[1] : 0;
@@ -111,6 +120,47 @@ export function applyLightingTemplate(t: LightingTemplate) {
     });
   s.select([group.id]);
   s.toast(`Applied ${t.name} lighting (${lights.length} lights)`, 'success');
+}
+
+/** Adds a stage rig (truss + fixtures in console groups, already moving) around the subject; one undo step. */
+export function applyStageRig(rigId: string) {
+  const s = S();
+  const scene = s.scene();
+  const rig = STAGE_RIGS.find((r) => r.id === rigId);
+  if (!rig) return;
+  const selected = s.selection.map((id) => scene.objects[id]).find((o) => o?.kind === 'character' || o?.kind === 'prop' || o?.kind === 'model');
+  const subjectObj = selected ?? Object.values(scene.objects).find((o) => o.kind === 'character');
+  const subject: Vec3T = subjectObj ? ([subjectObj.transform.position[0], 0, subjectObj.transform.position[2]] as Vec3T) : placement();
+  const camObj = scene.activeCameraId ? scene.objects[scene.activeCameraId] : null;
+  const cameraPos: Vec3T = camObj ? ([...camObj.transform.position] as Vec3T) : [subject[0], 1.6, subject[2] + 6];
+  const { objects, haze } = buildStageRig(rig.id, subject, cameraPos);
+  followTargets(objects, subjectObj?.id ?? null);
+  const group = makeObject('group', {}, { name: uniqueName(scene, rig.name), transform: transform([0, 0, 0]) });
+  for (const o of objects) o.parentId = group.id;
+  s.mutateScene((sc) => {
+    sc.objects[group.id] = group;
+    sc.order.push(group.id);
+    for (const o of objects) {
+      sc.objects[o.id] = o;
+      sc.order.push(o.id);
+    }
+    if (!(sc.environment.stageHaze! > 0)) sc.environment.stageHaze = haze;
+  });
+  s.select([group.id]);
+  s.toast(`Added ${rig.name} (${objects.filter((o) => o.kind === 'light').length} fixtures)`, 'success');
+}
+
+/** Stage console: applies one operation to the chosen fixtures as one undo step. */
+export function stageConsole(scope: ConsoleScope, op: ConsoleOp, key?: string) {
+  const s = S();
+  const ids = consoleTargets(s.scene(), scope, s.selection);
+  if (!ids.length) {
+    s.toast('No stage fixtures to control in that scope', 'warning', 2000);
+    return 0;
+  }
+  let n = 0;
+  s.mutateScene((sc) => void (n = applyConsole(sc as never, ids, op)), key ? { key } : undefined);
+  return n;
 }
 
 export function deleteSelection() {

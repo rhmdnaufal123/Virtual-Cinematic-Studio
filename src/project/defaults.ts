@@ -2,6 +2,7 @@ import type { CaptureSettings } from '@/camera/types';
 import { getCamera } from '@/camera/CameraDatabase';
 import { getLens, lensMaxAperture } from '@/camera/LensDatabase';
 import { getFixture } from '@/lighting/Fixtures';
+import { defaultHead } from '@/lighting/MovingHead';
 import { DEFAULT_POST } from '@/rendering/Looks';
 import type {
   CameraData,
@@ -83,7 +84,7 @@ export function defaultLightData(fixtureId = 'aputure-ls600d'): LightData {
     useKelvin: !f.color,
     kelvin: f.defaultKelvin,
     color: f.color ?? '#ffffff',
-    range: f.lightType === 'directional' ? 0 : f.category === 'studio' ? 30 : 12,
+    range: f.lightType === 'directional' ? 0 : f.category === 'studio' ? 30 : f.category === 'stage' ? 60 : 12,
     innerCone: Math.min(f.innerAngle, outer),
     outerCone: outer,
     // practicals and LED strips: shadow maps are costly for many small lights; switch on per light
@@ -96,7 +97,8 @@ export function defaultLightData(fixtureId = 'aputure-ls600d'): LightData {
     diffusion: 0,
     showFixture: true,
     ...(f.led ? { led: { ...f.led } } : {}),
-    ...(f.fx ? { fx: { ...f.fx, palette: [...f.fx.palette] } } : {})
+    ...(f.fx ? { fx: { ...f.fx, palette: [...f.fx.palette] } } : {}),
+    ...(f.head ? { head: defaultHead(f.head.pan === 0 ? { size: 0 } : {}) } : {})
   };
 }
 

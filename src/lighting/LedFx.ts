@@ -140,7 +140,8 @@ export function sampleFx(fx: LedFx | null | undefined, base: Rgb, t: number, u =
   if (!fx || fx.mode === 'static') return { rgb: base, level: 1 };
   const f = Math.max(0, fx.speed);
   const depth = clamp01(fx.depth);
-  const ph = t * f;
+  // phase: offset in cycles, so the same effect on several fixtures can run as a chase
+  const ph = t * f + (fx.phase ?? 0);
   switch (fx.mode) {
     case 'breathing': {
       const s = Math.sin(Math.PI * frac(ph));

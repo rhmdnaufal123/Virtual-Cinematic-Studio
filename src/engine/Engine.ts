@@ -47,7 +47,8 @@ import {
 import { useEditor, navSpeed, type EditorState, type FocusUi } from '@/app/store';
 import { giObjectsChanged } from './giDirty';
 import { aimWorldRotation, tidyEuler } from '@/lighting/aimMath';
-import type { CameraData, FocusSettings, Interpolation, LightData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
+import { aimAngles, headAngles, headAnimated, targetInBase } from '@/lighting/MovingHead';
+import type { CameraData, FocusSettings, Interpolation, LightData, MovingHead, PropData, SceneDoc, SceneObject, Transform, TrackProperty, Vec3T } from '@/project/types';
 import { getFixture } from '@/lighting/Fixtures';
 import { resolveOptics, type ResolvedOptics } from '@/camera/CameraOptics';
 import { engineExposure, fromEngineIntensity, LUX_PER_UNIT, whiteBalanceGains } from '@/camera/Optics';
@@ -81,6 +82,7 @@ import { AdaptiveGovernor, IdleTracker, SessionTrend, effectiveQuality, ladderNo
 import { AssetPreview } from './AssetPreview';
 import { EnvironmentManager } from './EnvironmentManager';
 import { NavigationController, type Collider } from './NavigationController';
+import { getProp } from './PropLibrary';
 import { CameraView, CharacterView, LightView, ModelView, applyTransform, createView, entityBounds, objectIdOf, shadowCap, type ObjectView, type TickInfo, type ViewContext } from './ObjectViews';
 import { AudioManager } from '@/audio/AudioManager';
 import { ThumbnailRenderer, type ThumbKind } from './Thumbnails';
@@ -298,6 +300,8 @@ export class Engine {
   quality: QualitySettings;
   private helperLayer!: Layer;
   private bodyLayer!: Layer;
+  /** Haze beams of stage fixtures: drawn by the views, never picked, ray-cast or snapped to. */
+  private beamLayer!: Layer;
   private gizmoLayer!: Layer;
   private gizmos!: Record<'translate' | 'rotate' | 'scale', TransformGizmo>;
   private activeGizmo: TransformGizmo | null = null;
@@ -465,8 +469,10 @@ export class Engine {
     const skybox = layers.getLayerByName('Skybox')!;
     const immediate = layers.getLayerByName('Immediate')!;
     const depth = layers.getLayerByName('Depth')!;
+    this.beamLayer = new Layer({ name: 'StageBeams' });
+    layers.insert(this.beamLayer, layers.getTransparentIndex(world) + 1);
     this.helperLayer = new Layer({ name: 'Helpers' });
-    layers.insert(this.helperLayer, layers.getTransparentIndex(world) + 1);
+    layers.insert(this.helperLayer, layers.getTransparentIndex(this.beamLayer) + 1);
     // camera bodies: opaque layer right after World, excluded from the PIP camera
     this.bodyLayer = new Layer({ name: 'CameraBodies' });
     layers.insert(this.bodyLayer, layers.getOpaqueIndex(world) + 1);
@@ -488,7 +494,7 @@ export class Engine {
     };
 
     const shapes = createFlareShapes(device);
-    this.view = new CineView(app, 'viewport-camera', [world, this.bodyLayer, depth, skybox, immediate, this.helperLayer], shapes);
+    this.view = new CineView(app, 'viewport-camera', [world, this.bodyLayer, depth, skybox, this.beamLayer, immediate, this.helperLayer], shapes);
     this.env = new EnvironmentManager(app, this.kit, this.view.frame, (id) => this.resolveAsset(id));
     this.view.setSun(this.env.sun, false, 0);
 
@@ -499,13 +505,13 @@ export class Engine {
     // dynamic sky, ACES only), so it never matched the Camera Preview.
     const pipTex = new Texture(device, { name: 'pip-color', width: 64, height: 36, format: PIXELFORMAT_RGBA8, mipmaps: false, minFilter: FILTER_LINEAR, magFilter: FILTER_LINEAR, addressU: ADDRESS_CLAMP_TO_EDGE, addressV: ADDRESS_CLAMP_TO_EDGE });
     this.pipRT = new RenderTarget({ name: 'pip', colorBuffer: pipTex, depth: false });
-    this.pipView = new CineView(app, 'pip-view', [world, depth, skybox], shapes, this.pipRT);
+    this.pipView = new CineView(app, 'pip-view', [world, depth, skybox, this.beamLayer], shapes, this.pipRT);
     this.pipView.camera.priority = -10; // before the main view, which samples its result
     this.pipView.camera.clearColor = new Color(0.05, 0.055, 0.065);
     this.pipView.entity.enabled = false;
     this.env.attachFrame(this.pipView.frame);
     // multi-view tiles: plain cameras (no post stack) with manual exposure scale
-    for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, this.bodyLayer, depth, skybox, this.helperLayer]));
+    for (const name of ['tile-top', 'tile-front', 'tile-side']) this.tiles.push(this.makePlainCamera(name, [world, this.bodyLayer, depth, skybox, this.beamLayer, this.helperLayer]));
 
     // grid
     const grid = new Grid(device);
@@ -825,6 +831,7 @@ export class Engine {
       kit: this.kit,
       loadTexture: (id, srgb) => this.loadTexture(id, srgb),
       bodyLayerId: this.bodyLayer.id,
+      beamLayerId: this.beamLayer.id,
       groundBelow: (x, y, z) => this.groundBelow(x, y, z),
       resolveAsset: (id) => this.resolveAsset(id),
       containers: this.containers,
@@ -914,8 +921,8 @@ export class Engine {
     if (this.animCache.objs === scene.objects) return this.animCache.v;
     let v = false;
     for (const o of Object.values(scene.objects)) {
-      const d = o.data as { clip?: string | null; fx?: { mode?: string } | null; led?: { effect?: string } | null };
-      if (d.clip || (d.fx && d.fx.mode && d.fx.mode !== 'static')) {
+      const d = o.data as { clip?: string | null; fx?: { mode?: string } | null; head?: MovingHead | null };
+      if (d.clip || (d.fx && d.fx.mode && d.fx.mode !== 'static') || (o.kind === 'light' && headAnimated(d.head))) {
         v = true;
         break;
       }
@@ -1171,6 +1178,26 @@ export class Engine {
         if (d.physics === 'none' || d.role === 'floor' || d.role === 'ceiling' || d.role === 'stairs') continue;
         if (Math.min(he.x, he.z) > 0.6 && (d.role === 'architecture' || d.role === 'wall' || !d.role)) continue;
       }
+      const parts = v.obj.kind === 'prop' ? getProp((v.obj.data as PropData).preset)?.colliders : undefined;
+      if (parts) {
+        // open frames (truss goalposts): only their solid parts, in world space
+        const W = v.root.getWorldTransform();
+        const c = new Vec3();
+        for (const [cx, cy, cz, w, h, d] of parts) {
+          const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+          const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+          for (let k = 0; k < 8; k++) {
+            W.transformPoint(c.set(cx + (k & 1 ? w : -w) / 2, cy + (k & 2 ? h : -h) / 2, cz + (k & 4 ? d : -d) / 2), c);
+            const p = [c.x, c.y, c.z];
+            for (let a = 0; a < 3; a++) {
+              lo[a] = Math.min(lo[a], p[a]);
+              hi[a] = Math.max(hi[a], p[a]);
+            }
+          }
+          extra.push({ min: lo, max: hi });
+        }
+        continue;
+      }
       const mn = b.getMin();
       const mx = b.getMax();
       extra.push({ min: [mn.x, mn.y, mn.z], max: [mx.x, mx.y, mx.z] });
@@ -1347,7 +1374,8 @@ export class Engine {
 
   /** Feed GI settings; re-bake when objects or the environment (not the GI settings) change. */
   private syncGi(scene: SceneDoc, loaded: boolean) {
-    const { gi, ...env } = scene.environment;
+    // haze only changes how visible stage beams are: no re-bake
+    const { gi, stageHaze: _haze, ...env } = scene.environment;
     this.gi.setSettings(gi ?? DEFAULT_GI);
     const envKey = JSON.stringify(env);
     if (loaded || envKey !== this.giEnvKey || giObjectsChanged(this.giObjects as SceneDoc['objects'] | null, scene.objects)) this.gi.markDirty(loaded ? 1500 : 900);
@@ -1445,6 +1473,7 @@ export class Engine {
     for (const v of this.views.values()) if (v instanceof CharacterView || v instanceof CameraView || v instanceof ModelView) v.tick(tick);
     this.updateAim(dt);
     this.updateLeds(s.playback.playing || this.capturing ? this.time : now);
+    this.updateHeads(s.playback.playing || this.capturing ? this.time : now, scene);
     if (this.standCache.size > this.views.size + 16) this.standCache.clear();
     for (const v of this.views.values()) if (v instanceof LightView) v.updateStand((x, y, z) => this.standGround(v.obj.id, x, y, z));
 
@@ -2118,9 +2147,10 @@ export class Engine {
         const d = v.data;
         const c = sel.has(v.obj.id) ? selColor : new Color(1, 0.85, 0.4);
         const e = v.emitter;
-        // the pivot (a strip's emitters are spread along it); beam along the object's −Z
-        const p = v.root.getPosition();
-        const dir = v.root.forward;
+        // the pivot (a strip's emitters are spread along it); beam along the object's −Z (a moving head's head)
+        const bf = v.beamFrame;
+        const p = bf.getPosition();
+        const dir = bf.forward;
         if (d.type === 'spot' || d.type === 'area') {
           // fixed slant length: wide LED beams (150°+) would otherwise draw cones metres across
           const small = getFixture(d.fixtureId).category !== 'studio' && !sel.has(v.obj.id);
@@ -2128,8 +2158,8 @@ export class Engine {
           const half = ((d.outerCone / 2) * Math.PI) / 180;
           const len = slant * Math.cos(half);
           const rad = slant * Math.sin(half);
-          const a = v.root.right;
-          const b = v.root.up;
+          const a = bf.right;
+          const b = bf.up;
           const ring: Vec3[] = [];
           for (let i = 0; i < 16; i++) {
             const t = (i / 16) * Math.PI * 2;
@@ -2190,7 +2220,7 @@ export class Engine {
       if (!sel.has(v.obj.id) && !(d.aimFollow && ov.lightHelpers)) continue;
       const tp = this.aimPointOf(d, v.obj.id);
       if (!tp) continue;
-      const from = v.root.getPosition();
+      const from = v.beamFrame.getPosition();
       const ac = sel.has(v.obj.id) ? new Color(1, 0.8, 0.2) : new Color(1, 0.8, 0.2, 0.45);
       line(from, tp, ac);
       const sz = 0.12;
@@ -2199,12 +2229,12 @@ export class Engine {
       line(tp.clone().add(new Vec3(0, 0, -sz)), tp.clone().add(new Vec3(0, 0, sz)), ac);
       if (d.type === 'spot' && sel.has(v.obj.id)) {
         // where the beam lands: outer cone circle on the plane through the target
-        const fwd = v.root.forward;
+        const fwd = v.beamFrame.forward;
         const dist = tp.clone().sub(from).dot(fwd);
         if (dist > 0.1) {
           const rad = dist * Math.tan(((d.outerCone / 2) * Math.PI) / 180);
-          const r = v.root.right;
-          const u = v.root.up;
+          const r = v.beamFrame.right;
+          const u = v.beamFrame.up;
           const c0 = from.clone().add(fwd.clone().mulScalar(dist));
           let prev: Vec3 | null = null;
           for (let i = 0; i <= 40; i++) {
@@ -2551,6 +2581,28 @@ export class Engine {
     if (!(v instanceof LightView) || o?.kind !== 'light') return false;
     const d: LightData = { ...o.data, aimTargetId: target.id ?? null, aimPoint: target.id ? null : (target.point ?? null), aimFollow: follow ?? o.data.aimFollow ?? !!target.id };
     const p = this.aimPointOf(d, id);
+    if (v.hasHead && o.data.head) {
+      // moving head: the yoke aims (the base stays where it is rigged); following = the Follow program
+      const a = p ? this.headAimAt(v, p) : null;
+      s.mutateScene((sc) => {
+        const ob = sc.objects[id];
+        if (ob?.kind !== 'light' || !ob.data.head) return;
+        ob.data.aimTargetId = d.aimTargetId;
+        ob.data.aimPoint = d.aimPoint;
+        ob.data.aimFollow = d.aimFollow;
+        const h = { ...ob.data.head };
+        if (a) {
+          h.pan = round(a.pan, 1);
+          h.tilt = round(a.tilt, 1);
+        }
+        if (d.aimFollow && (d.aimTargetId || d.aimPoint)) {
+          h.program = 'follow';
+          h.targetId = d.aimTargetId;
+        } else if (h.program === 'follow') h.program = 'static';
+        ob.data.head = h;
+      });
+      return !!a;
+    }
     const rot = p ? this.aimRotation(v, p) : null;
     s.mutateScene((sc) => {
       const ob = sc.objects[id];
@@ -2608,11 +2660,50 @@ export class Engine {
     return { used, wanted, budget: this.renderQ.ledLights ?? 24 };
   }
 
+  /** Pan / tilt pointing a moving head's beam at a world point (nearest to its current pan). */
+  private headAimAt(v: LightView, p: Vec3): { pan: number; tilt: number } | null {
+    const spec = v.headSpec;
+    if (!spec) return null;
+    const pos = v.root.getPosition();
+    return aimAngles(targetInBase([pos.x, pos.y, pos.z], v.root.getRotation(), spec.pivot, [p.x, p.y, p.z]), spec, v.pan);
+  }
+
+  /**
+   * Moving heads: poses every yoke from its program at time `t` (the timeline time while playing
+   * or rendering, so playback and renders repeat exactly; the wall clock in the editor), keeps
+   * Follow heads on their targets, applies the environment's stage haze and fits the beams.
+   */
+  private updateHeads(t: number, scene: SceneDoc) {
+    const haze = scene.environment.stageHaze ?? 0;
+    for (const v of this.views.values()) {
+      if (!(v instanceof LightView)) continue;
+      v.setHaze(haze);
+      const h = v.data.head;
+      const spec = v.headSpec;
+      if (v.hasHead && h && spec) {
+        let follow: { pan: number; tilt: number } | null = null;
+        if (h.program === 'follow') {
+          const tid = h.targetId ?? v.data.aimTargetId ?? null;
+          const tv = tid && tid !== v.obj.id ? this.views.get(tid) : null;
+          const p = tv && tv.root.enabled ? tv.focusPoint() : v.data.aimPoint ? new Vec3(v.data.aimPoint[0], v.data.aimPoint[1], v.data.aimPoint[2]) : null;
+          follow = p ? this.headAimAt(v, p) : null;
+        }
+        v.headDriven = true;
+        const a = headAngles(h, t, spec, follow);
+        if (Math.abs(a.pan - v.pan) > 1e-3 || Math.abs(a.tilt - v.tilt) > 1e-3) v.poseHead(a.pan, a.tilt);
+      }
+      if (haze > 0 && v.root.enabled) {
+        const p = v.beamFrame.getPosition();
+        v.updateBeam(this.groundBelow(p.x, p.y, p.z));
+      }
+    }
+  }
+
   private updateAim(dt: number) {
     this.aimCommitT += dt;
     const pending: Array<[string, [number, number, number]]> = [];
     for (const v of this.views.values()) {
-      if (!(v instanceof LightView)) continue;
+      if (!(v instanceof LightView) || v.hasHead) continue;
       const d = v.obj.data as LightData;
       if (!d.aimFollow) continue;
       const p = this.aimPointOf(d, v.obj.id);

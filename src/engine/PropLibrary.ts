@@ -1,7 +1,8 @@
-import type { Entity } from 'playcanvas';
-import { CurveSet } from 'playcanvas';
+import type { Entity, StandardMaterial } from 'playcanvas';
+import { CurveSet, Quat, Vec3 } from 'playcanvas';
 import type { Kit } from './Kit';
 import { addFireLight, addFx } from './FxLibrary';
+import { MeshMerger } from './MeshMerger';
 
 /**
  * Procedural prop library. Every prop is assembled from several PBR primitives at real-world
@@ -20,6 +21,12 @@ export interface PropDef {
   /** Approximate footprint for placement [w, h, d] in metres. */
   size: [number, number, number];
   build: (kit: Kit, root: Entity, color: string) => void;
+  /**
+   * Solid parts for camera collision and light-meter occlusion, as local boxes [cx, cy, cz, w, h, d]
+   * (default: the whole bounding box). Open frames like a truss goalpost list their legs and beam
+   * so cameras and light pass under the arch.
+   */
+  colliders?: Array<[number, number, number, number, number, number]>;
 }
 
 export const PROP_CATEGORY_LABELS: Record<PropCategory, string> = {
@@ -37,6 +44,65 @@ const rubber = (k: Kit) => k.mat({ color: '#121212', roughness: 0.9 });
 const glass = (k: Kit) => k.mat({ color: '#9fb8c8', roughness: 0.05, metalness: 0.1, opacity: 0.35 });
 const chrome = (k: Kit) => k.mat({ color: '#dfe3e8', metalness: 1, roughness: 0.12 });
 const emissive = (k: Kit, c: string, i = 2) => k.mat({ color: c, emissive: c, emissiveIntensity: i, roughness: 0.4 });
+
+
+type P3 = [number, number, number];
+const tq = new Quat();
+const tv = new Vec3();
+/** A round tube from `a` to `b` into a merger (one draw call for a whole truss). */
+function tube(m: MeshMerger, mat: StandardMaterial, a: P3, b: P3, d: number) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4) return;
+  // rotation taking the cylinder's +Y onto the tube
+  tq.setFromAxisAngle(tv.set(dz, 0, -dx).length() < 1e-6 ? tv.set(1, 0, 0) : tv.set(dz, 0, -dx).normalize(), (Math.acos(Math.max(-1, Math.min(1, dy / len))) * 180) / Math.PI);
+  const e = tq.getEulerAngles();
+  m.add('cylinder', mat, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], [d, len, d], e.y, 0, e.x, e.z);
+}
+
+/**
+ * Square box truss (30 cm class, 4 chords, zig-zag lacing on every face) from `a` to `b`, merged
+ * into one mesh. `up` picks the orientation of the square section.
+ */
+export function boxTruss(m: MeshMerger, mat: StandardMaterial, a: P3, b: P3, size = 0.29, pitch = 0.5) {
+  const u = new Vec3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = u.length();
+  u.normalize();
+  const ref = Math.abs(u.y) > 0.9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+  const v = new Vec3().cross(u, ref).normalize();
+  const w = new Vec3().cross(v, u).normalize();
+  const h = size / 2;
+  const corner = (k: number, t: number): P3 => {
+    const sv = k === 0 || k === 3 ? -h : h;
+    const sw = k < 2 ? -h : h;
+    return [a[0] + u.x * t + v.x * sv + w.x * sw, a[1] + u.y * t + v.y * sv + w.y * sw, a[2] + u.z * t + v.z * sv + w.z * sw];
+  };
+  for (let k = 0; k < 4; k++) tube(m, mat, corner(k, 0), corner(k, len), 0.048);
+  const n = Math.max(1, Math.round(len / pitch));
+  const step = len / n;
+  for (let k = 0; k < 4; k++) {
+    const k2 = (k + 1) % 4;
+    for (let i = 0; i < n; i++) {
+      const t0 = i * step;
+      const t1 = t0 + step;
+      if (i % 2 === 0) tube(m, mat, corner(k, t0), corner(k2, t1), 0.022);
+      else tube(m, mat, corner(k2, t0), corner(k, t1), 0.022);
+    }
+    // end frames
+    tube(m, mat, corner(k, 0), corner(k2, 0), 0.022);
+    tube(m, mat, corner(k, len), corner(k2, len), 0.022);
+  }
+}
+
+/** Truss tower on a base plate, `h` metres tall, standing at x. */
+function trussTower(m: MeshMerger, k: Kit, mat: StandardMaterial, x: number, h: number) {
+  m.add('box', black(k), [x, 0.012, 0], [0.8, 0.024, 0.8]);
+  boxTruss(m, mat, [x, 0.024, 0], [x, h, 0]);
+}
+
+const trussMat = (k: Kit, c: string) => k.mat({ color: c, metalness: 1, roughness: 0.32 });
 
 function wheel(k: Kit, root: Entity, x: number, y: number, z: number, r: number, w: number) {
   k.part(root, 'cylinder', { pos: [x, y, z], rot: [0, 0, 90], size: [r * 2, w, r * 2], mat: rubber(k) });
@@ -582,6 +648,11 @@ export const PROPS: PropDef[] = [
   { id: 'stairs', name: 'Stairs', category: 'set', color: '#9c9890', size: [1.2, 2.4, 3.6], build: (k, r, c) => { const m = k.mat({ color: c, map: 'concrete' }); for (let i = 0; i < 14; i++) k.part(r, 'box', { pos: [0, 0.085 + i * 0.17, -1.7 + i * 0.26 + 0.13], size: [1.2, 0.17 * (i + 1), 0.26], mat: m }); } },
   { id: 'pillar', name: 'Column', category: 'set', color: '#e6e1d6', size: [0.5, 3.5, 0.5], build: (k, r, c) => { const m = k.mat({ color: c, map: 'concrete', roughness: 0.8 }); k.part(r, 'cylinder', { pos: [0, 1.75, 0], size: [0.4, 3.3, 0.4], mat: m }); k.part(r, 'box', { pos: [0, 0.08, 0], size: [0.55, 0.16, 0.55], mat: m }); k.part(r, 'box', { pos: [0, 3.42, 0], size: [0.55, 0.16, 0.55], mat: m }); } },
   { id: 'platform', name: 'Riser Platform', category: 'set', color: '#3c3c3c', size: [2.4, 0.4, 1.2], build: (k, r, c) => k.part(r, 'box', { pos: [0, 0.2, 0], size: [2.4, 0.4, 1.2], mat: k.mat({ color: c, roughness: 0.8, map: 'carpet' }) }) },
+  // stage rigging: aluminium box truss (merged meshes, one draw call each)
+  { id: 'truss-span', name: 'Box truss 4 m (30 cm)', category: 'set', color: '#c9ccd0', size: [4, 0.3, 0.3], build: (k, r, c) => { const m = new MeshMerger(); boxTruss(m, trussMat(k, c), [-2, 0.15, 0], [2, 0.15, 0]); m.build(k.device, r, 'truss'); } },
+  { id: 'truss-tower', name: 'Truss tower 5 m', category: 'set', color: '#c9ccd0', size: [0.8, 5, 0.8], build: (k, r, c) => { const m = new MeshMerger(); trussTower(m, k, trussMat(k, c), 0, 5); m.build(k.device, r, 'truss'); } },
+  { id: 'truss-goalpost', name: 'Truss goalpost 8 × 5 m', category: 'set', color: '#c9ccd0', size: [8.8, 5.2, 0.8], build: (k, r, c) => { const m = new MeshMerger(); const mt = trussMat(k, c); for (const x of [-4, 4]) trussTower(m, k, mt, x, 4.85); boxTruss(m, mt, [-4.15, 5.0, 0], [4.15, 5.0, 0]); m.build(k.device, r, 'truss'); }, colliders: [[-4, 2.5, 0, 0.8, 5, 0.8], [4, 2.5, 0, 0.8, 5, 0.8], [0, 5, 0, 8.3, 0.3, 0.3]] },
+  { id: 'stage-deck', name: 'Stage deck 8 × 4 m', category: 'set', color: '#1d1d20', size: [8, 0.8, 4], build: (k, r, c) => { k.part(r, 'box', { pos: [0, 0.39, 0], size: [8, 0.78, 4], mat: k.mat({ color: '#111113', roughness: 0.9 }) }); k.part(r, 'box', { pos: [0, 0.79, 0], size: [8.02, 0.02, 4.02], mat: k.mat({ color: c, roughness: 0.55 }) }); } },
   { id: 'apple-box', name: 'Apple Box (Full)', category: 'set', color: '#b88a5a', size: [0.51, 0.2, 0.3], build: (k, r, c) => k.part(r, 'box', { pos: [0, 0.1, 0], size: [0.51, 0.2, 0.3], mat: k.mat({ color: c, map: 'wood' }) }) },
   { id: 'tree', name: 'Tree', category: 'set', color: '#3e6b2a', size: [3, 6, 3], build: (k, r, c) => { k.part(r, 'cylinder', { pos: [0, 1.5, 0], size: [0.3, 3, 0.3], mat: k.mat({ color: '#4b3621', map: 'wood' }) }); const leaf = k.mat({ color: c, roughness: 0.9 }); k.part(r, 'sphere', { pos: [0, 3.8, 0], size: [2.8, 2.6, 2.8], mat: leaf }); k.part(r, 'sphere', { pos: [0.6, 4.8, 0.2], size: [1.8, 1.7, 1.8], mat: leaf }); k.part(r, 'sphere', { pos: [-0.7, 4.3, -0.4], size: [1.6, 1.5, 1.6], mat: leaf }); } },
   { id: 'rock', name: 'Rock', category: 'set', color: '#7b766e', size: [1.2, 0.7, 1.0], build: (k, r, c) => { const m = k.mat({ color: c, map: 'rock', roughness: 0.95 }); k.part(r, 'sphere', { pos: [0, 0.3, 0], rot: [10, 30, 5], size: [1.2, 0.7, 1.0], mat: m }); k.part(r, 'sphere', { pos: [0.4, 0.2, 0.3], rot: [0, 10, 20], size: [0.6, 0.4, 0.5], mat: m }); } },

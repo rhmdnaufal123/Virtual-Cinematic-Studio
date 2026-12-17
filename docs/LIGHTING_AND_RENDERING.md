@@ -341,6 +341,51 @@ running bake to finish before the first frame. *Bounce intensity* scales only th
 (1 = physical). Devices without renderable half-float textures fall back to the plain sky
 ambient (status *unsupported*).
 
+### Stage lights, moving heads and the stage console (`src/lighting/MovingHead.ts`, `StageConsole.ts`, `StageRigs.ts`)
+
+Lighting library → Fixtures → **Stage** adds generic stage fixture classes (no brand names;
+outputs are typical class values shown as *class default*, not manufacturer photometrics):
+moving head beam 230 W (3°), spot 300 W LED (18°), hybrid 350 W (8°), wash 19×15 W RGBW (30°),
+mini moving head 60 W (15°), tilt-only moving LED bar, followspot 1200 W on a stand, LED PAR,
+PAR64 1 kW, ellipsoidal profile 750 W, LED strobe, 2-lite blinder and LED batten. Stage fixtures
+start without shadow maps (many lights) and with a 60 m range.
+
+**Moving heads** have a real yoke: the light object is the base (on the floor, or hung upside
+down from a truss: rotation X = 180), a pan node turns about the base axis and a tilt node at
+the fixture's pivot height carries the head geometry *and the light components*, so the beam,
+the light it casts, the inspector readouts and the aim helpers all follow pan / tilt. Tilt 0 =
+straight out of the base, 90 = level toward the base front; each class has its own pan / tilt
+range (e.g. ±270° / ±135°). Programs (Inspector → *Moving head*): Static, Circle, Figure 8, Pan
+sweep, Tilt wave, Ballyhoo, Fan in / out, Random (smooth, repeatable) and **Follow target**.
+They are pure functions of time: the editor uses the wall clock, playback and renders use the
+timeline time, so every render repeats the same movement. *Aim at object* on a moving head
+moves the yoke (the base stays rigged where it is); *Follow* switches it to the Follow program,
+which picks the pan solution nearest the current one so the yoke never spins round.
+
+**Haze** (Stage console → Haze, `environment.stageHaze`) makes beams of stage fixtures visible:
+nested additive cones from the lens, coloured and dimmed with the light (and its effect), cut
+where they meet the floor / stage under the fixture. They live on their own *StageBeams* layer,
+so picking, snapping, autofocus and ray casts ignore them. This is an approximation, not
+volumetric scattering: objects inside a beam do not cast shadows into it, and a beam is not
+stopped by walls other than the surface under the fixture. Haze does not trigger a GI re-bake.
+
+**Stage console** (Lighting → *Stage console*) controls many fixtures at once — all stage
+fixtures, moving heads only, the selected lights or a console group — each change one undo step
+(slider drags coalesce): movement program with speed, pan / tilt size and *spread* (phase offset
+across the fixtures, ordered across the rig, plus fan positions), a common pan / tilt position,
+follow an object, colour (white-only fixtures are skipped), white in Kelvin (clamped to each
+fixture's range), effects with a *chase* offset (colour chase, flash, breathe, pulse, strobe,
+rainbow), dimmer master with Blackout / Full, zoom (beam angle) and grouping the selection.
+**Rigs**: *Concert* (two 8 × 5 m goalpost trusses, 6 hung spots on Circle, 6 floor beams on
+Fan, 4 front washes on the subject, 4 PAR uplights on a colour chase, 2 blinders), *Club / DJ*
+and *Theatre* (followspot following the subject, two profiles on stands, PAR64 back light).
+Rigs are added as one group around the selected subject relative to the active camera, with
+console groups already named. Gobos, prisms, colour wheels, iris and frost are not simulated.
+
+Truss props (Props → Set Construction): 4 m box truss, 5 m tower, 8 × 5 m goalpost and an
+8 × 4 m stage deck; each truss is one merged mesh. The goalpost collides (camera navigation,
+light-meter occlusion) only with its legs and top beam, so cameras and light pass under it.
+
 ## Rendering
 
 * **Backend** (`src/engine/RendererHealth.ts`): before starting, the app probes WebGPU (adapter,
@@ -478,6 +523,8 @@ render scale.
   renders over the camera's shutter — accurate in timing, but with few samples a fast object
   shows as several overlapping copies rather than a smooth streak.
 * Volumetric fog is not lit by the sky dome.
+* Stage haze beams are additive cones, not volumetric light: they are not shadowed by objects in
+  the beam and only stop at the surface under the fixture.
 * LED strips light the scene through a limited number of point / spot lights along their length,
   not as true line or area emitters; close to a long strip the wash shows the individual
   lights. Neon and strip glow is emissive (it shows in reflections and bloom, and in GI after a

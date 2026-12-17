@@ -4,6 +4,7 @@ import { getCharacterPreset } from '@/characters/CharacterLibrary';
 import { getProp } from '@/engine/PropLibrary';
 import { getFixture } from '@/lighting/Fixtures';
 import { getLens } from '@/camera/LensDatabase';
+import { homeAim } from '@/lighting/MovingHead';
 
 /**
  * Euler angles (degrees) that aim an object's −Z axis (cameras, lights) from `from` to `to`.
@@ -51,9 +52,17 @@ export function newCamera(pos: Vec3T, target: Vec3T, name = 'Camera A', over: Pa
   return makeObject('camera', data, { name, transform: transform(pos, aimEuler(pos, target)) });
 }
 
-export function newLight(fixtureId: string, pos: Vec3T, target: Vec3T, name?: string, over: Partial<LightData> = {}): SceneObject {
+export function newLight(fixtureId: string, pos: Vec3T, target: Vec3T, name?: string, over: Partial<LightData> = {}, hung = false): SceneObject {
   const f = getFixture(fixtureId);
-  return makeObject('light', { ...defaultLightData(fixtureId), ...over }, { name: name ?? f.name, transform: transform(pos, aimEuler(pos, target)) });
+  const data: LightData = { ...defaultLightData(fixtureId), ...over };
+  if (f.head && data.head) {
+    // moving head: the base stands level (or hangs upside down from a truss) facing the target; the yoke aims
+    const yaw = round2((Math.atan2(-(target[0] - pos[0]), -(target[2] - pos[2])) * 180) / Math.PI);
+    const rot: Vec3T = [hung ? 180 : 0, Math.hypot(target[0] - pos[0], target[2] - pos[2]) > 0.05 ? yaw : 0, 0];
+    data.head = { ...data.head, ...homeAim(pos, rot, f.head.pivot, target, f.head) };
+    return makeObject('light', data, { name: name ?? f.name, transform: transform(pos, rot) });
+  }
+  return makeObject('light', data, { name: name ?? f.name, transform: transform(pos, aimEuler(pos, target)) });
 }
 
 export function newProp(presetId: string, pos: Vec3T, yaw = 0, color: string | null = null, name?: string): SceneObject {

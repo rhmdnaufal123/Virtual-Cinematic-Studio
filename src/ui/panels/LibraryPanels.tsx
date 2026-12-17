@@ -4,6 +4,7 @@ import { CHARACTER_CATEGORY_LABELS, CHARACTER_PRESETS, ANIMATION_CLIPS } from '@
 import { PROPS, PROP_CATEGORY_LABELS } from '@/engine/PropLibrary';
 import { ENVIRONMENTS, getEnvironment } from '@/environments/EnvironmentLibrary';
 import { FIXTURES, FIXTURE_CATEGORIES, type Fixture, type FixtureCategory } from '@/lighting/Fixtures';
+import { StageConsolePanel } from './StageConsolePanel';
 import { fxInfo } from '@/lighting/LedFx';
 import { LIGHTING_TEMPLATES } from '@/lighting/LightingTemplates';
 import { LOOK_PRESETS, applyLook } from '@/rendering/Looks';
@@ -126,6 +127,7 @@ function FixtureInfo({ f }: { f: Fixture }) {
           f.fx && f.fx.mode !== 'static' && ['Effect', `${fxInfo(f.fx.mode).label} (changeable)`],
           ['Dimensions', fixtureSize(f)],
           f.led && ['Real lights', `${f.led.lights} along the ${f.led.shape === 'line' ? 'strip' : 'shape'}`],
+          f.head && ['Movement', f.head.pan ? `Pan ±${f.head.pan}° · tilt ±${f.head.tilt}° · programs, follow` : `Tilt ±${f.head.tilt}° · programs`],
           ['Power draw', f.watts !== null ? `~${f.watts} W (typical class)` : 'see product page'],
           supply && ['Supply', supply]
         ]}
@@ -253,7 +255,7 @@ function fixtureSubtitle(f: Fixture): string {
 export function LightingPanel() {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<'all' | 'led' | FixtureCategory>('all');
-  const inCat = (f: Fixture) => cat === 'all' || (cat === 'led' ? f.category !== 'studio' : f.category === cat);
+  const inCat = (f: Fixture) => cat === 'all' || (cat === 'led' ? f.category !== 'studio' && f.category !== 'stage' : f.category === cat);
   const list = FIXTURES.filter((f) => inCat(f) && (!q || f.name.toLowerCase().includes(q.toLowerCase())));
   const groups = FIXTURE_CATEGORIES.map((c) => ({ ...c, items: list.filter((f) => f.category === c.id) })).filter((g) => g.items.length);
   return (
@@ -269,18 +271,20 @@ export function LightingPanel() {
           ))}
         </div>
       </Section>
+      <StageConsolePanel />
       <Section title="Fixtures">
         <SearchField value={q} onChange={setQ} placeholder="Search fixtures…" />
         <Chips
-          value={cat === 'all' || cat === 'studio' ? cat : 'led'}
+          value={cat === 'all' || cat === 'studio' || cat === 'stage' ? cat : 'led'}
           onChange={setCat}
           items={[
             { value: 'all', label: 'All' },
             { value: 'studio', label: 'Film & studio' },
-            { value: 'led', label: 'LED & RGB Lighting' }
+            { value: 'led', label: 'LED & RGB Lighting' },
+            { value: 'stage', label: 'Stage' }
           ]}
         />
-        {cat !== 'all' && cat !== 'studio' && (
+        {cat !== 'all' && cat !== 'studio' && cat !== 'stage' && (
           <Chips
             value={cat}
             onChange={setCat}
@@ -294,7 +298,7 @@ export function LightingPanel() {
         )}
         {groups.map((g) => (
           <div key={g.id} className="space-y-1.5">
-            <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">{g.id === 'studio' ? g.label : `LED & RGB · ${g.label}`}</div>
+            <div className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">{g.id === 'studio' || g.id === 'stage' ? g.label : `LED & RGB · ${g.label}`}</div>
             <div className="grid grid-cols-2 gap-2">
               {g.items.map((f) => (
                 <Card key={f.id} title={f.name} subtitle={fixtureSubtitle(f)} swatch={fixtureSwatch(f)} thumb={{ kind: 'light', id: f.id }} preview={<FixtureInfo f={f} />} onAdd={() => addLight(f.id)} drag={{ type: 'light', id: f.id }}>

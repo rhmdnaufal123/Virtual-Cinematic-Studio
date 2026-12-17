@@ -128,6 +128,39 @@ export interface LightData {
   led?: LedShape | null;
   /** Animated effect (breathing, rainbow, strobe, music…); absent = static. */
   fx?: LedFx | null;
+  /** Motorised yoke of moving-head stage fixtures (pan / tilt, movement program); absent = fixed. */
+  head?: MovingHead | null;
+  /** Group name for the stage console ("Back truss", "Floor"…); absent = ungrouped. */
+  stageGroup?: string;
+}
+
+export type HeadProgram = 'static' | 'circle' | 'figure8' | 'pan-sweep' | 'tilt-wave' | 'ballyhoo' | 'fan' | 'random' | 'follow';
+
+/**
+ * Pan / tilt of a moving head. The base sits in the light object's local XZ plane with the yoke
+ * along +Y (stand it on the floor, or turn the object upside down to hang it from a truss). Tilt 0
+ * points the beam straight out of the base (+Y), tilt +90 toward the base's front (−Z); pan turns
+ * the yoke about +Y. The program moves the head around `pan` / `tilt` as a function of time, so
+ * the viewport, playback and renders show the same movement.
+ */
+export interface MovingHead {
+  /** Home pan, degrees (limited by the fixture's pan range). */
+  pan: number;
+  /** Home tilt, degrees from the base axis (limited by the fixture's tilt range). */
+  tilt: number;
+  program: HeadProgram;
+  /** Cycles per second of the program. */
+  speed: number;
+  /** Pan amplitude, degrees. */
+  size: number;
+  /** Tilt amplitude, degrees. */
+  tiltSize: number;
+  /** Offset in the cycle (0..1): different phases across fixtures make waves and chases. */
+  phase: number;
+  /** Position in a fan (−1..1): fan opens and closes the beams around the centre. */
+  fan: number;
+  /** Object the head follows (program "follow"). */
+  targetId?: string | null;
 }
 
 export type LedShapeKind = 'line' | 'corner' | 'rect' | 'circle';
@@ -165,6 +198,8 @@ export interface LedFx {
   palette: string[];
   /** Repeats of rainbow / gradient along a strip (addressable pixels only). */
   spread: number;
+  /** Offset in the effect's cycle (0..1): chases across several fixtures (stage console). */
+  phase?: number;
 }
 
 export type BokehShape = 'circular' | 'hexagonal' | 'octagonal' | 'oval' | 'anamorphic' | 'custom';
@@ -494,6 +529,8 @@ export interface EnvironmentSettings {
   vegetation?: VegetationItem[];
   /** Viewport exposure (missing in older projects → DEFAULT_VIEW_EXPOSURE). */
   exposure?: ViewExposure;
+  /** Stage haze 0..1: how visible the beams of stage fixtures are in the air (0 / absent = clean air). */
+  stageHaze?: number;
 }
 
 /**

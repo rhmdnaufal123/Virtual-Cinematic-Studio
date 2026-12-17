@@ -193,6 +193,23 @@ Done with Playwright during development; screenshots were inspected, not only sa
   `tests/zoom-geometry.test.ts` covers both getBoundingClientRect behaviours (standard and older
   WebKit) — Safari itself is not available headless here. Timeline cuts 30/30.
 
+* **Light aim toward the camera** (scratch `aimrev.cjs`): lights stored with Euler roll ±180° (an
+  equivalent form) were aimed at the camera and checked by the beam direction of the light
+  component: before the fix the beam pointed away (dot −0.994); now 18/18 at dot 1.000.
+  `tests/aim-math.test.ts` (11).
+* **Stage lights** (scratch `stage.cjs`, `stageui.cjs`, `thumbs.cjs`): all 13 stage fixtures
+  build (7 with a yoke); the Concert rig adds 25 objects in one undo step; all 12 programmed
+  heads move over time; the light component's beam matches `beamDirection(pan, tilt)` in the
+  base frame (worst dot 1.0000); 22 haze beams on the StageBeams layer only, cut at the surface
+  below; *Aim at camera* on a hung wash: beam dot 1.000 and the base rotation unchanged;
+  Follow keeps dot 1.000 after the camera moves; console: Random on 16/16 heads with 16
+  distinct phases in one undo step, colour on one group only, undo restores it, dimmer master;
+  JSON save / reload keeps 16 heads, programs, 5 groups and haze; haze 0 removes every beam;
+  console buttons in the panel apply Ballyhoo / colour chase; thumbnails show each fixture
+  model; no page errors. Unit: `tests/moving-head.test.ts` (9), `tests/stage-console.test.ts`
+  (12). Checked headless (WebGL 2), not on an iPad: frame rate with a full rig on A16 is not
+  measured.
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).
@@ -207,7 +224,8 @@ Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal 
 4. **Editing**: gizmos 1–4, snapping, duplicate, group / parent in the hierarchy, lock / hide,
    undo / redo across all of these.
 5. **Lighting**: each template; Kelvin and dimmer; soft shadows; time of day and night
-   practicals; HDRI sky; weather.
+   practicals; HDRI sky; weather; each stage rig, haze, console programs / colour / dimmer on
+   a group, a moving head aimed at and following an object; frame rate with the Concert rig.
 6. **Animation**: keys with each interpolation, curve editing, each camera move, camera cuts,
    physics bake, audio clip sync and positional audio.
 7. **Storyboard**: capture, edit, compare, continuity restore, PDF / PNG / CSV export.

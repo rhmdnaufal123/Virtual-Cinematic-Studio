@@ -18,6 +18,7 @@ import { LOOK_PRESETS, applyLook, DEFAULT_POST } from '@/rendering/Looks';
 import { ANIMATION_CLIPS, CHARACTER_PRESETS, JOINTS, JOINT_LABELS, getCharacterPreset } from '@/characters/CharacterLibrary';
 import { FIXTURES, FIXTURE_CATEGORIES, getFixture } from '@/lighting/Fixtures';
 import { LedColourControls, LedEffectSection, LedStripSection } from './LedSection';
+import { MovingHeadSection } from './MovingHeadSection';
 import { characterData } from '@/project/Builders';
 import { SKIN_TONES, defaultLightData } from '@/project/defaults';
 import { applyBody, applyLens, focusOnObject, keyProperty, keySelection, lookThrough } from '@/app/actions';
@@ -650,6 +651,9 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
                 x.softness = nf.softness;
                 // shape and effect come with the fixture; a colour-only fixture starts in RGB
                 x.led = def.led ?? null;
+                // a moving head keeps its programming when swapped for another moving head
+                x.head = nf.head ? (x.head ?? def.head ?? null) : null;
+                x.range = def.range;
                 if (nf.fx) x.fx = def.fx;
                 else if (x.fx && !nf.rgb && ['rainbow', 'cycle', 'flash', 'gradient'].includes(x.fx.mode)) x.fx = null;
                 if (nf.color) {
@@ -660,7 +664,7 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
             }}
             options={FIXTURES.map((x) => {
               const cat = FIXTURE_CATEGORIES.find((c) => c.id === x.category)!.label;
-              return { value: x.id, label: x.name, group: x.category === 'studio' ? `${cat} · ${x.manufacturer ?? 'Generic'}` : `LED & RGB · ${cat}` };
+              return { value: x.id, label: x.name, group: x.category === 'studio' ? `${cat} · ${x.manufacturer ?? 'Generic'}` : x.category === 'stage' ? cat : `LED & RGB · ${cat}` };
             })}
           />
         </Row>
@@ -743,6 +747,7 @@ function LightInspector({ obj }: { obj: ObjectOfKind<'light'> }) {
           </Row>
         )}
       </Section>
+      <MovingHeadSection obj={obj} set={set} />
       <LedStripSection obj={obj} set={set} />
       {!directional && <LedEffectSection obj={obj} set={set} />}
       <AimSection obj={obj} />

@@ -4,6 +4,7 @@ import {
   BoundingBox,
   Color,
   CULLFACE_NONE,
+  BLEND_ADDITIVEALPHA,
   Entity,
   Mesh,
   MeshInstance,
@@ -31,7 +32,7 @@ import { hexColor, type Kit } from './Kit';
 import { Mannequin } from '@/characters/Mannequin';
 import { AnimationStateMachine, gaitPose } from '@/characters/CharacterAnimator';
 import { ANIMATION_CLIPS } from '@/characters/CharacterLibrary';
-import { buildFixture, buildLightStand } from '@/lighting/LightRig';
+import { beamConeGeometry, buildFixture, buildHeadParts, buildLightStand, headFront } from '@/lighting/LightRig';
 import { getFixture } from '@/lighting/Fixtures';
 import { fxAnimated, fxSpatial, sampleFx, srgbToLinear } from '@/lighting/LedFx';
 import { ledPath, lightStations, pathAt, stripGeometry, type StripGeometry } from '@/lighting/LedStrip';
@@ -56,6 +57,8 @@ export interface ViewContext {
   onError: (msg: string) => void;
   /** Layer for camera-body geometry: drawn in the editor view, never by the PIP camera (which sits inside it). */
   bodyLayerId: number;
+  /** Layer for stage-light haze beams (drawn by the views, never picked, ray-cast or snapped to); absent = no beams. */
+  beamLayerId?: number;
   /** Height of the location's floor / stage / terrain under a world point at or below y. */
   groundBelow: (x: number, y: number, z: number) => number;
   /** Shared, reference-counted glTF containers (see ResourceManager). */
@@ -307,6 +310,16 @@ export class LightView extends ObjectView {
   fxLevel = 1;
   /** Exposure of the main view: caps the glow so lit faces keep their colour (see glowLimit). */
   private displayExposure = 1;
+  /** Moving head: pan node (turns about the base's +Y) and tilt node (at the pivot; its −Z is the beam). */
+  private yoke: Entity | null = null;
+  private headNode: Entity | null = null;
+  private headParts: Entity[] = [];
+  /** Current pan / tilt of a moving head (degrees). */
+  pan = 0;
+  tilt = 0;
+  /** Haze beam (stage fixtures with environment haze > 0). */
+  private beam: { entity: Entity; mesh: Mesh; mat: StandardMaterial; key: string; len: number } | null = null;
+  private haze = 0;
   constructor(ctx: ViewContext, obj: SceneObject) {
     super(ctx, obj);
     this.emitter = this.makeEmitter('emitter', true);
@@ -346,21 +359,144 @@ export class LightView extends ObjectView {
   }
   protected updateData() {
     const d = this.data;
-    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.led ? JSON.stringify(d.led) : ''}`;
+    const key = `${d.fixtureId}|${d.showFixture}|${d.sizeM}|${d.type}|${d.led ? JSON.stringify(d.led) : ''}|${!!d.head}`;
     if (key !== this.fixtureKey) {
       this.fixtureKey = key;
       this.fixture?.destroy();
       this.stand?.destroy();
+      for (const e of this.headParts) e.destroy();
+      this.headParts = [];
       this.fixture = null;
       this.stand = null;
+      this.syncHeadNodes();
       if (d.showFixture) {
         this.fixture = buildFixture(this.ctx.kit, this.root, d, this.glow);
+        if (this.yoke && this.headNode) this.headParts = buildHeadParts(this.ctx.kit, d, this.glow, this.yoke, this.headNode);
         this.standHeight = -1; // (re)built by updateStand with the ground under the light
       }
     }
+    if (this.headNode && d.head && !this.headDriven) this.poseHead(d.head.pan, d.head.tilt);
     this.syncStrip();
     this.syncEmitters();
     this.applyLight();
+    this.syncBeam();
+  }
+  /** True when the head has a yoke (moving-head fixture with head data). */
+  get hasHead() {
+    return !!this.headNode;
+  }
+  /** The engine poses the head every frame (programs / follow); the stored home is not re-applied then. */
+  headDriven = false;
+  /** Pan / tilt range and pivot of this fixture's yoke. */
+  get headSpec() {
+    return getFixture(this.data.fixtureId).head ?? null;
+  }
+  /** Node whose −Z is the beam and whose origin is its pivot (the head of a moving head, else the light itself). */
+  get beamFrame(): Entity {
+    return this.headNode ?? this.root;
+  }
+  /** Creates / removes the pan and tilt nodes and moves the emitters onto the head. */
+  private syncHeadNodes() {
+    const d = this.data;
+    const spec = getFixture(d.fixtureId).head;
+    const want = !!(spec && d.head && d.type !== 'directional');
+    const emitters = [this.emitter, ...this.extras];
+    if (want && spec) {
+      if (!this.yoke) {
+        this.yoke = new Entity('yoke');
+        this.root.addChild(this.yoke);
+        this.headNode = new Entity('head');
+        this.yoke.addChild(this.headNode);
+      }
+      this.headNode!.setLocalPosition(0, spec.pivot, 0);
+      for (const e of emitters) if (e.parent !== this.headNode) e.reparent(this.headNode!);
+    } else if (this.yoke) {
+      for (const e of emitters) if (e.parent !== this.root) e.reparent(this.root);
+      this.beam?.entity.reparent(this.root);
+      this.yoke.destroy();
+      this.yoke = null;
+      this.headNode = null;
+    }
+  }
+  /** Turns the yoke and tilts the head (degrees; see MovingHead for the angle convention). */
+  poseHead(pan: number, tilt: number) {
+    if (!this.yoke || !this.headNode) return;
+    this.pan = pan;
+    this.tilt = tilt;
+    this.yoke.setLocalEulerAngles(0, pan, 0);
+    this.headNode.setLocalEulerAngles(90 - tilt, 0, 0);
+  }
+  /** Stage haze 0..1 from the environment: how visible beams are in the air. */
+  setHaze(h: number) {
+    const v = Math.max(0, Math.min(1, h || 0));
+    if (v === this.haze) return;
+    this.haze = v;
+    this.syncBeam();
+  }
+  /** Builds / removes the haze beam of a stage fixture. */
+  private syncBeam() {
+    const d = this.data;
+    const f = getFixture(d.fixtureId);
+    const layer = this.ctx.beamLayerId;
+    const want = layer !== undefined && this.haze > 0 && f.category === 'stage' && d.type === 'spot' && d.outerCone <= 120;
+    const lens = Math.max(0.02, d.sizeM * 0.45);
+    const key = want ? `${d.outerCone}|${d.innerCone}|${lens}` : '';
+    if (this.beam && this.beam.key !== key) {
+      this.beam.entity.destroy();
+      this.beam.mat.destroy();
+      this.beam.mesh.destroy();
+      this.beam = null;
+    }
+    if (want && !this.beam) {
+      const mesh = new Mesh(this.ctx.kit.device);
+      const mat = new StandardMaterial();
+      mat.name = 'stage-beam';
+      mat.useLighting = false;
+      mat.useSkybox = false;
+      mat.diffuse = new Color(0, 0, 0);
+      mat.specular = new Color(0, 0, 0);
+      mat.emissive = new Color(1, 1, 1);
+      mat.opacityVertexColor = true;
+      mat.opacityVertexColorChannel = 'a';
+      mat.blendType = BLEND_ADDITIVEALPHA;
+      mat.depthWrite = false;
+      mat.cull = CULLFACE_NONE;
+      mat.update();
+      const entity = new Entity('stage-beam');
+      entity.addComponent('render', { meshInstances: [new MeshInstance(mesh, mat)], castShadows: false, receiveShadows: false, layers: [layer!] });
+      this.beamFrame.addChild(entity);
+      this.beam = { entity, mesh, mat, key, len: -1 };
+      this.setBeamLength(Math.min(d.range || 30, 30));
+    }
+    if (this.beam && this.beam.entity.parent !== this.beamFrame) this.beam.entity.reparent(this.beamFrame);
+    if (this.beam) this.beam.entity.setLocalPosition(0, 0, this.hasHead ? -headFront(d.fixtureId) : -0.01);
+    this.applyOutput();
+  }
+  private setBeamLength(len: number) {
+    const b = this.beam;
+    if (!b || Math.abs(len - b.len) < Math.max(0.05, b.len * 0.02)) return;
+    b.len = len;
+    const d = this.data;
+    const g = beamConeGeometry(d.outerCone / 2, Math.max(0.02, d.sizeM * 0.45), len);
+    b.mesh.clear(true, false);
+    b.mesh.setPositions(g.positions);
+    b.mesh.setColors32(g.colors);
+    b.mesh.setIndices(g.indices);
+    b.mesh.update(PRIMITIVE_TRIANGLES);
+  }
+  /**
+   * Shortens the beam where it meets the floor / stage under the fixture (it would otherwise pass
+   * through it); `ground` is that surface's height. Called every frame for visible beams.
+   */
+  updateBeam(ground: number) {
+    if (!this.beam) return;
+    const d = this.data;
+    const f = this.beamFrame;
+    const p = this.beam.entity.getPosition();
+    const dir = f.forward;
+    let len = Math.min(d.range || 30, 30);
+    if (dir.y < -1e-3 && p.y > ground) len = Math.min(len, (ground - p.y) / dir.y);
+    this.setBeamLength(Math.max(0.2, len));
   }
   /** Swept strip mesh with one vertex-colour range per addressable pixel. */
   private syncStrip() {
@@ -410,8 +546,10 @@ export class LightView extends ObjectView {
     while (this.extras.length < count - 1) this.extras.push(this.makeEmitter(`emitter-${this.extras.length + 1}`, false));
     this.stations = stations;
     const all = [this.emitter, ...this.extras];
+    const front = this.headNode ? -headFront(d.fixtureId) : 0;
+    for (const e of this.extras) if (this.headNode && e.parent !== this.headNode) e.reparent(this.headNode);
     all.forEach((e, i) => {
-      if (!path) return void e.setLocalPosition(0, 0, 0);
+      if (!path) return void e.setLocalPosition(0, 0, front);
       const p = pathAt(path, stations[i]).pos;
       e.setLocalPosition(p[0], p[1], -0.02);
     });
@@ -530,6 +668,15 @@ export class LightView extends ObjectView {
     this.glow.emissive = tmpLightColor.set(Math.max(1 / 255, mid.rgb[0]), Math.max(1 / 255, mid.rgb[1]), Math.max(1 / 255, mid.rgb[2]));
     this.glow.emissiveIntensity = this.glowLevel(d) * mid.level;
     this.glow.update();
+    if (this.beam) {
+      // visible haze: more output → denser beam (√ so a 3° beam and a wash both read), scaled by
+      // haze and kept in display range by the view's exposure like the fixture glow
+      const strength = Math.min(1, Math.sqrt(Math.max(0, out * mid.level) / 200000));
+      this.beam.mat.emissive = tmpLightColor.set(mid.rgb[0], mid.rgb[1], mid.rgb[2]);
+      this.beam.mat.emissiveIntensity = (this.haze * BEAM_DISPLAY * strength) / this.displayExposure;
+      this.beam.mat.update();
+      this.beam.entity.enabled = strength * this.haze > 1e-3;
+    }
     const st = this.strip;
     if (st) {
       const spatial = fxSpatial(fx) && (d.led?.pixels ?? 1) > 1;
@@ -580,12 +727,16 @@ export class LightView extends ObjectView {
     super.destroy();
     this.glow.destroy();
     this.strip?.mat.destroy();
+    this.beam?.mat.destroy();
+    this.beam?.mesh.destroy();
   }
 }
 
 const tmpLightColor = new Color();
 /** Brightest a glowing fixture face is shown, in display units after exposure (≈ +2 stops over white). */
 const GLOW_DISPLAY_MAX = 4;
+/** Brightest a haze beam is drawn (display units at full haze and full output). */
+const BEAM_DISPLAY = 0.9;
 
 // ───────────────────── camera ─────────────────────
 export class CameraView extends ObjectView {

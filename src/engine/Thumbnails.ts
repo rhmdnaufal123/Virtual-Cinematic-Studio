@@ -105,7 +105,7 @@ export class ThumbnailRenderer {
     const radius = Math.max(0.05, he.length());
     const isLight = view instanceof LightView;
     // lights float above the floor so their beam / wash shows; free-standing lamps stand on it
-    const standing = isLight && (['table-lamp', 'floor-lamp', 'floor-bar', 'accent'] as string[]).includes(getFixture((view.obj.data as LightData).fixtureId).model);
+    const standing = isLight && (['table-lamp', 'floor-lamp', 'floor-bar', 'accent', 'moving-beam', 'moving-spot', 'moving-wash', 'moving-bar', 'par-can', 'strobe', 'blinder', 'batten'] as string[]).includes(getFixture((view.obj.data as LightData).fixtureId).model);
     const hanging = isLight && !standing;
     const floorY = box.getMin().y - (hanging ? Math.max(0.25, radius * 0.7) : 0);
     this.floor.setPosition(c.x, floorY - 0.005, c.z);
