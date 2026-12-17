@@ -37,9 +37,22 @@ const OVERLAY_LABELS: Array<[keyof Overlays, string]> = [
   ['stats', 'Performance stats']
 ];
 
+/**
+ * Overlay toggles. The click reads the live state: a menu built from an older snapshot (its host
+ * not re-rendered since) used to write the same value on every tap, so an overlay could not be
+ * switched back. Hosts must also subscribe to `overlays` so the check marks follow.
+ */
 export function overlayMenuItems(): MenuItem[] {
   const s = useEditor.getState();
-  return OVERLAY_LABELS.map(([k, label]) => ({ label, checked: s.overlays[k], onClick: () => s.setOverlay(k, !s.overlays[k]) }));
+  return OVERLAY_LABELS.map(([k, label]) => ({
+    label,
+    checked: s.overlays[k],
+    keepOpen: true,
+    onClick: () => {
+      const st = useEditor.getState();
+      st.setOverlay(k, !st.overlays[k]);
+    }
+  }));
 }
 
 function buildMenus() {

@@ -13,7 +13,7 @@ const VIEW_LABELS: Record<ViewMode, string> = { perspective: 'Perspective', came
 /** Floating tool strip over the viewport: transform tools, snapping, view mode, overlays, navigation. */
 export function ViewportToolbar({ compact }: { compact: boolean }) {
   // only what the strip shows (not the playhead), so playback does not re-render it every frame
-  useEditor(useShallow((st) => [st.gizmoMode, st.gizmoSpace, st.viewMode, st.shading, st.pip, st.multiView, st.ui.focusView, st.scene().activeCameraId, st.scene().order, st.scene().objects]));
+  useEditor(useShallow((st) => [st.gizmoMode, st.gizmoSpace, st.viewMode, st.shading, st.pip, st.multiView, st.ui.focusView, st.overlays, st.scene().activeCameraId, st.scene().order, st.scene().objects]));
   const s = useEditor.getState();
   const mode = s.gizmoMode;
   const scene = s.scene();

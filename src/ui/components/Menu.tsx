@@ -5,9 +5,18 @@ import { Icon } from './Icon';
 export type MenuItem =
   | { divider: true }
   | { heading: string }
-  | { label: string; onClick?: () => void; shortcut?: string; checked?: boolean; disabled?: boolean; icon?: string };
+  | {
+      label: string;
+      onClick?: () => void;
+      shortcut?: string;
+      checked?: boolean;
+      disabled?: boolean;
+      icon?: string;
+      /** an on/off setting: the menu stays open after a tap, so several can be switched in a row */
+      keepOpen?: boolean;
+    };
 
-/** Dropdown menu anchored to a trigger. Closes on outside click, Escape or item click. */
+/** Dropdown menu anchored to a trigger. Closes on outside click, Escape or item click (not for keepOpen toggles). */
 export function Menu({ trigger, items, align = 'left', className, title, placement = 'below', testid }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right'; className?: string; title?: string; placement?: 'below' | 'above' | 'side'; testid?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -43,10 +52,11 @@ export function Menu({ trigger, items, align = 'left', className, title, placeme
               <button
                 key={i}
                 type="button"
-                role="menuitem"
+                role={it.keepOpen ? 'menuitemcheckbox' : 'menuitem'}
+                aria-checked={it.keepOpen ? !!it.checked : undefined}
                 disabled={it.disabled}
                 onClick={() => {
-                  setOpen(false);
+                  if (!it.keepOpen) setOpen(false);
                   it.onClick?.();
                 }}
                 className="menu-item flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink-100 hover:bg-ink-700 disabled:opacity-40"

@@ -63,7 +63,7 @@ function ToolBtn({ icon, label, active, disabled, onClick, testid, danger }: { i
 
 /** Select · Move · Rotate · Scale · Snap · Undo · Redo · Delete · More (labels via title / aria-label). */
 export function PhoneToolStrip({ vertical }: { vertical: boolean }) {
-  const [mode, space, sel, canUndo, canRedo, viewMode, pip, precision, joysticks, focusView] = useEditor(useShallow((s) => [s.gizmoMode, s.gizmoSpace, s.selection.length, s.history.past.length > 0, s.history.future.length > 0, s.viewMode, s.pip, s.gizmoPrecision, s.ui.joysticks, s.ui.focusView] as const));
+  const [mode, space, sel, canUndo, canRedo, viewMode, pip, precision, joysticks, focusView] = useEditor(useShallow((s) => [s.gizmoMode, s.gizmoSpace, s.selection.length, s.history.past.length > 0, s.history.future.length > 0, s.viewMode, s.pip, s.gizmoPrecision, s.ui.joysticks, s.ui.focusView, s.overlays] as const));
   const s = useEditor.getState();
   const cams = (() => {
     const sc = s.scene();

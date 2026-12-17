@@ -203,3 +203,10 @@ selected subject relative to the active camera.
   verified in device emulation.
 - The phone tool strip uses 40 px targets (9 tools must fit 375 px); everything else is ≥ 44 px.
 - Exposure is not keyable (not an animation track).
+
+### Menus with on/off settings
+
+Overlay items (Overlays & guides, in the viewport toolbar, the top bar's View menu and the phone's
+More tools) are `menuitemcheckbox` items with `keepOpen`: a tap switches the setting and the menu
+stays open, so several overlays can be switched in a row; the check marks follow the store. Their
+click handler reads the live store state, not the snapshot the menu was rendered from.

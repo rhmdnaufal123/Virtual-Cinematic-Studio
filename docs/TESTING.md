@@ -179,6 +179,13 @@ Done with Playwright during development; screenshots were inspected, not only sa
   which is the start-up error Safari on iPad reported. Tint (Chromium) is not Safari's WGSL
   compiler, so a pass here is necessary, not sufficient: confirm on the iPad.
 
+- **Overlay toggles** (Overlays & guides menu: iPad 11 landscape with touch, desktop 1440×900,
+  iPhone 13 portrait "More tools"): focus peaking, zebras, viewfinder meter, light helpers and
+  performance stats each tapped 3× in a row: the setting flips every tap, the check mark
+  (`aria-checked`) follows and the menu stays open. 18/18, no page errors. Before the fix the
+  toolbar's menu was built from a stale snapshot, so focus peaking stayed on after 3 taps
+  ([true, true, true]). Customize UI 38/38.
+
 Not testable headless here: a full WebGPU render (headless software WebGPU loses its device as
 soon as a canvas presents, with or without this app's changes), real touch hardware, Apple
 Pencil, gamepads, audio output, and a real Sketchfab download (needs a personal API token).
