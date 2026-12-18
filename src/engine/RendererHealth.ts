@@ -159,6 +159,18 @@ export function probeWebGL2(): Webgl2Probe {
 }
 
 /**
+ * Android (Chrome and the app's WebView): 'auto' uses WebGL 2. WebGPU there presents the canvas
+ * through a newer path that showed intermittent colour corruption on a Mali GPU (Infinix GT 30 Pro:
+ * single frames with the blue channel replaced and every other row darker). WebGL 2 goes through
+ * the mature GLES path; WebGPU can still be forced in the Graphics settings.
+ */
+export const ANDROID_NOTE = 'Android: WebGL 2 by default (WebGPU on Android showed colour glitches on Mali GPUs; it can be forced in Graphics settings)';
+
+export function isAndroidUa(ua: string): boolean {
+  return /Android/i.test(ua);
+}
+
+/**
  * Device types to try, in order. 'auto' prefers WebGPU only when it probes OK and has not failed
  * on this browser before; anything else goes to WebGL 2.
  */
@@ -167,6 +179,7 @@ export async function chooseBackends(force?: Backend): Promise<{ order: Backend[
   if (pref === 'webgl2') return { order: ['webgl2'], note: force ? null : 'WebGL 2 forced in Graphics settings', probe: null };
   const failed = webgpuFailure();
   if (pref === 'auto' && failed) return { order: ['webgl2'], note: `WebGPU failed on this device earlier (${failed.reason}); using WebGL 2`, probe: null };
+  if (pref === 'auto' && isAndroidUa(navigator.userAgent)) return { order: ['webgl2'], note: ANDROID_NOTE, probe: null };
   const probe = await probeWebGPU();
   if (!probe.ok) return { order: ['webgl2'], note: probe.api ? probe.reason ?? 'WebGPU unavailable' : null, probe };
   return { order: ['webgpu', 'webgl2'], note: null, probe };

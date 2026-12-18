@@ -25,7 +25,7 @@ const RAIL: WsPanel[] = ['scene', 'inspector', 'assets', 'online', 'characters',
 export const SPLIT_LABELS: Record<SplitPreset, string> = { viewport: 'Viewport only', inspector: 'Viewport + Inspector', scene: 'Viewport + Scene', timeline: 'Viewport + Timeline', custom: 'Custom' };
 
 /** Vertical drag handle resizing a dock (px); `dir` = +1 when dragging right grows it. */
-function DragHandle({ value, set, min, max, dir, label, horizontal }: { value: number; set: (v: number) => void; min: number; max: number; dir: 1 | -1; label: string; horizontal?: boolean }) {
+export function DragHandle({ value, set, min, max, dir, label, horizontal }: { value: number; set: (v: number) => void; min: number; max: number; dir: 1 | -1; label: string; horizontal?: boolean }) {
   return (
     <div
       role="separator"

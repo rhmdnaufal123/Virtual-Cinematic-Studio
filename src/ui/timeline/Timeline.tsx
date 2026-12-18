@@ -26,7 +26,8 @@ interface KeyRef {
   frame: number;
 }
 
-export function Timeline({ compact }: { compact?: boolean }) {
+/** `strip`: one scrolling row of transport controls (short docks such as the phone landscape dock). */
+export function Timeline({ compact, strip }: { compact?: boolean; strip?: boolean }) {
   const scene = useScene();
   const tl = scene.timeline;
   const playing = useEditor((s) => s.playback.playing);
@@ -302,7 +303,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
       } else if (zoom > 1 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) setScroll((s) => Math.max(0, Math.min(laneW * zoom - laneW, s + e.deltaX)));
     }}>
       {/* transport */}
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-ink-700 px-1.5 py-1">
+      <div className={cx('flex shrink-0 items-center gap-0.5 border-b border-ink-700 px-1.5 py-1', strip ? 'overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0' : 'flex-wrap')} data-testid="tl-transport">
         <IconButton icon="prev" title="Go to start (Home)" onClick={() => S().setFrame(0)} />
         <IconButton icon="stepb" title="Previous key (,)" onClick={() => jump(-1)} />
         <IconButton icon="minus" title="Previous frame (←)" onClick={() => S().setFrame(Math.round(frame) - 1)} />
@@ -316,12 +317,12 @@ export function Timeline({ compact }: { compact?: boolean }) {
         <div className="mx-1 rounded bg-ink-950 px-2 py-1 font-mono text-[12px] tabular-nums text-accent" title="Timecode (HH:MM:SS:FF)">
           {frameToTimecode(frame, tl.fps)}
         </div>
-        <DurationControl frame={frame} />
+        <DurationControl frame={frame} fixed={strip} />
         <Select className="ml-1 w-16" value={speed} onChange={(v) => S().setPlaybackSpeed(Number(v))} options={[0.25, 0.5, 1, 1.5, 2].map((x) => ({ value: x, label: `${x}×` }))} />
         <div className="mx-1 h-5 w-px bg-ink-700" />
         <IconButton icon="key" title="Key selected transforms (K)" disabled={!selection.length} onClick={keySelection} />
         <IconButton icon="marker" title="Add marker (M)" onClick={addMarker} />
-        <Menu testid="tl-cut-menu" title="Camera cut at the playhead: from here on, play / render through the camera you choose" trigger={<Icon name="cut" size={15} />} items={cutItems.length ? [{ heading: 'Cut at the playhead' }, ...cutItems] : [{ label: 'Add a camera first', disabled: true }]} />
+        <Menu placement={strip ? 'fixed' : undefined} testid="tl-cut-menu" title="Camera cut at the playhead: from here on, play / render through the camera you choose" trigger={<Icon name="cut" size={15} />} items={cutItems.length ? [{ heading: 'Cut at the playhead' }, ...cutItems] : [{ label: 'Add a camera first', disabled: true }]} />
         <IconButton icon="camera" title="Use camera cuts during playback and rendering" active={tl.useCameraCuts} onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} />
         <button type="button" aria-pressed={multi} onClick={() => setMulti(!multi)} title="Multi-select keys: each tap adds or removes a key (Shift+click on a keyboard)" data-testid="tl-multi" className={cx('ib rounded px-1.5 py-1', multi ? 'bg-accent/20 text-accent' : 'text-ink-300 hover:bg-ink-700')}>
           Multi
@@ -334,6 +335,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
           )}
           <Menu
             align="right"
+            placement={strip ? 'fixed' : undefined}
             title="Timeline options"
             trigger={<Icon name="settings" size={14} />}
             items={[
@@ -353,7 +355,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
       {/* lanes */}
       <div
         ref={lanes}
-        className="relative min-h-[132px] flex-1 touch-pan-y overflow-y-auto overflow-x-hidden"
+        className={cx('relative flex-1 touch-pan-y overflow-y-auto overflow-x-hidden', strip ? 'min-h-[64px]' : 'min-h-[132px]')}
         data-testid="timeline-lanes"
         onPointerDownCapture={(e) => {
           if (e.pointerType !== 'touch') return;
@@ -449,7 +451,7 @@ export function Timeline({ compact }: { compact?: boolean }) {
               <button type="button" role="switch" aria-checked={tl.useCameraCuts} title={tl.useCameraCuts ? 'Cuts on: playback and renders switch cameras at each cut' : 'Cuts off: the active camera plays the whole timeline'} data-testid="tl-cuts-toggle" onClick={() => S().mutateScene((s) => void (s.timeline.useCameraCuts = !s.timeline.useCameraCuts))} className={cx('rounded px-1 text-[10px]', tl.useCameraCuts ? 'bg-cyan/20 text-cyan' : 'text-ink-400 hover:bg-ink-700')}>
                 {tl.useCameraCuts ? 'cuts on' : 'cuts off'}
               </button>
-              <Menu testid="tl-lane-cut" title="Cut to a camera at the playhead" trigger={<Icon name="plus" size={12} />} items={[{ heading: 'Cut at the playhead' }, ...cutItems]} />
+              <Menu placement={strip ? 'fixed' : undefined} testid="tl-lane-cut" title="Cut to a camera at the playhead" trigger={<Icon name="plus" size={12} />} items={[{ heading: 'Cut at the playhead' }, ...cutItems]} />
             </div>
             <div className={cx('relative flex-1 overflow-hidden', !tl.useCameraCuts && 'opacity-40')} onPointerDown={(e) => e.target === e.currentTarget && scrub(e)}>
               {segments.map((seg) => {
@@ -959,9 +961,11 @@ function changeDuration(frames: number) {
 }
 
 /** Frame counter + timeline length (seconds / frames), fit to the animation, +/- steps. */
-function DurationControl({ frame }: { frame: number }) {
+function DurationControl({ frame, fixed }: { frame: number; fixed?: boolean }) {
   const tl = useScene().timeline;
   const [open, setOpen] = useState(false);
+  // fixed: placed on the screen above / below the button (inside a scrolling strip it would be clipped)
+  const [box, setBox] = useState<React.CSSProperties | undefined>();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -974,12 +978,19 @@ function DurationControl({ frame }: { frame: number }) {
   const end = contentEndFrame(tl);
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="tl-duration" title="Timeline length — click to change it (or drag the end of the ruler)" className="flex items-center gap-1 rounded px-1.5 py-1 font-mono tabular-nums text-ink-300 hover:bg-ink-700">
+      <button type="button" onClick={() => {
+        if (!open && fixed && ref.current) {
+          const r = ref.current.getBoundingClientRect();
+          const up = r.top > window.innerHeight - r.bottom;
+          setBox({ position: 'fixed', left: Math.max(4, Math.min(r.left, window.innerWidth - 260)), ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }), maxHeight: Math.max(160, (up ? r.top : window.innerHeight - r.bottom) - 8), overflowY: 'auto' });
+        }
+        setOpen(!open);
+      }} aria-expanded={open} data-testid="tl-duration" title="Timeline length — click to change it (or drag the end of the ruler)" className="flex items-center gap-1 rounded px-1.5 py-1 font-mono tabular-nums text-ink-300 hover:bg-ink-700">
         {Math.round(frame)} / {tl.durationFrames} @ {tl.fps}
         <span className="rounded bg-ink-800 px-1 text-[10px] text-ink-200">{secs.toFixed(secs % 1 ? 2 : 0)} s</span>
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-64 space-y-2 rounded-lg border border-ink-600 bg-ink-850 p-2.5 text-[12px] shadow-2xl" data-testid="tl-duration-panel">
+        <div style={fixed ? box : undefined} className={cx('z-50 w-64 space-y-2 rounded-lg border border-ink-600 bg-ink-850 p-2.5 text-[12px] shadow-2xl', !fixed && 'absolute left-0 top-full mt-1')} data-testid="tl-duration-panel">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">Timeline length</div>
           <label className="flex items-center justify-between gap-2">
             <span className="text-ink-300">Seconds</span>

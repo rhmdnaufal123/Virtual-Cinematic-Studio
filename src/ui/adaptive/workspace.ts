@@ -77,6 +77,10 @@ export interface PhoneWorkspace {
   /** floating camera strip shown (collapsed to a button otherwise) */
   camBar: boolean;
   sticks: StickLayout;
+  /** landscape: height of the Animation dock under the viewport (px, 0 = automatic) */
+  animH: number;
+  /** Animation tab: timeline & keys or the camera-move generator */
+  animView: 'timeline' | 'moves';
 }
 
 export const DEFAULT_STICKS: StickLayout = { left: null, right: null, oneHanded: false, hand: 'right', scale: 1 };
@@ -98,7 +102,7 @@ export const DEFAULT_TABLET: TabletWorkspace = {
   sticks: DEFAULT_STICKS
 };
 
-export const DEFAULT_PHONE: PhoneWorkspace = { tab: null, snap: 'half', sceneView: 'objects', assetCat: 'characters', morePanel: null, camBar: true, sticks: { ...DEFAULT_STICKS, scale: 0.9 } };
+export const DEFAULT_PHONE: PhoneWorkspace = { tab: null, snap: 'half', sceneView: 'objects', assetCat: 'characters', morePanel: null, camBar: true, sticks: { ...DEFAULT_STICKS, scale: 0.9 }, animH: 0, animView: 'timeline' };
 
 const KEY = (p: 'tablet' | 'phone') => `vcs.ws.${p}`;
 const LAST_KEY = 'vcs.ws.last';

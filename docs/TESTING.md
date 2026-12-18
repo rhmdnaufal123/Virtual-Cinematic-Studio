@@ -207,6 +207,17 @@ Done with Playwright during development; screenshots were inspected, not only sa
   the page (system-wide ANRs), so nothing inside the WebView was verified on Android. Desktop
   Chromium: the browser download path is unchanged (`downloadBlob` → download event).
   `tests/android-platform.test.ts` (2: picker filter outside the app, chunked base64 == whole).
+* **Infinix landscape layout + camera flicker** (scratch `infx2.cjs`): Chromium at the phone's
+  landscape CSS size 906 × 408, touch, Android user agent, a 39 px left safe-area inset set with
+  `Emulation.setSafeAreaInsetsOverride` (the camera hole). Tool column 131 px (92 + 39) with both
+  tool columns inside it (before: the inset took 39 of the 92 px and clipped the second column).
+  Animation tab: dock 188 px under the viewport, canvas resized to 711 × 214 (the whole camera
+  frame visible above it), transport in one row, the length panel opens above its button (not
+  clipped by the row), Camera moves view, portrait keeps the tab and the chosen view as a dock,
+  back to landscape keeps it. The flicker was analysed from the user's 60 fps screen recording
+  (purple frames: B = R, alternate rows darker, whole frames alternating) — not reproducible here
+  (no Mali GPU); Android now defaults to WebGL 2. `tests/rendererHealth.test.ts` (+3: Android auto
+  → WebGL 2 without probing, forced WebGPU still tried, desktop UA not Android).
 * **Night / dusk sky** (scratch `nightsky.cjs`, `dusk.cjs`): City Street, flat clouds 0.3,
   camera looking up. Before: at 22:00 the night clouds' light was 0.03 units against a 1.4e-5
   sky (grey sky, buildings lit white through the sky lighting, star blobs); with the user's

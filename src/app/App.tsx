@@ -16,7 +16,7 @@ import { useLayoutInfo } from '@/ui/adaptive/layoutMode';
 import { useWorkspace } from '@/ui/adaptive/workspace';
 import { applyUiCustom, bindDensity, useUiCustom } from '@/ui/adaptive/uiCustom';
 import { openInspector } from '@/ui/adaptive/routing';
-import { PhoneNav, PhoneSheet, PhoneToolStrip, PhoneViewportOverlay } from '@/ui/adaptive/PhoneShell';
+import { PhoneAnimDock, PhoneNav, PhoneSheet, PhoneToolStrip, PhoneViewportOverlay } from '@/ui/adaptive/PhoneShell';
 import { FloatingInspector, TabletLeftDock, TabletRail, TabletRightDock, TabletSheet, TabletTimelineDock, TabletViewportOverlay } from '@/ui/adaptive/TabletShell';
 import { Storyboard } from '@/ui/storyboard/Storyboard';
 import { Dialogs } from '@/ui/dialogs/Dialogs';
@@ -206,7 +206,7 @@ export function App() {
         {tablet && !focus && <TabletRail portrait={!landscape} />}
         {tablet && !focus && landscape && <TabletLeftDock maxW={dockMax} />}
         {phone && landscape && !focus && (
-          <div className="flex w-[92px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1 pl-[env(safe-area-inset-left)]" data-testid="phone-side-tools">
+          <div className="flex w-[calc(92px+env(safe-area-inset-left))] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-ink-700 bg-ink-900 py-1 pl-[env(safe-area-inset-left)]" data-testid="phone-side-tools">
             <div className="flex items-center gap-1">
               <MainMenu placement="side" />
               <SaveDot />
@@ -214,7 +214,8 @@ export function App() {
             <PhoneToolStrip vertical />
           </div>
         )}
-        <main className="relative min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+        <main className="relative min-h-0 min-w-0 flex-1">
           <Viewport onReady={(e) => e.autoExposeCameras()} />
           {!phone && uc.viewportToolbar && <ViewportToolbar compact={!desktop || compactUi} />}
           {ui.joysticks && <Joysticks />}
@@ -227,6 +228,8 @@ export function App() {
             </button>
           )}
         </main>
+        {phone && !focus && <PhoneAnimDock autoH={Math.round(info.height * (landscape ? 0.46 : 0.4))} maxH={Math.round(info.height * (landscape ? 0.72 : 0.68))} />}
+        </div>
         {mirror ? library : inspectorAside}
         {desktop && !focus && !ui.rightOpen && (
           <button type="button" title="Open inspector (N)" onClick={() => setUi({ rightOpen: true })} data-testid="open-inspector" className={cx('ib absolute top-14 z-20 grid h-8 w-8 place-items-center rounded-md border border-ink-700 bg-ink-900/90 text-ink-200 hover:text-accent', mirror ? 'left-2' : 'right-2')}>
@@ -241,7 +244,7 @@ export function App() {
           </div>
         )}
         {phone && !focus && (
-          <div className={cx('pointer-events-none absolute inset-y-0 z-40', landscape ? 'left-[92px] right-[64px]' : 'inset-x-0')} data-testid="phone-sheet-area">
+          <div className={cx('pointer-events-none absolute inset-y-0 z-40', landscape ? 'left-[calc(92px+env(safe-area-inset-left))] right-[calc(64px+env(safe-area-inset-right))]' : 'inset-x-0')} data-testid="phone-sheet-area">
             <PhoneSheet landscape={landscape} />
           </div>
         )}

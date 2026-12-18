@@ -145,13 +145,18 @@ settings), bottom navigation and sheets:
   cards with rendered / downloaded thumbnails; Import in the sheet header.
 - **Camera**: camera settings (movement, reset, keyframes, focus, focus pull), bodies, lenses.
 - **Lighting**: the selected light's controls, quick presets, fixtures.
-- **Animation**: the timeline with full key editing, camera-move generator.
+- **Animation**: the timeline with full key editing, camera-move generator. Not a sheet: a dock
+  under the viewport (portrait and landscape), so the viewport and the camera view shrink to the
+  room above it instead of being covered. Drag its top handle to resize (remembered); the
+  transport controls become one scrolling row, and the joysticks use their smallest size while the
+  viewport is under 300 px tall.
 - **More**: Online, Environment, Materials, Looks / FX, Storyboard, Settings, Render, Graphics,
   Projects, Import, Accounts, Controls.
 
 Sheets snap to peek (96 px) / half / full: drag the grabber, flick to jump, tap it to cycle,
 drag below the peek to close. Landscape: tools in a left column, navigation rail on the right,
-sheets open beside the viewport.
+sheets open beside the viewport. Both columns add the display's safe-area inset (camera hole /
+rounded corners on an edge-to-edge Android app) to their width, so no tool is clipped.
 
 ## Timeline on touch
 

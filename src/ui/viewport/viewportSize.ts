@@ -24,6 +24,16 @@ export function isCompactViewport(s: VpSize): boolean {
   return (s.w > 0 && s.w < COMPACT_W) || (s.h > 0 && s.h < COMPACT_H);
 }
 
+/** Phone viewport this short (landscape with the Animation dock open): the sticks shrink further. */
+export const SHORT_H = 300;
+export const SHORT_STICK = 0.66;
+export function isShortViewport(s: VpSize): boolean {
+  return s.h > 0 && s.h < SHORT_H;
+}
+export function useShortViewport(): boolean {
+  return useViewportSize(isShortViewport);
+}
+
 export function useCompactViewport(): boolean {
   return useViewportSize(isCompactViewport);
 }

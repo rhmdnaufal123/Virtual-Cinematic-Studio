@@ -7,7 +7,7 @@ import { RIG_SPECS } from '@/camera/RigConstraints';
 import { RIG_LABELS } from '@/camera/CameraRig';
 import { useLayoutInfo } from '@/ui/adaptive/layoutMode';
 import { useWorkspace } from '@/ui/adaptive/workspace';
-import { COMPACT_STICK, holdPx, useCompactViewport } from '@/ui/viewport/viewportSize';
+import { COMPACT_STICK, SHORT_STICK, holdPx, useCompactViewport, useShortViewport } from '@/ui/viewport/viewportSize';
 import { cx } from '@/ui/components/ui';
 
 /** One virtual thumb-stick writing a −1..1 vector into the navigation input. */
@@ -134,8 +134,11 @@ export function Joysticks() {
     if (n) n.input[k] = v;
   };
   // a small viewport (iPad with the library and inspector docked) gets smaller sticks and buttons
-  const compact = useCompactViewport() && plat === 'tablet';
-  const sc = layout.scale * (compact ? COMPACT_STICK : 1);
+  // a phone viewport squeezed by the Animation dock (landscape, ~200 px tall) gets the smallest
+  // sticks, so the picture between them stays visible
+  const short = useShortViewport() && plat === 'phone';
+  const compact = (useCompactViewport() && plat === 'tablet') || short;
+  const sc = layout.scale * (short ? SHORT_STICK : compact ? COMPACT_STICK : 1);
   const hp = holdPx(compact);
   const bg = compact ? 'gap-1.5' : 'gap-2';
   const gap = Math.round(8 * sc);

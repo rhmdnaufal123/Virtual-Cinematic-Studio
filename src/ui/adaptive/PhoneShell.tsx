@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEditor, type ViewMode } from '@/app/store';
 import { useTopInset } from '@/app/overlayInsets';
@@ -18,6 +18,7 @@ import { overlayMenuItems } from '../layout/TopBar';
 import { openSketchfabBrowser } from '../dialogs/SketchfabBrowser';
 import { CameraWorkspacePanel, LightingWorkspacePanel, WS_PANELS, WsPanelContent, panelMeta } from './panels';
 import { Sheet, SideSheet, SectionJump } from './Sheet';
+import { DragHandle } from './TabletShell';
 import { useWorkspace, type PhoneTab, type WsPanel } from './workspace';
 
 /**
@@ -110,7 +111,7 @@ export function PhoneNav({ vertical }: { vertical: boolean }) {
   const setPhone = useWorkspace((s) => s.setPhone);
   const selName = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.name ?? null : null));
   return (
-    <nav aria-label="Panels" data-testid="phone-nav" data-orientation={vertical ? 'vertical' : 'horizontal'} className={cx('relative z-50 flex shrink-0 border-ink-700 bg-ink-900', vertical ? 'w-[64px] flex-col justify-center gap-0.5 overflow-y-auto border-l py-1 pr-[env(safe-area-inset-right)]' : 'h-[calc(3.5rem+env(safe-area-inset-bottom))] items-stretch border-t pb-[env(safe-area-inset-bottom)]')}>
+    <nav aria-label="Panels" data-testid="phone-nav" data-orientation={vertical ? 'vertical' : 'horizontal'} className={cx('relative z-50 flex shrink-0 border-ink-700 bg-ink-900', vertical ? 'w-[calc(64px+env(safe-area-inset-right))] flex-col justify-center gap-0.5 overflow-y-auto border-l py-1 pr-[env(safe-area-inset-right)]' : 'h-[calc(3.5rem+env(safe-area-inset-bottom))] items-stretch border-t pb-[env(safe-area-inset-bottom)]')}>
       {PHONE_TABS.map((t) => (
         <button
           key={t.id}
@@ -229,8 +230,8 @@ export function PhoneSheet({ landscape }: { landscape: boolean }) {
   const sel = useEditor((s) => s.selection);
   const selName = useEditor((s) => (s.selection.length === 1 ? s.scene().objects[s.selection[0]]?.name ?? 'Object' : s.selection.length > 1 ? `${s.selection.length} objects` : null));
   const body = useRef<HTMLDivElement>(null);
-  const [animView, setAnimView] = useState<'timeline' | 'moves'>('timeline');
-  if (!ws.tab) return null;
+  // the Animation tab is a dock under the viewport (PhoneAnimDock), not a sheet over it
+  if (!ws.tab || ws.tab === 'animation') return null;
   const close = () => setPhone({ tab: null });
   let title = PHONE_TABS.find((t) => t.id === ws.tab)!.label;
   let header: ReactNode = null;
@@ -265,17 +266,6 @@ export function PhoneSheet({ landscape }: { landscape: boolean }) {
     case 'lighting':
       content = <LightingWorkspacePanel />;
       break;
-    case 'animation':
-      header = <Seg value={animView} onChange={setAnimView} items={[{ value: 'timeline', label: 'Timeline & keys' }, { value: 'moves', label: 'Camera moves' }]} />;
-      if (animView === 'timeline') {
-        fill = true;
-        content = (
-          <div className="h-full min-h-[220px]">
-            <Timeline compact />
-          </div>
-        );
-      } else content = <AnimationPanel />;
-      break;
     case 'more':
       if (ws.morePanel) {
         title = panelMeta(ws.morePanel).label;
@@ -299,6 +289,44 @@ export function PhoneSheet({ landscape }: { landscape: boolean }) {
     <Sheet testid="phone-sheet" title={title} snap={ws.snap} onSnap={(snap) => setPhone({ snap })} onClose={close} actions={actions} header={header}>
       {inner}
     </Sheet>
+  );
+}
+
+/**
+ * Animation tab (portrait and landscape): a dock under the viewport instead of a sheet over it. The viewport
+ * (and the camera view in it) shrinks to the room above, so nothing of the picture is hidden
+ * while keys are set; the height is dragged on the handle and remembered.
+ */
+export function PhoneAnimDock({ autoH, maxH }: { autoH: number; maxH: number }) {
+  const tab = useWorkspace((s) => s.phone.tab);
+  const animH = useWorkspace((s) => s.phone.animH);
+  const view = useWorkspace((s) => s.phone.animView);
+  const setPhone = useWorkspace((s) => s.setPhone);
+  if (tab !== 'animation') return null;
+  const minH = 140;
+  const h = Math.max(minH, Math.min(maxH, animH || autoH));
+  const tabBtn = (v: 'timeline' | 'moves', label: string) => (
+    <button type="button" role="tab" aria-selected={view === v} onClick={() => setPhone({ animView: v })} className={cx('h-7 truncate rounded-md px-2.5 text-[12px]', view === v ? 'bg-ink-600 text-ink-50' : 'text-ink-300')}>
+      {label}
+    </button>
+  );
+  return (
+    <>
+      <DragHandle horizontal label="Animation height" value={h} set={(v) => setPhone({ animH: Math.round(v) })} min={minH} max={maxH} dir={-1} />
+      <section aria-label="Animation" data-testid="phone-anim-dock" className="flex shrink-0 flex-col bg-ink-900" style={{ height: h }}>
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-ink-700 pl-2 pr-1">
+          <span className="text-[12px] font-semibold text-ink-100">Animation</span>
+          <div className="flex min-w-0 rounded-lg bg-ink-800 p-0.5" role="tablist">
+            {tabBtn('timeline', 'Timeline & keys')}
+            {tabBtn('moves', 'Camera moves')}
+          </div>
+          <button type="button" aria-label="Close animation" title="Close" onClick={() => setPhone({ tab: null })} className="ib ml-auto grid h-8 w-8 place-items-center rounded-md text-ink-300 active:bg-ink-700" data-testid="anim-dock-close">
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <div className={cx('min-h-0 flex-1', view === 'timeline' ? 'overflow-hidden' : 'overflow-y-auto')}>{view === 'timeline' ? <Timeline compact strip /> : <AnimationPanel />}</div>
+      </section>
+    </>
   );
 }
 

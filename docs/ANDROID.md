@@ -33,8 +33,29 @@ project*) before uninstalling.
 | Browser chrome | Status and navigation bars are hidden (swipe from the edge to show them); the screen stays on while the app is open so a long render or playback is not cut by the screen timeout. |
 
 Everything else is the web app: projects and assets in IndexedDB, Sketchfab / Poly Haven through
-their public APIs, the account token stored on the device, WebGPU only where the WebView offers it
-(the start-up probe falls back to WebGL 2 otherwise, see `docs/LIGHTING_AND_RENDERING.md`).
+their public APIs, the account token stored on the device.
+
+## Renderer: WebGL 2 by default
+
+On Android (the app and Chrome alike) *Auto* uses **WebGL 2**. On the Infinix GT 30 Pro (Dimensity
+8350, Mali GPU) the camera view flickered: single frames where the blue channel was replaced by the
+red one (skin turned purple, eye whites grey-green) and every other pixel row was darker. The
+pattern — whole frames alternating good / bad, not a shader-shaped error — points at the WebGPU
+canvas presentation of the WebView on that GPU, which is much newer than its GLES path. The fix
+was made from the user's screen recording; it has **not been re-tested on that phone yet**. If the
+flicker remains under WebGL 2, report it with *Graphics → Renderer diagnostics*.
+
+WebGPU can still be chosen in *Graphics → Renderer → WebGPU*; the start-up probe falls back to
+WebGL 2 if it does not work (see `docs/LIGHTING_AND_RENDERING.md`).
+
+## Screen cut-outs and the Animation dock
+
+The app draws edge to edge, so in landscape the front-camera hole is on the left or right edge.
+The tool column and the navigation rail add the display's safe-area inset to their own width
+(before, the inset ate into the 92 px tool column and clipped its second column). The Animation
+tab opens as a dock **under** the viewport, in landscape and portrait: the viewport (and the
+camera view in it) shrinks to the room above instead of being covered, the dock's height is
+dragged on its handle and remembered, and the joysticks shrink in that short viewport.
 
 ## Build
 

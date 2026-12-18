@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { cx } from './ui';
 import { Icon } from './Icon';
 
@@ -16,10 +16,30 @@ export type MenuItem =
       keepOpen?: boolean;
     };
 
-/** Dropdown menu anchored to a trigger. Closes on outside click, Escape or item click (not for keepOpen toggles). */
-export function Menu({ trigger, items, align = 'left', className, title, placement = 'below', testid }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right'; className?: string; title?: string; placement?: 'below' | 'above' | 'side'; testid?: string }) {
+/**
+ * Dropdown menu anchored to a trigger. Closes on outside click, Escape or item click (not for keepOpen toggles).
+ * placement 'fixed': positioned on the screen next to the trigger (above it when there is more room
+ * above), so a menu inside a scrolling strip is not clipped by it.
+ */
+export function Menu({ trigger, items, align = 'left', className, title, placement = 'below', testid }: { trigger: ReactNode; items: MenuItem[]; align?: 'left' | 'right'; className?: string; title?: string; placement?: 'below' | 'above' | 'side' | 'fixed'; testid?: string }) {
   const [open, setOpen] = useState(false);
+  const [box, setBox] = useState<CSSProperties | undefined>();
   const ref = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    if (!open && placement === 'fixed' && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const vw = window.innerWidth;
+      const up = r.top > vh - r.bottom;
+      const st: CSSProperties = { position: 'fixed', maxHeight: Math.max(120, (up ? r.top : vh - r.bottom) - 8) };
+      if (up) st.bottom = vh - r.top + 4;
+      else st.top = r.bottom + 4;
+      if (align === 'right') st.right = Math.max(4, vw - r.right);
+      else st.left = Math.max(4, Math.min(r.left, vw - 224));
+      setBox(st);
+    }
+    setOpen(!open);
+  };
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
@@ -35,11 +55,11 @@ export function Menu({ trigger, items, align = 'left', className, title, placeme
   }, [open]);
   return (
     <div ref={ref} className={cx('relative', className)}>
-      <button type="button" title={title} aria-label={title} data-testid={testid} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={cx('ib flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
+      <button type="button" title={title} aria-label={title} data-testid={testid} aria-haspopup="menu" aria-expanded={open} onClick={toggle} className={cx('ib flex h-8 items-center gap-1 rounded-md px-2 text-[12px] text-ink-200 hover:bg-ink-700', open && 'bg-ink-700')}>
         {trigger}
       </button>
       {open && (
-        <div role="menu" className={cx('absolute z-50 max-h-[70vh] min-w-[220px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 py-1 shadow-2xl', placement === 'side' ? 'left-full top-0 ml-1 max-h-[calc(var(--app-vh,100vh)-3rem)]' : cx(placement === 'above' ? 'bottom-full mb-1' : 'top-full mt-1', align === 'right' ? 'right-0' : 'left-0'))}>
+        <div role="menu" style={placement === 'fixed' ? box : undefined} className={cx('z-50 max-h-[70vh] min-w-[220px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-ink-600 bg-ink-850 py-1 shadow-2xl', placement === 'fixed' ? '' : 'absolute', placement === 'fixed' ? '' : placement === 'side' ? 'left-full top-0 ml-1 max-h-[calc(var(--app-vh,100vh)-3rem)]' : cx(placement === 'above' ? 'bottom-full mb-1' : 'top-full mt-1', align === 'right' ? 'right-0' : 'left-0'))}>
           {items.map((it, i) => {
             if ('divider' in it) return <div key={i} className="my-1 border-t border-ink-700" />;
             if ('heading' in it)
