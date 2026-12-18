@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #07080a;
+  --color-ink-900: #0b0d10;
+  --color-ink-850: #101318;
+  --color-ink-800: #14181e;
+  --color-ink-750: #1a1f27;
+  --color-ink-700: #212731;
+  --color-ink-600: #2c3440;
+  --color-ink-500: #3a4452;
+  --color-ink-400: #5b6676;
+  --color-ink-300: #8a95a5;
+  --color-ink-200: #b9c2cf;
+  --color-ink-100: #e3e8ef;
+  --color-accent: #f5a524;
+  --color-accent-600: #d98b0f;
+  --color-cyan: #4cc9f0;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  overflow: hidden;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+select {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-600) transparent;
+}
+
+input[type='range'] {
+  accent-color: var(--color-accent);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* touch screens: small controls get a finger-sized hit area (Apple HIG: 44 pt) */
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/*
+ * Touch interface (Interface → Auto on a touch screen, or Touch): every control a finger
+ * meets is at least 44 × 44 px (Apple HIG). Unlayered, so it wins over the utilities.
+ */
+.touch-ui .ib,
+.touch-ui .menu-item {
+  min-width: 44px;
+  min-height: 44px;
+}
+.touch-ui .btn,
+.touch-ui .fld {
+  min-height: 44px;
+}
+.touch-ui .fld {
+  height: 44px;
+}
+.touch-ui [role='switch'] {
+  min-height: 44px;
+}
+.touch-ui input[type='range'] {
+  height: 44px;
+}
+/* phone tool strip: nine tools must fit a 375 px screen — 40 px targets, the HIG minimum minus 4 */
+.touch-ui .phone-tools .ib,
+.touch-ui .phone-tools summary {
+  min-width: 40px;
+  min-height: 40px;
+  height: 40px;
+}
+.touch-ui .topbar {
+  height: 54px;
+}
+.touch-ui .rail {
+  width: 54px;
+}
+.touch-ui .rail-overlay {
+  left: 54px;
+}
+.touch-ui .rail-overlay-r {
+  right: 54px;
+}
+/* Customize UI → panel scale (top bar, camera controls, docked panels, timeline). CSS zoom keeps
+   layout and pointer coordinates consistent; a stretched panel keeps its container's height. */
+.ui-scale {
+  zoom: var(--ui-scale, 1);
+}
+.touch-ui summary {
+  min-height: 44px;
+}
+.touch-ui .chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+/* indeterminate progress (import stages that cannot be measured) */
+@keyframes vcs-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.vcs-indeterminate { animation: vcs-indeterminate 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .vcs-indeterminate { animation-duration: 3s; } }

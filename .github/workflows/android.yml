@@ -1,0 +1,65 @@
+# Builds the Android app (Capacitor wrapper, see docs/ANDROID.md) and uploads the APK as a run
+# artifact. Release signing uses the repository secrets VCS_KEYSTORE_BASE64, VCS_KEYSTORE_PASSWORD,
+# VCS_KEY_ALIAS and VCS_KEY_PASSWORD; without them the run builds a debug-signed APK, which
+# installs fine but cannot update an APK signed with the release key (Android refuses a different
+# signature: uninstall first, which deletes the app's projects).
+name: Android APK
+
+on:
+  push:
+    branches: [main, claude/virtual-cinematic-studio-lztk0j]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # caches Gradle's downloads between runs (Maven Central rate-limits shared runners: HTTP 429)
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx cap sync android
+      - name: Build APK
+        working-directory: android
+        env:
+          VCS_VERSION_CODE: ${{ github.run_number }}
+          VCS_VERSION_NAME: 1.0.${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.VCS_KEYSTORE_BASE64 }}
+          VCS_KEYSTORE_PASSWORD: ${{ secrets.VCS_KEYSTORE_PASSWORD }}
+          VCS_KEY_ALIAS: ${{ secrets.VCS_KEY_ALIAS }}
+          VCS_KEY_PASSWORD: ${{ secrets.VCS_KEY_PASSWORD }}
+        run: |
+          # retry: dependency downloads can fail transiently (HTTP 429 from Maven Central)
+          gradle_retry() { for n in 1 2 3; do ./gradlew "$@" --no-daemon && return 0; echo "::warning::Gradle attempt $n failed, retrying"; sleep $((n * 30)); done; return 1; }
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export VCS_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            gradle_retry assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/VirtualCinematicStudio-1.0.${{ github.run_number }}.apk"
+          else
+            echo "::warning::No signing secrets: building a debug-signed APK"
+            gradle_retry assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/VirtualCinematicStudio-1.0.${{ github.run_number }}-debug.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VirtualCinematicStudio-android
+          path: ${{ runner.temp }}/VirtualCinematicStudio-*.apk
+          if-no-files-found: error

@@ -1,0 +1,39 @@
+# XcodeGen spec (https://github.com/yonaskolb/XcodeGen): `xcodegen generate` creates VCSNative.xcodeproj.
+# UNTESTED: written without Xcode; see README.md.
+name: VCSNative
+options:
+  bundleIdPrefix: com.example.vcs
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  VCSNative:
+    type: application
+    platform: iOS
+    sources: [VCSNative]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.vcs.native
+        TARGETED_DEVICE_FAMILY: "2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+    info:
+      path: VCSNative/Info.plist
+      properties:
+        CFBundleDisplayName: VCS Studio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # https address of the deployed web studio (GitHub Pages or your own server)
+        VCSStartURL: "https://OWNER.github.io/REPOSITORY/"
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: MetalFX.framework
+      - sdk: WebKit.framework
